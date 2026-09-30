@@ -1,0 +1,11 @@
+stage,process,activity,amount,unit
+Organization Level (Overhead),Office operation,Electricity used by office lighting and air-conditioning,52000,kWh
+Organization Level (Overhead),Office operation,Tap water used in office pantry and toilets,120,m3
+Organization Level (Overhead),Office operation,Printing paper bought for the office,300,kg
+Organization Level (Overhead),Office operation,General office waste sent for incineration,1500,kg
+Organization Level (Overhead),Office operation,Diesel burned in backup generator,200,L
+Organization Level (Overhead),Employee commute,Staff commuting by public bus,40000,person*km
+Organization Level (Overhead),Employee commute,Staff commuting by MRT train,65000,person*km
+Organization Level (Overhead),Employee commute,Staff commuting by private petrol car,30000,person*km
+Contract Level,Project delivery,New laptops purchased for project team,3,unit
+Contract Level,Project delivery,Short-haul flight for client meeting,1800,person*km

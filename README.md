@@ -1,0 +1,73 @@
+# lca-harmonization-agent
+
+AI Agent for LCA Data Harmonization
+（NUS-ISS GDipSA Industrial Attachment @ A*STAR SIMTech, 2026-09 → 2027-01）
+
+一个独立的数据整合平台：把不同来源、不同格式的活动数据整合成统一的标准 LCA 数据集。
+突出特点是**排放因子匹配 Agent**：为每条活动推荐排放因子（Top-3 + 理由 + 置信度），研究员审核后导出标准数据集。
+
+## PoC 第一步：合成数据（Week 4，已完成）
+
+合成活动清单 + 小型候选因子库 → LLM（DeepSeek）→ 每条活动的 EF 候选 JSON。
+
+```
+data/synthetic_activities.csv   合成活动清单（虚构数据，可以发给任何 LLM）
+data/candidate_factors.csv      25 个候选因子（只有名称/单位/地区，没有数值）
+poc/hello_llm.py                最小例子：确认 API key 能用
+poc/recommend_ef.py             PoC 主脚本
+outputs/                        运行结果（不进仓库）
+data/private/                   SIMTech 真实数据放这里（不进仓库）
+```
+
+## 本地运行（macOS）
+
+需要：Python 3.12（由 uv 管理）
+
+```bash
+cp .env.example .env          # 然后编辑 .env，填入 API key
+uv sync                       # 按 pyproject.toml 建 .venv 并装依赖
+uv run poc/hello_llm.py       # 1. 测试 key
+uv run poc/recommend_ef.py --dry-run   # 2. 看看发给模型的 prompt
+uv run poc/recommend_ef.py --limit 2   # 3. 先跑 2 条
+uv run poc/recommend_ef.py             # 4. 跑全部
+```
+
+## PoC 第二步：真实数据评估（Week 4，已完成）
+
+基线（362 个真实活动，DeepSeek）：检索召回 76%、Top-1 55%、Top-3 65%。
+
+干净数据集（`data/private/`，由 `scripts/build_clean_dataset.py` 从导师 Matrix 生成，不进 Git）→ 本地 BM25 检索候选因子 → LLM 挑 Top-3 → 与专家答案对比。
+
+```bash
+uv run poc/evaluate.py --retrieval-only                  # 只测检索召回率（不调用 LLM）
+uv run poc/evaluate.py --expand-llm --retrieval-only     # 加 LLM 查询扩展后的召回率
+uv run poc/evaluate.py --subset sample --expand-llm      # 样例合同的 31 个活动
+uv run poc/evaluate.py --expand-llm --runs 3             # 全部 362 个活动，跑 3 次看波动
+```
+
+评估参数：
+- `--max-cands 40`（默认）：每个活动最多发给 LLM 的候选数（使用 `--expand-llm` 时，40 个候选召回 75%，与 60 个只差 1 个百分点）
+- LLM 答案缓存 `outputs/llm_cache.json`：相同请求直接读本地结果，保证可复现；`--fresh` 强制重新请求
+- 429（请求过于频繁）自动重试；402（账户不可用）立即停止；失败超过 5% 的那次不计入汇总
+
+评估脚本（真实数据）发给 LLM 的只有：活动名（已脱敏）、单位、输入/输出方向、候选因子名 / 单位 / 地区。
+
+## 数据准备：从原始 Matrix 重新生成 `data/private/`
+
+`data/private/` 不进 Git。拿到导师的 Matrix 文件后，按顺序运行两个脚本即可重新生成（已验证与现有数据逐字节一致）：
+
+```bash
+uv run scripts/extract_expert_mappings.py <Matrix 文件夹> data/private/expert_mappings_all.csv
+uv run scripts/build_clean_dataset.py <Matrix 文件夹> <SEFR 导出 xlsx> data/private
+```
+
+手工维护、同样放在 `data/private/` 的私有配置：
+- `company_names.txt`：客户公司名单，用于把活动名里的公司名替换成 `[company]`
+- `factor_aliases.csv`：同义因子组（评估时同组算对）
+- `sample_source.txt`：`--subset sample` 用的样例合同关键字
+
+## 数据安全规则
+
+- `.env`（API key）和 `data/private/`（SIMTech 真实数据）都在 `.gitignore` 里，不会上传
+- 导师同意使用任意 AI 服务商；坚持数据最小化：只发脱敏后的活动名、单位、输入/输出方向和候选因子名 / 单位 / 地区，公司信息、数量、专家答案、因子数值都不外发
+- 仓库设为私有

@@ -1,0 +1,26 @@
+factor_id,name,unit,geography,source
+F01,"market for electricity, medium voltage",kWh,SG,ecoinvent-style
+F02,"market for electricity, low voltage",kWh,SG,ecoinvent-style
+F03,"electricity production, photovoltaic",kWh,SG,ecoinvent-style
+F04,market for tap water,kg,RoW,ecoinvent-style
+F05,"treatment of wastewater, average",m3,RoW,ecoinvent-style
+F06,market for printed paper,kg,GLO,ecoinvent-style
+F07,"market for paper, woodfree, uncoated",kg,RoW,ecoinvent-style
+F08,"market for waste paper, sorted",kg,GLO,ecoinvent-style
+F09,"treatment of municipal solid waste, municipal incineration",kg,RoW,ecoinvent-style
+F10,"treatment of municipal solid waste, sanitary landfill",kg,RoW,ecoinvent-style
+F11,"diesel, burned in diesel-electric generating set, 18.5kW",MJ,GLO,ecoinvent-style
+F12,market for diesel,kg,RoW,ecoinvent-style
+F13,"market for transport, passenger, bus, diesel, regular",person*km,RoW,ecoinvent-style
+F14,"transport, passenger, coach, diesel",person*km,RoW,ecoinvent-style
+F15,"market for transport, passenger, train, fleet average",person*km,RoW,ecoinvent-style
+F16,"market for transport, passenger, car, petrol, fleet average",km,RoW,ecoinvent-style
+F17,"market for transport, passenger, car with internal combustion engine, fleet average",km,RoW,ecoinvent-style
+F18,"transport, passenger, motor scooter, fleet average",person*km,RoW,ecoinvent-style
+F19,"market for transport, passenger, aircraft, short haul",person*km,GLO,ecoinvent-style
+F20,"market for transport, passenger, aircraft, medium haul",person*km,GLO,ecoinvent-style
+F21,"market for computer, laptop",unit,GLO,ecoinvent-style
+F22,"market for computer, desktop, without screen",unit,GLO,ecoinvent-style
+F23,"market for display, liquid crystal, 17 inches",unit,GLO,ecoinvent-style
+F24,"market for consumer electronics, mobile device, smartphone",unit,GLO,ecoinvent-style
+F25,"coffee green bean production, arabica",kg,RoW,ecoinvent-style

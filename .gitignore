@@ -1,0 +1,17 @@
+# 密钥：绝不上传
+.env
+
+# Python 虚拟环境和缓存
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# 运行输出
+outputs/
+
+# SIMTech 真实数据：放在 data/private/，不进仓库
+data/private/
+
+# macOS
+.DS_Store

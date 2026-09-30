@@ -1,0 +1,16 @@
+[project]
+name = "lca-harmonization-agent"
+version = "0.1.0"
+description = "AI Agent for LCA Data Harmonization, with an emission factor matching agent (NUS-ISS IA @ SIMTech)"
+requires-python = ">=3.12"
+dependencies = [
+    "openai>=1.40",        # 调 LLM 的 SDK；DeepSeek 和 OpenAI 用同一套接口
+    "pydantic>=2.7",       # 校验 LLM 返回的 JSON（类似 Java 的 DTO + Bean Validation）
+    "python-dotenv>=1.0",  # 从 .env 读 API key，key 不写进代码
+    "openpyxl>=3.1",       # 读 Excel（导师 Matrix、SEFR 导出）
+]
+
+[tool.uv]
+# 只用 uv 自己下载的 Python，不借用电脑上已有的（比如 conda 的）
+# 这样项目不会因为 conda 升级或卸载而坏掉
+python-preference = "only-managed"
