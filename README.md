@@ -14,7 +14,9 @@ AI Agent for LCA Data Harmonization
 data/synthetic_activities.csv   合成活动清单（虚构数据，可以发给任何 LLM）
 data/candidate_factors.csv      25 个候选因子（只有名称/单位/地区，没有数值）
 poc/hello_llm.py                最小例子：确认 API key 能用
-poc/recommend_ef.py             PoC 主脚本
+poc/recommend_ef.py             PoC 第一步主脚本
+poc/evaluate.py                 PoC 第二步：真实数据评估（检索 + LLM 挑 Top-3）
+scripts/                        数据准备脚本（见下文“数据准备”）
 outputs/                        运行结果（不进仓库）
 data/private/                   SIMTech 真实数据放这里（不进仓库）
 ```

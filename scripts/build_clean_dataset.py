@@ -40,11 +40,15 @@ lcia_file = sorted(glob.glob(os.path.join(SRC, "**", "Matrix*.xlsx"), recursive=
 ws = openpyxl.load_workbook(lcia_file, read_only=True, data_only=True)["LCIA"]
 it = ws.iter_rows(values_only=True)
 hdr = [next(it) for _ in range(4)]
-VAL_COL = 60   # IPCC 2021 climate change: total (excl. biogenic CO2) GWP100 —— 数值只在本地；专家实际用哪一列待核对
+# 数值 = 专家 Matrix 的 “PCF excluding biogenic CO2 uptake”（对齐 PACT）：
+#   IPCC 2021 “climate change: total (incl. biogenic CO2)”（第 35 列 AI）减去 “biogenic removals (incl. CO2)”（第 34 列 AH）
+# 10/1 核对：24 个 Matrix 里 834 条 ecoinvent 专家答案，820 条与此公式完全一致（其余 14 条是同一个通勤活动的特例）
+COL_TOTAL_INCL_BIO, COL_BIO_REMOVALS = 34, 33   # 0 起算的列号；数值只在本地
 for i, r in enumerate(it, 1):
     if not r[1]:
         continue
-    fid = add(f"E{i:05d}", r[1], r[4], r[2], "ecoinvent 3.11 cut-off", r[VAL_COL], "kg CO2-eq", r[3])
+    pcf = r[COL_TOTAL_INCL_BIO] - r[COL_BIO_REMOVALS] if r[COL_TOTAL_INCL_BIO] is not None and r[COL_BIO_REMOVALS] is not None else None
+    fid = add(f"E{i:05d}", r[1], r[4], r[2], "ecoinvent 3.11 cut-off", pcf, "kg CO2-eq", r[3])
     by_uuid[str(r[0])] = fid
 
 # SEFR
