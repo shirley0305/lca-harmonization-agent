@@ -18,6 +18,7 @@ poc/recommend_ef.py             PoC 第一步主脚本
 poc/evaluate.py                 PoC 第二步：真实数据评估（检索 + LLM 挑 Top-3）
 scripts/                        数据准备脚本（见下文“数据准备”）
 backend/                        Web 应用后端（FastAPI，见下文“后端”）
+frontend/                       Web 应用前端（React + TypeScript + Vite + Ant Design，见下文“前端”）
 outputs/                        运行结果（不进仓库）
 data/private/                   SIMTech 真实数据放这里（不进仓库）
 ```
@@ -58,7 +59,32 @@ uv run uvicorn app.main:app --reload --app-dir backend     # 启动后端（改�
 
 按 `Ctrl + C` 停止。
 
-每次推送到 main 或提 Pull Request，GitHub Actions 会自动运行 lint + 格式检查 + 测试（`.github/workflows/ci.yml`），结果显示在 PR 页面的 Checks 里。
+## 前端（React，开发中）
+
+需要：Node 24 LTS。以下命令都在 `frontend/` 里运行。
+
+```
+frontend/src/App.tsx            页面（目前：顶栏 + 上传 / 审核 / 结果步骤条 + 后端连接状态）
+frontend/src/api.ts             调用后端接口的函数
+frontend/src/App.test.tsx       前端测试（vitest）
+frontend/vite.config.ts         开发服务器：/api 开头的请求转给本机后端（8000）
+```
+
+```bash
+npm install          # 装依赖
+npm run dev          # 启动开发服务器 → http://localhost:5173/
+npm test             # 跑前端测试
+npm run lint         # 代码规范检查（oxlint）
+npm run build        # 类型检查 + 打包成 dist/（上线用）
+```
+
+本地同时运行前后端：一个 Terminal 窗口启动后端（见上一节），另一个窗口在 `frontend/` 里 `npm run dev`，然后打开 http://localhost:5173/ ，页面显示 “Backend connected” 即表示前端已连通后端。
+
+## 持续集成（CI）
+
+每次推送到 main 或提 Pull Request，GitHub Actions 会自动运行（`.github/workflows/ci.yml`），结果显示在 PR 页面的 Checks 里：
+- 后端：ruff lint + 格式检查（`backend/`）+ pytest
+- 前端：oxlint + vitest + 构建
 
 ## PoC 第二步：真实数据评估（Week 4，已完成）
 

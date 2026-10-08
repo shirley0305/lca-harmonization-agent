@@ -1,4 +1,5 @@
 # CI：每次推送到 main、或提 / 更新 Pull Request 时，GitHub 自动运行下面的检查
+# 两个 job（backend、frontend）同时在两台电脑上跑，互不影响
 name: CI
 
 on:
@@ -31,3 +32,32 @@ jobs:
       # 5. 运行全部后端测试
       - name: Test
         run: uv run pytest -v
+
+  frontend:
+    name: Frontend lint + tests + build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend   # 下面的命令都在 frontend/ 里运行
+
+    steps:
+      - uses: actions/checkout@v7
+
+      # 安装 Node 24（和本地开发用的版本一致）
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      # 按 package-lock.json 安装依赖；npm ci = 严格按 lock 文件装（类似 uv sync --locked）
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Test
+        run: npm test
+
+      # 类型检查（tsc）+ 打包，确认能成功构建出上线用的文件
+      - name: Build
+        run: npm run build
