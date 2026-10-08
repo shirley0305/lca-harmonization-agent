@@ -17,6 +17,7 @@ poc/hello_llm.py                最小例子：确认 API key 能用
 poc/recommend_ef.py             PoC 第一步主脚本
 poc/evaluate.py                 PoC 第二步：真实数据评估（检索 + LLM 挑 Top-3）
 scripts/                        数据准备脚本（见下文“数据准备”）
+backend/                        Web 应用后端（FastAPI，见下文“后端”）
 outputs/                        运行结果（不进仓库）
 data/private/                   SIMTech 真实数据放这里（不进仓库）
 ```
@@ -33,6 +34,27 @@ uv run poc/recommend_ef.py --dry-run   # 2. 看看发给模型的 prompt
 uv run poc/recommend_ef.py --limit 2   # 3. 先跑 2 条
 uv run poc/recommend_ef.py             # 4. 跑全部
 ```
+
+## 后端（FastAPI，开发中）
+
+系统是一个 Web 应用（在电脑浏览器里使用）：后端 FastAPI 提供 REST API，前端 React 页面调用它。
+
+```
+backend/app/main.py             后端入口（目前有健康检查接口）
+backend/tests/                  后端测试（pytest）
+```
+
+```bash
+uv sync                                                    # 装依赖（含 fastapi、uvicorn、pytest）
+uv run pytest -v                                           # 跑全部后端测试
+uv run uvicorn app.main:app --reload --app-dir backend     # 启动后端（改代码自动重启）
+```
+
+启动后在浏览器打开：
+- http://127.0.0.1:8000/api/v1/health → `{"status":"ok"}`
+- http://127.0.0.1:8000/docs → 自动生成的 API 文档，可以直接在网页上调用接口
+
+按 `Ctrl + C` 停止。
 
 ## PoC 第二步：真实数据评估（Week 4，已完成）
 
