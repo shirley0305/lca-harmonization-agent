@@ -47,6 +47,8 @@ backend/tests/                  后端测试（pytest）
 ```bash
 uv sync                                                    # 装依赖（含 fastapi、uvicorn、pytest）
 uv run pytest -v                                           # 跑全部后端测试
+uv run ruff check backend                                  # 代码规范检查（lint）
+uv run ruff format backend                                 # 自动整理代码格式
 uv run uvicorn app.main:app --reload --app-dir backend     # 启动后端（改代码自动重启）
 ```
 
@@ -55,6 +57,8 @@ uv run uvicorn app.main:app --reload --app-dir backend     # 启动后端（改�
 - http://127.0.0.1:8000/docs → 自动生成的 API 文档，可以直接在网页上调用接口
 
 按 `Ctrl + C` 停止。
+
+每次推送到 main 或提 Pull Request，GitHub Actions 会自动运行 lint + 格式检查 + 测试（`.github/workflows/ci.yml`），结果显示在 PR 页面的 Checks 里。
 
 ## PoC 第二步：真实数据评估（Week 4，已完成）
 
