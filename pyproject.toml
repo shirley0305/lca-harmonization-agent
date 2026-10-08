@@ -8,9 +8,23 @@ dependencies = [
     "pydantic>=2.7",       # 校验 LLM 返回的 JSON（类似 Java 的 DTO + Bean Validation）
     "python-dotenv>=1.0",  # 从 .env 读 API key，key 不写进代码
     "openpyxl>=3.1",       # 读 Excel（导师 Matrix、SEFR 导出）
+    "fastapi>=0.142.4",    # Web 框架：把 URL 对应到 Python 函数（类似 Spring MVC）
+    "uvicorn>=0.54.0",     # 服务器：监听端口、收发 HTTP 请求（类似 Tomcat）
 ]
 
 [tool.uv]
 # 只用 uv 自己下载的 Python，不借用电脑上已有的（比如 conda 的）
 # 这样项目不会因为 conda 升级或卸载而坏掉
 python-preference = "only-managed"
+
+[dependency-groups]
+# 只在开发 / 测试时用，部署镜像里不装
+dev = [
+    "httpx>=0.28.1",       # FastAPI 的 TestClient 需要它，在测试里模拟发请求
+    "pytest>=9.1.1",       # 测试框架（类似 JUnit）
+]
+
+[tool.pytest.ini_options]
+# 后端代码在 backend/ 里：让测试能写 `from app.main import app`
+pythonpath = ["backend"]
+testpaths = ["backend/tests"]
