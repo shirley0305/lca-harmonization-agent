@@ -22,9 +22,14 @@ python-preference = "only-managed"
 dev = [
     "httpx>=0.28.1",       # FastAPI 的 TestClient 需要它，在测试里模拟发请求
     "pytest>=9.1.1",       # 测试框架（类似 JUnit）
+    "ruff>=0.16.10",       # 代码规范检查 + 格式检查（lint）
 ]
 
 [tool.pytest.ini_options]
 # 后端代码在 backend/ 里：让测试能写 `from app.main import app`
 pythonpath = ["backend"]
 testpaths = ["backend/tests"]
+
+[tool.ruff]
+# 后端代码在 backend/ 里：告诉 ruff `app` 是本项目自己的包（影响 import 排序检查）
+src = ["backend"]
