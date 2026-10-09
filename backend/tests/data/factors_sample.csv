@@ -1,0 +1,6 @@
+factor_id,name,unit,geography,source,reference_product,value,value_unit
+E00001,market for electricity (synthetic),kWh,SG,ecoinvent 3.11 cut-off,electricity (synthetic),0.5,kg CO2-eq
+E00002,tap water production (synthetic),kg,RoW,ecoinvent 3.11 cut-off,tap water (synthetic),0.0003,kg CO2-eq
+S0001,Grid electricity (synthetic),kWh,SG,"SEFR (Example Agency, Singapore, 2024)",,0.41,kg CO2-eq
+S0002,Subscriber-only factor (synthetic),kg,SG,"SEFR (Example Agency, Singapore, 2026)",,,kg CO2-eq
+L001,Grid + upstream (synthetic composite),kWh,SG,Literature / expert-derived (from Matrix EF sheet),,0.54,kg CO2-eq/kWh

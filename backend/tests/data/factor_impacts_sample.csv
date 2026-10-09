@@ -1,0 +1,5 @@
+factor_code,category_code,value
+E00001,ced_total,9.5
+E00001,recipe_h_water_use,0.002
+E00002,ced_total,0.004
+E00002,recipe_h_water_use,0.001

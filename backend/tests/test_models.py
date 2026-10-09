@@ -19,7 +19,7 @@ def session():
     engine.dispose()
 
 
-def test_all_14_tables_are_created(session):
+def test_all_16_tables_are_created(session):
     tables = set(inspect(session.get_bind()).get_table_names())
     assert tables == {
         "project",
@@ -35,6 +35,8 @@ def test_all_14_tables_are_created(session):
         "audit_log",
         "factor_source",
         "emission_factor",
+        "impact_category",
+        "factor_impact",
         "correction_memory",
     }
 
@@ -66,10 +68,7 @@ def test_mapping_with_top3_suggestions(session):
     source = models.FactorSource(name="SEFR", version="2026", public_ok=True)
     factors = [
         models.EmissionFactor(
-            source=source,
-            name=f"Grid electricity {i}",
-            unit="kWh",
-            gwp100_value=0.4 + i / 100,
+            source=source, code=f"S{i:04d}", name=f"Grid electricity {i}", unit="kWh"
         )
         for i in range(3)
     ]
@@ -116,7 +115,7 @@ def test_foreign_keys_are_enforced(session):
 def test_rank_must_be_1_to_3(session):
     activity = _make_activity(session)
     source = models.FactorSource(name="SEFR", version="2026")
-    factor = models.EmissionFactor(source=source, name="x", unit="kWh", gwp100_value=1)
+    factor = models.EmissionFactor(source=source, code="S0001", name="x", unit="kWh")
     run = models.AgentRun(datapoint_id=activity.datapoint_id)
     mapping = models.EfMapping(activity=activity)
     session.add_all([factor, run, mapping])
@@ -142,4 +141,43 @@ def test_status_must_be_a_known_value(session):
     session.commit()
     with pytest.raises(IntegrityError):
         session.execute(text("UPDATE ef_mapping SET status = 'maybe'"))
+        session.commit()
+
+
+def _make_factor_with_gwp(session) -> models.EmissionFactor:
+    source = models.FactorSource(name="SEFR", version="2026")
+    gwp = models.ImpactCategory(
+        code="gwp100", method="IPCC 2021", name="climate change", unit="kg CO2-eq"
+    )
+    factor = models.EmissionFactor(source=source, code="S0001", name="x", unit="kWh")
+    factor.impacts.append(models.FactorImpact(category=gwp, value=0.41))
+    session.add(factor)
+    session.commit()
+    return factor
+
+
+def test_factor_has_one_value_per_category(session):
+    factor = _make_factor_with_gwp(session)
+    assert factor.impacts[0].category.code == "gwp100"
+    assert factor.impacts[0].value == 0.41
+
+
+def test_same_factor_and_category_only_once(session):
+    """同一个因子、同一个指标只能有一个值。"""
+    factor = _make_factor_with_gwp(session)
+    category = factor.impacts[0].category
+    session.add(models.FactorImpact(factor=factor, category=category, value=0.5))
+    with pytest.raises(IntegrityError):
+        session.commit()
+
+
+def test_factor_code_is_unique(session):
+    source = models.FactorSource(name="SEFR", version="2026")
+    session.add_all(
+        [
+            models.EmissionFactor(source=source, code="S0001", name="a", unit="kWh"),
+            models.EmissionFactor(source=source, code="S0001", name="b", unit="kWh"),
+        ]
+    )
+    with pytest.raises(IntegrityError):
         session.commit()
