@@ -42,6 +42,9 @@ uv run poc/recommend_ef.py             # 4. 跑全部
 
 ```
 backend/app/main.py             后端入口（目前有健康检查接口）
+backend/app/db.py               数据库连接（默认 SQLite 文件 data/app.db，不进 Git）
+backend/app/models.py           14 张表（与 Detailed Design 的 ER 图一致）
+backend/migrations/             数据库迁移脚本（Alembic）
 backend/tests/                  后端测试（pytest）
 ```
 
@@ -58,6 +61,16 @@ uv run uvicorn app.main:app --reload --app-dir backend     # 启动后端（改�
 - http://127.0.0.1:8000/docs → 自动生成的 API 文档，可以直接在网页上调用接口
 
 按 `Ctrl + C` 停止。
+
+### 数据库
+
+开发阶段用 SQLite（一个文件 `data/app.db`，不用安装数据库服务）；部署时设置环境变量 `DATABASE_URL` 换成 PostgreSQL，代码不用改。
+
+```bash
+uv run alembic upgrade head                                  # 建表 / 把表结构更新到最新
+uv run alembic revision --autogenerate -m "说明这次改了什么"   # 改了 models.py 之后：自动生成迁移脚本（生成后要人工看一遍）
+uv run alembic downgrade -1                                  # 撤销最近一次迁移
+```
 
 ## 前端（React，开发中）
 

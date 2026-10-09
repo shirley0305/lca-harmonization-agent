@@ -10,6 +10,8 @@ dependencies = [
     "openpyxl>=3.1",       # 读 Excel（导师 Matrix、SEFR 导出）
     "fastapi>=0.142.4",    # Web 框架：把 URL 对应到 Python 函数（类似 Spring MVC）
     "uvicorn>=0.54.0",     # 服务器：监听端口、收发 HTTP 请求（类似 Tomcat）
+    "sqlalchemy>=2.1.4",   # ORM：用 Python 类操作数据库（类似 JPA / Hibernate）
+    "alembic>=1.20.0",     # 数据库迁移：记录并执行表结构的每次变化（类似 Flyway）
 ]
 
 [tool.uv]

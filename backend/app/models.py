@@ -1,0 +1,330 @@
+"""数据库表（ORM 模型）：一个类 = 一张表，一个属性 = 一列。
+
+与 Detailed Design 第 1–3 节的 ER 图一一对应，共 14 张表，分 3 组：
+- 输入数据：project、datapoint、source_file、activity、quality_flag
+- 匹配与审核：app_user、ef_mapping、mapping_suggestion、unit_conversion、agent_run、audit_log
+- 因子库：factor_source、emission_factor、correction_memory（Should S2）
+"""
+
+import enum
+from datetime import UTC, datetime
+from typing import Any
+
+from sqlalchemy import (
+    JSON,
+    CheckConstraint,
+    DateTime,
+    Enum,
+    Float,
+    ForeignKey,
+    String,
+    Text,
+    UniqueConstraint,
+)
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from app.db import Base
+
+
+def utc_now() -> datetime:
+    return datetime.now(UTC)
+
+
+def str_enum(enum_cls: type[enum.Enum]) -> Enum:
+    """枚举列存成普通字符串（配合 enum_check 检查约束），SQLite 和 PostgreSQL 行为一致。"""
+    return Enum(
+        enum_cls,
+        native_enum=False,
+        length=20,
+        values_callable=lambda e: [m.value for m in e],
+        validate_strings=True,
+    )
+
+
+def enum_check(column: str, enum_cls: type[enum.Enum]) -> CheckConstraint:
+    """数据库层面的检查约束：这一列只能存枚举里的值（写成别的值，数据库直接拒绝）。"""
+    values = ", ".join(f"'{m.value}'" for m in enum_cls)
+    return CheckConstraint(f"{column} IN ({values})", name=f"{column}_valid")
+
+
+# ---------- 枚举：只能取这几个值的列 ----------
+
+
+class SourceKind(enum.StrEnum):
+    MATRIX = "matrix"
+    QUESTIONNAIRE = "questionnaire"
+    REPORT = "report"
+    BILL = "bill"
+
+
+class UserRole(enum.StrEnum):
+    RESEARCHER = "researcher"
+    REVIEWER = "reviewer"
+
+
+class MappingStatus(enum.StrEnum):
+    SUGGESTED = "suggested"
+    APPROVED = "approved"
+    REJECTED = "rejected"
+
+
+class RunStatus(enum.StrEnum):
+    QUEUED = "queued"
+    RUNNING = "running"
+    SUCCEEDED = "succeeded"
+    FAILED = "failed"
+
+
+# ---------- 第 1 组：输入数据 ----------
+
+
+class Project(Base):
+    """一个研究项目，例如一个客户。"""
+
+    __tablename__ = "project"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(200))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now
+    )
+
+    # 一对多：一个项目有多个 datapoint（不是表里的列，是方便在代码里访问的“关系”）
+    datapoints: Mapped[list["Datapoint"]] = relationship(back_populates="project")
+
+
+class Datapoint(Base):
+    """一个合同或产品系统。"""
+
+    __tablename__ = "datapoint"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("project.id"), index=True)
+    name: Mapped[str] = mapped_column(String(200))
+    functional_unit: Mapped[str | None] = mapped_column(String(200))
+    reference_unit: Mapped[str | None] = mapped_column(String(50))
+    notes: Mapped[str | None] = mapped_column(Text)
+
+    project: Mapped[Project] = relationship(back_populates="datapoints")
+    activities: Mapped[list["Activity"]] = relationship(back_populates="datapoint")
+
+
+class SourceFile(Base):
+    """一个上传的文件，以及它是怎么被读取的。"""
+
+    __tablename__ = "source_file"
+    __table_args__ = (enum_check("kind", SourceKind),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    datapoint_id: Mapped[int] = mapped_column(ForeignKey("datapoint.id"), index=True)
+    filename: Mapped[str] = mapped_column(String(255))
+    kind: Mapped[SourceKind] = mapped_column(str_enum(SourceKind))
+    # 读取方式：表头在第几行、每一列的含义（JSON）
+    profile: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+    uploaded_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now
+    )
+
+
+class Activity(Base):
+    """一条整合后的活动（flow）。"""
+
+    __tablename__ = "activity"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    datapoint_id: Mapped[int] = mapped_column(ForeignKey("datapoint.id"), index=True)
+    source_file_id: Mapped[int | None] = mapped_column(
+        ForeignKey("source_file.id"), index=True
+    )
+    source_row: Mapped[int | None]
+    raw_name: Mapped[str] = mapped_column(String(500))
+    name_scrubbed: Mapped[str] = mapped_column(String(500))
+    quantity: Mapped[float | None] = mapped_column(Float)
+    unit: Mapped[str | None] = mapped_column(String(50))
+    std_quantity: Mapped[float | None] = mapped_column(Float)
+    std_unit: Mapped[str | None] = mapped_column(String(50))
+    stage: Mapped[str | None] = mapped_column(String(100))
+    process: Mapped[str | None] = mapped_column(String(200))
+    flow_type: Mapped[str | None] = mapped_column(String(50))
+    category: Mapped[str | None] = mapped_column(String(100))
+    data_quality: Mapped[str | None] = mapped_column(String(50))
+
+    datapoint: Mapped[Datapoint] = relationship(back_populates="activities")
+    # 一对一：每条活动最多一个最终映射
+    mapping: Mapped["EfMapping | None"] = relationship(back_populates="activity")
+
+
+class QualityFlag(Base):
+    """数据中发现的一个问题。"""
+
+    __tablename__ = "quality_flag"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    activity_id: Mapped[int] = mapped_column(ForeignKey("activity.id"), index=True)
+    type: Mapped[str] = mapped_column(String(50))
+    message: Mapped[str] = mapped_column(Text)
+    resolved: Mapped[bool] = mapped_column(default=False)
+
+
+# ---------- 第 2 组：匹配与审核 ----------
+
+
+class AppUser(Base):
+    """一个登录用户（登录功能 Week 12–13 才做，表先建好）。"""
+
+    __tablename__ = "app_user"
+    __table_args__ = (enum_check("role", UserRole),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(100))
+    email: Mapped[str] = mapped_column(String(255), unique=True)
+    role: Mapped[UserRole] = mapped_column(str_enum(UserRole))
+    password_hash: Mapped[str | None] = mapped_column(String(255))
+
+
+class UnitConversion(Base):
+    """计算中用到的一次单位换算，以及它的来源或假设。"""
+
+    __tablename__ = "unit_conversion"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    from_unit: Mapped[str] = mapped_column(String(50))
+    to_unit: Mapped[str] = mapped_column(String(50))
+    factor: Mapped[float] = mapped_column(Float)
+    source_or_assumption: Mapped[str] = mapped_column(Text)
+
+
+class EfMapping(Base):
+    """一条活动的最终决定（每条活动一行）。"""
+
+    __tablename__ = "ef_mapping"
+    __table_args__ = (enum_check("status", MappingStatus),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    # unique=True：一条活动只能有一个最终映射
+    activity_id: Mapped[int] = mapped_column(ForeignKey("activity.id"), unique=True)
+    chosen_factor_id: Mapped[int | None] = mapped_column(
+        ForeignKey("emission_factor.id"), index=True
+    )
+    unit_conversion_id: Mapped[int | None] = mapped_column(
+        ForeignKey("unit_conversion.id")
+    )
+    reviewer_id: Mapped[int | None] = mapped_column(ForeignKey("app_user.id"))
+    status: Mapped[MappingStatus] = mapped_column(
+        str_enum(MappingStatus), default=MappingStatus.SUGGESTED
+    )
+    no_suitable_factor: Mapped[bool] = mapped_column(default=False)
+    changed_from_agent: Mapped[bool] = mapped_column(default=False)
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    activity: Mapped[Activity] = relationship(back_populates="mapping")
+    suggestions: Mapped[list["MappingSuggestion"]] = relationship(
+        back_populates="mapping", order_by="MappingSuggestion.rank"
+    )
+
+
+class AgentRun(Base):
+    """流水线的一次运行。"""
+
+    __tablename__ = "agent_run"
+    __table_args__ = (enum_check("status", RunStatus),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    datapoint_id: Mapped[int] = mapped_column(ForeignKey("datapoint.id"), index=True)
+    status: Mapped[RunStatus] = mapped_column(
+        str_enum(RunStatus), default=RunStatus.QUEUED
+    )
+    model: Mapped[str | None] = mapped_column(String(100))
+    tokens: Mapped[int] = mapped_column(default=0)
+    started_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now
+    )
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class MappingSuggestion(Base):
+    """Agent 给出的 Top-3 建议之一（每个名次一行）。"""
+
+    __tablename__ = "mapping_suggestion"
+    __table_args__ = (
+        CheckConstraint("rank BETWEEN 1 AND 3", name="rank_1_to_3"),
+        CheckConstraint(
+            "confidence >= 0 AND confidence <= 1", name="confidence_0_to_1"
+        ),
+        # 同一次运行里，同一个映射的同一个名次只能有一条
+        UniqueConstraint("mapping_id", "agent_run_id", "rank"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    mapping_id: Mapped[int] = mapped_column(ForeignKey("ef_mapping.id"), index=True)
+    factor_id: Mapped[int] = mapped_column(ForeignKey("emission_factor.id"), index=True)
+    agent_run_id: Mapped[int] = mapped_column(ForeignKey("agent_run.id"), index=True)
+    rank: Mapped[int]
+    reason: Mapped[str] = mapped_column(Text)
+    confidence: Mapped[float] = mapped_column(Float)
+
+    mapping: Mapped[EfMapping] = relationship(back_populates="suggestions")
+
+
+class AuditLog(Base):
+    """每一次改动，用于追溯。entity + entity_id 指明改的是哪张表的哪一行（故意不设外键）。"""
+
+    __tablename__ = "audit_log"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    entity: Mapped[str] = mapped_column(String(50))
+    entity_id: Mapped[int]
+    action: Mapped[str] = mapped_column(String(50))
+    before: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+    after: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+    actor: Mapped[str] = mapped_column(String(100))
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+
+# ---------- 第 3 组：因子库 ----------
+
+
+class FactorSource(Base):
+    """因子来源：ecoinvent / SEFR / 文献。public_ok = 能否在对外演示中加载。"""
+
+    __tablename__ = "factor_source"
+    __table_args__ = (UniqueConstraint("name", "version"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(100))
+    version: Mapped[str] = mapped_column(String(50))
+    licence_note: Mapped[str | None] = mapped_column(Text)
+    public_ok: Mapped[bool] = mapped_column(default=False)
+
+    factors: Mapped[list["EmissionFactor"]] = relationship(back_populates="source")
+
+
+class EmissionFactor(Base):
+    """一个候选排放因子。组合 / 加权因子也按普通因子存，在 derivation_note 里说明。"""
+
+    __tablename__ = "emission_factor"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    factor_source_id: Mapped[int] = mapped_column(
+        ForeignKey("factor_source.id"), index=True
+    )
+    name: Mapped[str] = mapped_column(String(500))
+    reference_product: Mapped[str | None] = mapped_column(String(500))
+    unit: Mapped[str] = mapped_column(String(50))
+    geography: Mapped[str | None] = mapped_column(String(50))
+    gwp100_value: Mapped[float] = mapped_column(Float)
+    year: Mapped[int | None]
+    derivation_note: Mapped[str | None] = mapped_column(Text)
+
+    source: Mapped[FactorSource] = relationship(back_populates="factors")
+
+
+class CorrectionMemory(Base):
+    """过去的一次纠正，以后作为例子复用（Should S2，表先建好）。"""
+
+    __tablename__ = "correction_memory"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    factor_id: Mapped[int] = mapped_column(ForeignKey("emission_factor.id"), index=True)
+    activity_name_norm: Mapped[str] = mapped_column(String(500))
+    times_used: Mapped[int] = mapped_column(default=1)
