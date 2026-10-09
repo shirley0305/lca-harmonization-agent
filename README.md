@@ -1,10 +1,12 @@
 # lca-harmonization-agent
 
-AI Agent for LCA Data Harmonization
+AI-Assisted LCA Platform
 （NUS-ISS GDipSA Industrial Attachment @ A*STAR SIMTech, 2026-09 → 2027-01）
 
-一个独立的数据整合平台：把不同来源、不同格式的活动数据整合成统一的标准 LCA 数据集。
-突出特点是**排放因子匹配 Agent**：为每条活动推荐排放因子（Top-3 + 理由 + 置信度），研究员审核后导出标准数据集。
+一个独立的 Web 平台，按 ISO 14040/44 完整做生命周期评估（LCA）的四步：
+① Goal & Scope（研究目的、功能单位、系统边界）→ ② LCI（把不同来源、不同格式的活动数据整合成统一清单）→
+③ LCIA（多个影响指标）→ ④ Interpretation（热点、贡献、完整性）。
+突出特点是**排放因子匹配 Agent**：为每条活动推荐排放因子（Top-3 + 理由 + 置信度），研究员审核后计算结果并导出。
 
 ## PoC 第一步：合成数据（Week 4，已完成）
 
@@ -43,7 +45,8 @@ uv run poc/recommend_ef.py             # 4. 跑全部
 ```
 backend/app/main.py             后端入口（目前有健康检查接口）
 backend/app/db.py               数据库连接（默认 SQLite 文件 data/app.db，不进 Git）
-backend/app/models.py           14 张表（与 Detailed Design 的 ER 图一致）
+backend/app/models.py           数据库表（目前 16 张，与 Detailed Design 的 ER 图一致）
+backend/app/factor_import.py    导入因子库（见下文“导入因子库”）
 backend/migrations/             数据库迁移脚本（Alembic）
 backend/tests/                  后端测试（pytest）
 ```
@@ -126,12 +129,28 @@ uv run poc/evaluate.py --expand-llm --runs 3             # 全部 362 个活动�
 ```bash
 uv run scripts/extract_expert_mappings.py <Matrix 文件夹> data/private/expert_mappings_all.csv
 uv run scripts/build_clean_dataset.py <Matrix 文件夹> <SEFR 导出 xlsx> data/private
+uv run scripts/build_factor_impacts.py <Matrix 文件夹> data/private   # ecoinvent 因子的多指标值（CED、ReCiPe）
 ```
 
 手工维护、同样放在 `data/private/` 的私有配置：
 - `company_names.txt`：客户公司名单，用于把活动名里的公司名替换成 `[company]`
 - `factor_aliases.csv`：同义因子组（评估时同组算对）
 - `sample_source.txt`：`--subset sample` 用的样例合同关键字
+
+## 导入因子库（Issue #3）
+
+把 `data/private/` 里的因子（`factors.csv` + 多指标值 `impact_categories.csv`、`factor_impacts.csv`）导入数据库：
+
+```bash
+uv run alembic upgrade head                           # 先确保表结构是最新的
+uv run scripts/import_factors.py                      # 完整版：ecoinvent + SEFR + 文献（本机开发、评估）
+uv run scripts/import_factors.py --sources public     # 公开版：只有 SEFR + 文献（对外演示、公网部署）
+```
+
+- 来源开关也可以用环境变量 `FACTOR_SOURCES=full|public`；命令行参数优先
+- ecoinvent 是商业许可数据，只在本机使用；已经导入过 ecoinvent 的数据库不能再按公开版导入（公开部署请用新的空数据库）
+- 重复运行是安全的：按因子编号更新，不会产生重复，已有因子的 id 不变
+- 影响指标：所有因子都有 GWP100（专家口径）；ecoinvent 因子另有 CED 和 ReCiPe 2016 midpoint (H) 17 个类别；没有数值的不存（不当作 0）
 
 ## 数据安全规则
 

@@ -1,0 +1,3 @@
+code,method,name,unit
+ced_total,Cumulative Energy Demand (CED),cumulative energy demand: total,MJ-Eq
+recipe_h_water_use,"ReCiPe 2016 v1.03, midpoint (H)",water use,m3

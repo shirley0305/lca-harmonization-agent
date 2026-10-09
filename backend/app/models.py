@@ -1,9 +1,9 @@
 """数据库表（ORM 模型）：一个类 = 一张表，一个属性 = 一列。
 
-与 Detailed Design 第 1–3 节的 ER 图一一对应，共 14 张表，分 3 组：
+与 Detailed Design 的 ER 图一一对应（第 1–3 节 + 第 7 节 v0.2 的改动），目前 16 张表，分 3 组：
 - 输入数据：project、datapoint、source_file、activity、quality_flag
 - 匹配与审核：app_user、ef_mapping、mapping_suggestion、unit_conversion、agent_run、audit_log
-- 因子库：factor_source、emission_factor、correction_memory（Should S2）
+- 因子库：factor_source、emission_factor、impact_category、factor_impact、correction_memory（Should S2）
 """
 
 import enum
@@ -300,11 +300,16 @@ class FactorSource(Base):
 
 
 class EmissionFactor(Base):
-    """一个候选排放因子。组合 / 加权因子也按普通因子存，在 derivation_note 里说明。"""
+    """一个候选排放因子。组合 / 加权因子也按普通因子存，在 derivation_note 里说明。
+
+    数值不存在这张表里：一个因子在每个影响指标下各有一个值，存在 factor_impact。
+    """
 
     __tablename__ = "emission_factor"
 
     id: Mapped[int] = mapped_column(primary_key=True)
+    # 稳定编号（如 E00001），来自干净数据集；评估脚本靠它对上专家答案
+    code: Mapped[str] = mapped_column(String(20), unique=True)
     factor_source_id: Mapped[int] = mapped_column(
         ForeignKey("factor_source.id"), index=True
     )
@@ -312,11 +317,41 @@ class EmissionFactor(Base):
     reference_product: Mapped[str | None] = mapped_column(String(500))
     unit: Mapped[str] = mapped_column(String(50))
     geography: Mapped[str | None] = mapped_column(String(50))
-    gwp100_value: Mapped[float] = mapped_column(Float)
     year: Mapped[int | None]
     derivation_note: Mapped[str | None] = mapped_column(Text)
 
     source: Mapped[FactorSource] = relationship(back_populates="factors")
+    impacts: Mapped[list["FactorImpact"]] = relationship(back_populates="factor")
+
+
+class ImpactCategory(Base):
+    """一个影响指标，例如 IPCC 2021 GWP100（kg CO2-eq）、CED（MJ-eq）、ReCiPe 水耗（m3）。"""
+
+    __tablename__ = "impact_category"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    # 程序里用的短代码，如 "gwp100"、"ced_total"、"recipe_h_water"
+    code: Mapped[str] = mapped_column(String(80), unique=True)
+    method: Mapped[str] = mapped_column(String(100))  # 如 "IPCC 2021"
+    name: Mapped[str] = mapped_column(String(200))  # 如 "climate change"
+    unit: Mapped[str] = mapped_column(String(30))  # 如 "kg CO2-eq"
+
+
+class FactorImpact(Base):
+    """一个因子在一个影响指标下的值（因子 × 指标，每对一行）。"""
+
+    __tablename__ = "factor_impact"
+    __table_args__ = (UniqueConstraint("factor_id", "impact_category_id"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    factor_id: Mapped[int] = mapped_column(ForeignKey("emission_factor.id"), index=True)
+    impact_category_id: Mapped[int] = mapped_column(
+        ForeignKey("impact_category.id"), index=True
+    )
+    value: Mapped[float] = mapped_column(Float)
+
+    factor: Mapped[EmissionFactor] = relationship(back_populates="impacts")
+    category: Mapped[ImpactCategory] = relationship()
 
 
 class CorrectionMemory(Base):

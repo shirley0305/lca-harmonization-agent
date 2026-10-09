@@ -4,7 +4,7 @@ from logging.config import fileConfig
 
 from alembic import context
 
-from app import models  # noqa: F401  导入后 14 张表才会登记到 Base.metadata
+from app import models  # noqa: F401  导入后所有表才会登记到 Base.metadata
 from app.db import DATABASE_URL, Base, make_engine
 
 config = context.config
