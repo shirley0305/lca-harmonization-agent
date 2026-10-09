@@ -1,5 +1,5 @@
 # CI：每次推送到 main、或提 / 更新 Pull Request 时，GitHub 自动运行下面的检查
-# 两个 job（backend、frontend）同时在两台电脑上跑，互不影响
+# 三个 job（backend、frontend、docker）同时在三台电脑上跑，互不影响
 name: CI
 
 on:
@@ -61,3 +61,26 @@ jobs:
       # 类型检查（tsc）+ 打包，确认能成功构建出上线用的文件
       - name: Build
         run: npm run build
+
+  docker:
+    name: Docker build + smoke test
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v7
+
+      # 构建三个镜像并启动整个系统；--wait：等数据库和后端都“健康”了才继续
+      - name: Start the whole system
+        run: docker compose up --build --detach --wait
+
+      # 冒烟测试：浏览器访问的入口是前端（nginx），请求经 nginx 转给后端，后端连数据库
+      - name: Smoke test
+        run: curl --fail --silent --show-error http://localhost:8080/api/v1/health
+
+      - name: Show logs on failure
+        if: failure()
+        run: docker compose logs
+
+      - name: Stop
+        if: always()
+        run: docker compose down --volumes

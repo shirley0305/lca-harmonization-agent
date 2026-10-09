@@ -12,6 +12,7 @@ dependencies = [
     "uvicorn>=0.54.0",     # 服务器：监听端口、收发 HTTP 请求（类似 Tomcat）
     "sqlalchemy>=2.1.4",   # ORM：用 Python 类操作数据库（类似 JPA / Hibernate）
     "alembic>=1.20.0",     # 数据库迁移：记录并执行表结构的每次变化（类似 Flyway）
+    "psycopg[binary]>=3.3.6",   # PostgreSQL 驱动（Docker / 部署用；本机开发默认 SQLite）
 ]
 
 [tool.uv]

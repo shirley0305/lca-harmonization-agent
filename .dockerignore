@@ -1,0 +1,12 @@
+# 不放进镜像的东西：既让构建更快，也保证私有数据不会被打包
+.git
+.venv
+.env
+**/__pycache__
+.pytest_cache
+.ruff_cache
+data/
+outputs/
+*.db
+frontend/node_modules
+frontend/dist
