@@ -8,7 +8,7 @@ const { Header, Content } = Layout
 const STEPS = [
   { title: 'Upload', content: 'Upload and preview a file' },
   { title: 'Review', content: 'Review suggested factors' },
-  { title: 'Results', content: 'GWP results and export' },
+  { title: 'Results', content: 'Impact results and export' },
 ]
 
 const STATUS_TEXT: Record<HealthStatus, { type: 'info' | 'success' | 'error'; text: string }> = {
@@ -32,7 +32,7 @@ function App() {
       <Layout style={{ minHeight: '100vh' }}>
         <Header style={{ background: '#fff', borderBottom: '1px solid #e5e5e5' }}>
           <Typography.Text strong style={{ fontSize: 16 }}>
-            LCA Data Harmonization
+            AI-Assisted LCA Platform
           </Typography.Text>
         </Header>
         <Content style={{ padding: 24, maxWidth: 1100, width: '100%', margin: '0 auto' }}>

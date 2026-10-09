@@ -96,11 +96,38 @@ npm run build        # 类型检查 + 打包成 dist/（上线用）
 
 本地同时运行前后端：一个 Terminal 窗口启动后端（见上一节），另一个窗口在 `frontend/` 里 `npm run dev`，然后打开 http://localhost:5173/ ，页面显示 “Backend connected” 即表示前端已连通后端。
 
+## 用 Docker 一键运行（Issue #4）
+
+需要：Docker Desktop（已启动，菜单栏有小鲸鱼）。不需要另外装 Python、Node 或数据库。
+
+```bash
+docker compose up --build        # 构建并启动：数据库（PostgreSQL）+ 后端 + 前端
+```
+
+浏览器打开 http://localhost:8080 ，页面显示 “Backend connected” 即成功。`Ctrl + C` 停止；`docker compose down` 删除容器（数据还在 Docker 卷里），`docker compose down --volumes` 连数据库一起删。
+
+```
+docker-compose.yml        三个服务：db（postgres:17）、backend、frontend；数据库健康后才启动后端
+backend/Dockerfile        Python 3.12 + uv，只装运行依赖；启动时先 alembic upgrade head
+frontend/Dockerfile       两阶段：Node 打包 React → nginx 提供网页
+frontend/nginx.conf       nginx 把 /api 转给后端（作用同开发时的 Vite 代理）
+.dockerignore             data/、.env、.venv 等不进镜像（ecoinvent 等私有数据不会被打包）
+```
+
+因子库不会打包进镜像。需要时从本机导入到 Docker 里的数据库（数据库端口 5432 开放给本机）：
+
+```bash
+DATABASE_URL=postgresql+psycopg://lca:lca@localhost:5432/lca uv run scripts/import_factors.py
+```
+
+同一份代码靠 `DATABASE_URL` 切换数据库：本机开发默认 SQLite（`data/app.db`），Docker 和以后部署用 PostgreSQL。
+
 ## 持续集成（CI）
 
 每次推送到 main 或提 Pull Request，GitHub Actions 会自动运行（`.github/workflows/ci.yml`），结果显示在 PR 页面的 Checks 里：
 - 后端：ruff lint + 格式检查（`backend/`）+ pytest
 - 前端：oxlint + vitest + 构建
+- Docker：构建三个镜像、启动整个系统，访问 http://localhost:8080/api/v1/health 做冒烟测试
 
 ## PoC 第二步：真实数据评估（Week 4，已完成）
 

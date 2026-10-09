@@ -36,6 +36,11 @@ def run_migrations_online() -> None:
     """在线模式：连上数据库，真正执行迁移。"""
     engine = make_engine(url)
     with engine.connect() as connection:
+        if connection.dialect.name == "sqlite":
+            # SQLite 改列时 batch 会“建新表 → 复制 → 删旧表 → 换名”，期间其他表的外键
+            # 会暂时指向不存在的表；迁移期间先关掉外键检查（Alembic 文档推荐的做法）
+            connection.exec_driver_sql("PRAGMA foreign_keys=OFF")
+            connection.commit()  # 结束上面这句自动开启的事务，迁移再开自己的事务
         context.configure(
             connection=connection,
             target_metadata=target_metadata,

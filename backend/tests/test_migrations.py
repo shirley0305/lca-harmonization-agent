@@ -6,7 +6,7 @@ from alembic import command
 from alembic.autogenerate import compare_metadata
 from alembic.config import Config
 from alembic.runtime.migration import MigrationContext
-from sqlalchemy import inspect
+from sqlalchemy import inspect, text
 
 from app.db import Base, make_engine
 
@@ -43,4 +43,48 @@ def test_downgrade_removes_all_tables(tmp_path):
     with engine.connect() as connection:
         tables = set(inspect(connection).get_table_names()) - {"alembic_version"}
         assert tables == set()
+    engine.dispose()
+
+
+def test_factor_migration_keeps_existing_data(tmp_path):
+    """表里已有因子时，升级要把旧的 GWP 搬到 factor_impact，降级再搬回来（不能报错、不能丢数据）。"""
+    url = f"sqlite:///{tmp_path / 'test.db'}"
+    config = _alembic_config(url)
+    command.upgrade(
+        config, "5f552abb30c6"
+    )  # 只升到第一个迁移：旧结构，有 gwp100_value 列
+
+    engine = make_engine(url)
+    with engine.begin() as connection:
+        connection.execute(
+            text(
+                "INSERT INTO factor_source (name, version, public_ok) VALUES ('SEFR', '1', 1)"
+            )
+        )
+        connection.execute(
+            text(
+                "INSERT INTO emission_factor (factor_source_id, name, unit, gwp100_value) "
+                "VALUES (1, 'Grid electricity', 'kWh', 0.41)"
+            )
+        )
+
+    command.upgrade(config, "head")
+    with engine.connect() as connection:
+        code, value = connection.execute(
+            text(
+                "SELECT ef.code, fi.value FROM emission_factor ef "
+                "JOIN factor_impact fi ON fi.factor_id = ef.id "
+                "JOIN impact_category ic ON ic.id = fi.impact_category_id "
+                "WHERE ic.code = 'gwp100'"
+            )
+        ).one()
+    assert code == "F1"  # 旧因子拿到由 id 生成的临时编号
+    assert value == 0.41  # 旧的 GWP 值搬进了 factor_impact
+
+    command.downgrade(config, "5f552abb30c6")
+    with engine.connect() as connection:
+        restored = connection.execute(
+            text("SELECT gwp100_value FROM emission_factor")
+        ).scalar_one()
+    assert restored == 0.41  # 降级后 GWP 值搬回原来的列
     engine.dispose()

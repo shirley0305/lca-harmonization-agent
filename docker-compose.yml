@@ -1,0 +1,47 @@
+# 一条命令启动整个系统：docker compose up --build
+#   浏览器打开 http://localhost:8080
+# 三个容器：db（PostgreSQL 数据库）、backend（FastAPI）、frontend（nginx + 打包好的 React 页面）
+# 注意：这里的数据库密码只用于本机开发；部署到云上时改用环境变量 / 密钥（Week 16–17）
+
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: lca
+      POSTGRES_PASSWORD: lca
+      POSTGRES_DB: lca
+    volumes:
+      - db-data:/var/lib/postgresql/data   # 数据存在 Docker 卷里，容器删了数据还在
+    ports:
+      - "5432:5432"   # 开放给本机：可以从本机导入因子库（见 README）
+    healthcheck:      # 数据库真正能接受连接后才算“健康”
+      test: ["CMD-SHELL", "pg_isready -U lca -d lca"]
+      interval: 2s
+      retries: 30
+
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    environment:
+      DATABASE_URL: postgresql+psycopg://lca:lca@db:5432/lca   # db = 上面数据库服务的名字
+    depends_on:
+      db:
+        condition: service_healthy   # 等数据库健康了再启动后端
+    ports:
+      - "8000:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/v1/health')"]
+      interval: 3s
+      retries: 30
+
+  frontend:
+    build: ./frontend
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "8080:80"
+
+volumes:
+  db-data:
