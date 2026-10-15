@@ -16,3 +16,16 @@ Object.defineProperty(window, 'matchMedia', {
     dispatchEvent: () => false,
   }),
 })
+
+// jsdom 也没有 ResizeObserver（浏览器用它监听元素大小变化），antd 的表格和下拉框要用 → 补一个什么都不做的版本
+class ResizeObserverStub {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+}
+globalThis.ResizeObserver ??= ResizeObserverStub as unknown as typeof ResizeObserver
+
+// jsdom 不支持 getComputedStyle(元素, 伪元素)，antd 表格量滚动条宽度时会调用，测试里会打印
+// “Not implemented … pseudo-elements”。测试不需要伪元素的样式 → 忽略第二个参数
+const originalGetComputedStyle = window.getComputedStyle.bind(window)
+window.getComputedStyle = (element: Element) => originalGetComputedStyle(element)

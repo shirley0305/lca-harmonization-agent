@@ -1,7 +1,7 @@
 [project]
 name = "lca-harmonization-agent"
 version = "0.1.0"
-description = "AI Agent for LCA Data Harmonization, with an emission factor matching agent (NUS-ISS IA @ SIMTech)"
+description = "AI-Assisted LCA Platform: ISO 14040/44 LCA with an emission factor matching agent (NUS-ISS IA @ SIMTech)"
 requires-python = ">=3.12"
 dependencies = [
     "openai>=1.40",        # 调 LLM 的 SDK；DeepSeek 和 OpenAI 用同一套接口
@@ -13,6 +13,7 @@ dependencies = [
     "sqlalchemy>=2.1.4",   # ORM：用 Python 类操作数据库（类似 JPA / Hibernate）
     "alembic>=1.20.0",     # 数据库迁移：记录并执行表结构的每次变化（类似 Flyway）
     "psycopg[binary]>=3.3.6",   # PostgreSQL 驱动（Docker / 部署用；本机开发默认 SQLite）
+    "python-multipart>=0.0.32",   # 解析浏览器上传文件的请求（multipart/form-data），FastAPI 的 UploadFile 需要它
 ]
 
 [tool.uv]

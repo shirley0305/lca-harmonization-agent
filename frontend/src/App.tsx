@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Alert, ConfigProvider, Layout, Steps, Typography } from 'antd'
 import { fetchHealth, type HealthStatus } from './api'
+import UploadPage from './UploadPage'
 
 const { Header, Content } = Layout
 
@@ -43,9 +44,13 @@ function App() {
             title={STATUS_TEXT[health].text}
             showIcon
           />
-          <Typography.Paragraph type="secondary" style={{ marginTop: 24 }}>
-            {STEPS[current].title} page — coming soon.
-          </Typography.Paragraph>
+          {current === 0 ? (
+            <UploadPage />
+          ) : (
+            <Typography.Paragraph type="secondary" style={{ marginTop: 24 }}>
+              {STEPS[current].title} page — coming soon.
+            </Typography.Paragraph>
+          )}
         </Content>
       </Layout>
     </ConfigProvider>
