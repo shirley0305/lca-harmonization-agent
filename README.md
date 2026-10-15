@@ -43,7 +43,9 @@ uv run poc/recommend_ef.py             # 4. 跑全部
 系统是一个 Web 应用（在电脑浏览器里使用）：后端 FastAPI 提供 REST API，前端 React 页面调用它。
 
 ```
-backend/app/main.py             后端入口（目前有健康检查接口）
+backend/app/main.py             后端入口：健康检查接口，并挂上 app/api/ 下的各组接口
+backend/app/api/files.py        上传文件预览接口（见下文“上传文件预览”）
+backend/app/file_preview.py     读 Excel / CSV 的前 50 行（不依赖网络和数据库，测试直接调用）
 backend/app/db.py               数据库连接（默认 SQLite 文件 data/app.db，不进 Git）
 backend/app/models.py           数据库表（目前 16 张，与 Detailed Design 的 ER 图一致）
 backend/app/factor_import.py    导入因子库（见下文“导入因子库”）
@@ -65,6 +67,14 @@ uv run uvicorn app.main:app --reload --app-dir backend     # 启动后端（改�
 
 按 `Ctrl + C` 停止。
 
+### 上传文件预览（Issue #6）
+
+`POST /api/v1/files/preview`：上传一个 `.xlsx` 或 `.csv`（multipart 表单，字段名 `file`；可选查询参数 `sheet` 选工作表），返回所有工作表名和前 50 行、前 60 列的**原样**内容（每行带原文件行号；公式取 Excel 保存时的计算值）。不猜表头、不保存文件——找表头和列含义是 Issue #7。
+
+- 上限 50 MB（超过返回 413）；格式不支持、文件损坏、工作表不存在返回 422
+- 错误统一为 `{"code": ..., "message": ...}`，如 `unsupported_file_type`、`unreadable_file`、`sheet_not_found`、`file_too_large`
+- 需要 `python-multipart`（解析文件上传请求，已在依赖里）
+
 ### 数据库
 
 开发阶段用 SQLite（一个文件 `data/app.db`，不用安装数据库服务）；部署时设置环境变量 `DATABASE_URL` 换成 PostgreSQL，代码不用改。
@@ -80,9 +90,11 @@ uv run alembic downgrade -1                                  # 撤销最近一�
 需要：Node 24 LTS。以下命令都在 `frontend/` 里运行。
 
 ```
-frontend/src/App.tsx            页面（目前：顶栏 + 上传 / 审核 / 结果步骤条 + 后端连接状态）
+frontend/src/App.tsx            页面框架：顶栏 + 上传 / 审核 / 结果步骤条 + 后端连接状态
+frontend/src/UploadPage.tsx     第 1 步上传页：拖入文件 → 原样预览（行号、A/B/C 列名、切换工作表、错误提示）
+frontend/src/format.ts          预览表格用的小函数（Excel 式列名、长小数显示 6 位有效数字）
 frontend/src/api.ts             调用后端接口的函数
-frontend/src/App.test.tsx       前端测试（vitest）
+frontend/src/*.test.tsx         前端测试（vitest）
 frontend/vite.config.ts         开发服务器：/api 开头的请求转给本机后端（8000）
 ```
 
