@@ -46,6 +46,7 @@ uv run poc/recommend_ef.py             # 4. 跑全部
 backend/app/main.py             后端入口：健康检查接口，并挂上 app/api/ 下的各组接口
 backend/app/api/files.py        上传文件预览接口（见下文“上传文件预览”）
 backend/app/file_preview.py     读 Excel / CSV 的前 50 行（不依赖网络和数据库，测试直接调用）
+backend/app/matrix_extract.py   从专家 Matrix 的 ISO 技术矩阵抽取活动、阶段链和参考流（见下文“Matrix 抽取”）
 backend/app/db.py               数据库连接（默认 SQLite 文件 data/app.db，不进 Git）
 backend/app/models.py           数据库表（目前 18 张，与 Detailed Design 的 ER 图一致）
 backend/app/api/projects.py     项目和 datapoint 接口（新建、列出）
@@ -84,6 +85,17 @@ uv run uvicorn app.main:app --reload --app-dir backend     # 启动后端（改�
 - 上限 50 MB（超过返回 413）；格式不支持、文件损坏、工作表不存在返回 422
 - 错误统一为 `{"code": ..., "message": ...}`，如 `unsupported_file_type`、`unreadable_file`、`sheet_not_found`、`file_too_large`
 - 需要 `python-multipart`（解析文件上传请求，已在依赖里）
+
+### Matrix 抽取（Issue #7，第一部分：清洁 / 安保服务的 ISO 版式）
+
+`app/matrix_extract.py` 的 `extract_matrix(文件内容)`：自动找名字以 “ISO” 结尾的工作表和表头行（第 1 列 “Matrix …”、第 2 列 “Unit”），读出：
+- **阶段**：“Primary Processes” 下、Conversion 之前的列（Conversion 是换算到功能单位用的，不算阶段）
+- **活动**：每个 (flow, 阶段) 的非零值一条；输入在矩阵里是负数，抽出来取正数，并保留原始值和 Excel 行号
+- **阶段链**：中间流在一个阶段 +1、下一个阶段 −1 → 阶段 → 阶段（Process Map 用）
+- **参考流**：FU 列为 1 的 flow，以及它在 Conversion 列的换算系数
+- 跳过全零行、“Spare” 占位行和 “Scaling Factor” 以下的内容；符号和类型不一致（输入是正数等）时给出警告，不静默改掉
+
+只“读出来”：单位换算、类别分类、保存到数据库、专业服务的第二种版式在 #7 后续步骤做。
 
 ### 数据库
 
