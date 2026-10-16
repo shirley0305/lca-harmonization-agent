@@ -119,7 +119,7 @@ describe('UploadPage import (#7)', () => {
   ]
   const RESULT = {
     source_file_id: 1, sheet: 'Matrix ISO', activities: 2, links: 1,
-    stages: ['Operations', 'Demobilisation'], stages_adopted: false,
+    stages: ['Operations', 'Demobilisation'], stages_adopted: false, replaced: false,
     unmatched_stages: ['Demobilisation'],
     reference_flow: { name: 'Service', unit: 'm2*man-day', conversion_factor: 500 },
     empty_rows: 1,
@@ -162,6 +162,19 @@ describe('UploadPage import (#7)', () => {
     expect(onImported).toHaveBeenCalledOnce()
     const post = calls.find((c) => c.url === '/api/v1/datapoints/3/files')
     expect(post?.body).toBeInstanceOf(FormData)
+  })
+
+  it('says when the import replaced an earlier one of the same file', async () => {
+    fakeBackend({
+      'GET /api/v1/datapoints/3/activities': ACTIVITIES,
+      'POST /api/v1/files/preview': PREVIEW,
+      'POST /api/v1/datapoints/3/files': () => ({ status: 201, body: { ...RESULT, replaced: true } }),
+    })
+    render(<UploadPage datapoint={DP} />)
+    chooseFile()
+    await screen.findByText('Electricity')
+    fireEvent.click(screen.getByRole('button', { name: 'Import activities into D1' }))
+    expect(await screen.findByText('Replaced the previous import of this file.')).toBeInTheDocument()
   })
 
   it('shows activities imported earlier when the page opens', async () => {

@@ -2,6 +2,7 @@
 
 POST /api/v1/datapoints/{id}/files：文件 → 抽取（matrix_extract）→ 存进数据库（inventory_import）。
 任何一步出错，整次导入一起撤销（不会留下半截数据）。
+同名文件再次导入 = 替换上一次的导入（已审核过的不让替换，返回 409）。
 """
 
 from fastapi import APIRouter, UploadFile
@@ -11,7 +12,7 @@ from sqlalchemy import select
 from app.api import files
 from app.api.errors import api_error
 from app.db import SessionDep
-from app.inventory_import import ImportSummary, import_matrix
+from app.inventory_import import ImportConflictError, ImportSummary, import_matrix
 from app.matrix_extract import MatrixExtractError, extract_matrix
 from app.models import Activity, Datapoint
 
@@ -25,6 +26,7 @@ class ImportResult(BaseModel):
     links: int
     stages: list[str]
     stages_adopted: bool
+    replaced: bool  # 替换了同名文件的上一次导入
     unmatched_stages: list[str]
     reference_flow: dict | None
     empty_rows: int
@@ -79,6 +81,9 @@ def upload_and_import(datapoint_id: int, file: UploadFile, session: SessionDep):
     try:
         summary: ImportSummary = import_matrix(session, dp, filename, extraction)
         session.commit()
+    except ImportConflictError as e:
+        session.rollback()
+        return api_error(409, e.code, e.message)
     except Exception:
         session.rollback()  # 存到一半出错：全部撤销
         raise
