@@ -175,6 +175,7 @@ export const saveGoalScope = (datapointId: number, input: GoalScopeInput) =>
 export interface ImportResult {
   source_file_id: number
   sheet: string
+  layout: 'iso_matrix' | 'activity_list' // 技术矩阵 / 活动清单（专业服务）
   activities: number
   links: number
   stages: string[]

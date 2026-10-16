@@ -22,6 +22,7 @@ router = APIRouter(prefix="/api/v1", tags=["inventory"])
 class ImportResult(BaseModel):
     source_file_id: int
     sheet: str
+    layout: str  # iso_matrix（矩阵）或 activity_list（活动清单）
     activities: int
     links: int
     stages: list[str]
@@ -54,7 +55,7 @@ def not_found(datapoint_id: int):
     "/datapoints/{datapoint_id}/files", response_model=ImportResult, status_code=201
 )
 def upload_and_import(datapoint_id: int, file: UploadFile, session: SessionDep):
-    """上传一个 Matrix（第一种版式：ISO 技术矩阵），把活动、阶段、过程链存进这个 datapoint。"""
+    """上传一个 Matrix（ISO 技术矩阵或活动清单两种版式），把活动、阶段、过程链存进这个 datapoint。"""
     dp = session.get(Datapoint, datapoint_id)
     if dp is None:
         return not_found(datapoint_id)

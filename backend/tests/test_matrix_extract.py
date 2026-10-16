@@ -173,3 +173,114 @@ def test_files_that_are_not_a_matrix_give_a_clear_error(data, sheet, code):
     with pytest.raises(MatrixExtractError) as err:
         extract_matrix(data, sheet=sheet)
     assert err.value.code == code
+
+
+# ---------- 第二种版式：活动清单（专业服务的 Matrix），数字是虚构的 ----------
+
+
+def list_rows():
+    """照专业服务 Matrix 的结构：表头在第 3 行，阶段 / 过程只写在每组第一行。"""
+    return [
+        [],
+        [None, None, None, None, None, None, None, "Total emissions"],
+        [
+            None,
+            "Life Cycle Stage",
+            None,
+            "Process",
+            "Activity Data",
+            "Activity Data Amount",
+            "Unit",
+            "Emission Factor Name",
+            "Result",
+            "Unit",
+        ],
+        [
+            None,
+            1,
+            "Organization Level (Overhead)",
+            "Company inputs",
+            "Fuel",
+            0,
+            "#REF!",
+            "Diesel",
+            0,
+            "kg",
+        ],
+        [None, None, None, None, "Electricity", 1200, "kWh", "Grid", 600, "kg"],
+        [None, None, None, None, "Water", 30.5, "m3", "Water EF", 12, "kg"],
+        [
+            None,
+            2,
+            "Contract Level",
+            "Contract specific",
+            "Laptop",
+            0.1,
+            "unit",
+            "Laptop EF",
+            20,
+            "kg",
+        ],
+        [
+            None,
+            None,
+            None,
+            None,
+            "Waste (Laptop)",
+            0.2,
+            "kg",
+            "Incineration",
+            0.1,
+            "kg",
+        ],
+        [],
+        [None, None, None, None, None, None, "Further Analysis", "Item"],
+        [
+            None,
+            None,
+            None,
+            None,
+            None,
+            1,
+            "Organization Level (Overhead)",
+            "Total emissions/year",
+        ],
+    ]
+
+
+def test_activity_list_layout_is_read_row_by_row():
+    data = make_xlsx({"Demo C1 (ISO)": list_rows(), "Demo C1 (PACT)": [["other"]]})
+    r = extract_matrix(data)
+    assert r.sheet == "Demo C1 (ISO)"  # “(ISO)” 结尾也认，(PACT) 不读
+    assert r.layout == "activity_list"
+    assert r.header_row == 3
+    assert r.stages == ["Organization Level (Overhead)", "Contract Level"]
+    got = [
+        (f.source_row, f.name, f.quantity, f.unit, f.stage, f.process) for f in r.flows
+    ]
+    assert got == [
+        (
+            5,
+            "Electricity",
+            1200,
+            "kWh",
+            "Organization Level (Overhead)",
+            "Company inputs",
+        ),
+        (6, "Water", 30.5, "m3", "Organization Level (Overhead)", "Company inputs"),
+        (7, "Laptop", 0.1, "unit", "Contract Level", "Contract specific"),
+        (8, "Waste (Laptop)", 0.2, "kg", "Contract Level", "Contract specific"),
+    ]  # 阶段 / 过程往下沿用；“Further Analysis” 以下不读
+    assert all(f.flow_type is None for f in r.flows)  # 这种版式没有输入 / 输出列
+    assert r.empty_rows == [4]  # 数量为 0（单位是 #REF! 也不报警告）
+    assert r.links == [] and r.reference_flow is None
+    assert r.warnings == []
+
+
+def test_activity_list_reports_a_broken_unit_on_a_used_row():
+    rows = list_rows()
+    rows[4] = [None, None, None, None, "Electricity", 1200, "#REF!", "Grid", 600, "kg"]
+    r = extract_matrix(make_xlsx({"Demo C1 (ISO)": rows}))
+    electricity = next(f for f in r.flows if f.name == "Electricity")
+    assert electricity.unit == ""
+    assert any("Electricity" in w and "#REF!" in w for w in r.warnings)

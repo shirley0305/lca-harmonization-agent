@@ -43,14 +43,22 @@ interface Props {
 
 function ImportSummary({ result }: { result: ImportResult }) {
   const ref = result.reference_flow
+  const isList = result.layout === 'activity_list'
   return (
     <Alert
       type={result.warnings.length > 0 ? 'warning' : 'success'}
       showIcon
-      title={`Imported ${result.activities} activities and ${result.links} stage links from '${result.sheet}'.`}
+      title={
+        isList
+          ? `Imported ${result.activities} activities from '${result.sheet}'.`
+          : `Imported ${result.activities} activities and ${result.links} stage links from '${result.sheet}'.`
+      }
       description={
         <>
           {result.replaced && <div>Replaced the previous import of this file.</div>}
+          {isList && (
+            <div>Activity list layout: the file has no stage links or reference flow.</div>
+          )}
           <div>
             Stages: {result.stages.join(' → ')}
             {result.stages_adopted && ' (added to the goal and scope)'}
