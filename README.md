@@ -47,6 +47,9 @@ backend/app/main.py             后端入口：健康检查接口，并挂上 ap
 backend/app/api/files.py        上传文件预览接口（见下文“上传文件预览”）
 backend/app/file_preview.py     读 Excel / CSV 的前 50 行（不依赖网络和数据库，测试直接调用）
 backend/app/matrix_extract.py   从专家 Matrix 抽取活动、阶段链和参考流（技术矩阵 / 活动清单两种版式，见下文“Matrix 抽取”）
+backend/app/units.py            单位标准化：统一成因子库的写法，只换算量级（见下文“单位标准化”）
+backend/app/inventory_import.py 把抽取结果存进 datapoint：活动、过程、过程链（见下文“Matrix 导入到 datapoint”）
+backend/app/api/inventory.py    导入 Matrix、读活动清单的接口
 backend/app/db.py               数据库连接（默认 SQLite 文件 data/app.db，不进 Git）
 backend/app/models.py           数据库表（目前 20 张：ER 图的 18 张 + #7 加的 process、process_link）
 backend/app/api/projects.py     项目和 datapoint 接口（新建、列出）
@@ -110,7 +113,16 @@ uv run uvicorn app.main:app --reload --app-dir backend     # 启动后端（改�
 
 `GET /api/v1/datapoints/{id}/activities`：读活动清单。前端 Upload 页预览后点 “Import activities” 导入，下面显示清单（阶段对应不上的标橙色）。
 
-单位换算、类别分类在 #7 后续步骤做。
+### 单位标准化（Issue #7）
+
+`app/units.py` 的 `standardize(数量, 单位)`：导入时每条活动都做，结果存在 `std_quantity` / `std_unit`，原数量和原单位不动。
+- 标准写法 = 因子库（ecoinvent / SEFR / 文献）里的写法：kwh → kWh、pax-km → person*km、piece → unit、h → hour
+- 只换算量级：Wh → kWh（× 0.001）、g → kg、MWh → kWh；不跨量纲（kWh 不转 MJ），那要看匹配到的因子用什么单位（#8）
+- 金额（USD、SGD）和次数（scan）也是合法单位：文献里有按金额、按次数的因子
+- 认不出的单位不猜：标准单位留空，导入摘要给警告，活动清单标橙色
+- 用 24 个专家 Matrix 的 1,530 条活动核对：19 种写法全部认出
+
+类别分类在 #7 后续步骤做。
 
 ### 数据库
 

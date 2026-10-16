@@ -110,10 +110,12 @@ describe('UploadPage import (#7)', () => {
   const ACTIVITIES = [
     {
       id: 1, source_file_id: 1, source_row: 7, name: 'Laptop', quantity: 0.5, unit: 'unit',
+      std_quantity: 0.5, std_unit: 'unit',
       flow_type: 'input', stage: 'Operations', stage_id: 2, process_id: 2,
     },
     {
       id: 2, source_file_id: 1, source_row: 9, name: 'Waste (laptop)', quantity: 1.2, unit: 'kg',
+      std_quantity: 1.2, std_unit: 'kg',
       flow_type: 'output', stage: 'Demobilisation', stage_id: null, process_id: 3,
     },
   ]
@@ -199,6 +201,14 @@ describe('UploadPage import (#7)', () => {
     render(<UploadPage datapoint={DP} />)
     expect(await screen.findByText('Activities in D1 (2)')).toBeInTheDocument()
     expect(screen.getByText('Laptop')).toBeInTheDocument()
+    expect(screen.getByText('1.2 kg')).toBeInTheDocument() // Standardised 列
+  })
+
+  it('marks activities whose unit is not recognised', async () => {
+    const odd = { ...ACTIVITIES[0], id: 9, name: 'Mystery', unit: 'bananas', std_quantity: null, std_unit: null }
+    fakeBackend({ 'GET /api/v1/datapoints/3/activities': [odd] })
+    render(<UploadPage datapoint={DP} />)
+    expect(await screen.findByText('unknown unit')).toBeInTheDocument()
   })
 
   it('shows the backend message when the file is not a matrix', async () => {

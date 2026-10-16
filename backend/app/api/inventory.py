@@ -15,6 +15,7 @@ from app.db import SessionDep
 from app.inventory_import import ImportConflictError, ImportSummary, import_matrix
 from app.matrix_extract import MatrixExtractError, extract_matrix
 from app.models import Activity, Datapoint
+from app.units import standardize
 
 router = APIRouter(prefix="/api/v1", tags=["inventory"])
 
@@ -41,6 +42,8 @@ class ActivityOut(BaseModel):
     name: str
     quantity: float | None
     unit: str | None
+    std_quantity: float | None  # 标准化后的数量和单位（单位认不出时为空）
+    std_unit: str | None
     flow_type: str | None
     stage: str | None  # 文件里写的阶段
     stage_id: int | None  # 对应的 Goal & Scope 阶段（对应不上为空）
@@ -101,18 +104,24 @@ def list_activities(datapoint_id: int, session: SessionDep):
         .where(Activity.datapoint_id == datapoint_id)
         .order_by(Activity.source_file_id, Activity.source_row, Activity.id)
     )
-    return [
-        ActivityOut(
-            id=a.id,
-            source_file_id=a.source_file_id,
-            source_row=a.source_row,
-            name=a.raw_name,
-            quantity=a.quantity,
-            unit=a.unit,
-            flow_type=a.flow_type,
-            stage=a.stage,
-            stage_id=a.stage_id,
-            process_id=a.process_id,
-        )
-        for a in rows
-    ]
+    return [_activity_out(a) for a in rows]
+
+
+def _activity_out(a: Activity) -> ActivityOut:
+    std_quantity, std_unit = a.std_quantity, a.std_unit
+    if std_unit is None:  # 单位标准化之前导入的记录：当场按原单位算一次
+        std_quantity, std_unit = standardize(a.quantity, a.unit)
+    return ActivityOut(
+        id=a.id,
+        source_file_id=a.source_file_id,
+        source_row=a.source_row,
+        name=a.raw_name,
+        quantity=a.quantity,
+        unit=a.unit,
+        std_quantity=std_quantity,
+        std_unit=std_unit,
+        flow_type=a.flow_type,
+        stage=a.stage,
+        stage_id=a.stage_id,
+        process_id=a.process_id,
+    )

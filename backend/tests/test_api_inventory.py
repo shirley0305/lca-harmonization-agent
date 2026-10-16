@@ -9,7 +9,14 @@ from test_matrix_extract import STAGES, list_rows, make_xlsx, matrix_rows
 
 from app.db import Base, get_session, make_engine
 from app.main import app
-from app.models import EfMapping, ImpactCategory, Process, ProcessLink, SourceFile
+from app.models import (
+    Activity,
+    EfMapping,
+    ImpactCategory,
+    Process,
+    ProcessLink,
+    SourceFile,
+)
 
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 MATRIX = make_xlsx({"Cover": [["notes"]], "Matrix (T1) ISO": matrix_rows()})
@@ -94,6 +101,40 @@ def test_import_saves_activities_and_adopts_stages_when_none_set(client):
     ]
     assert all(a["stage_id"] and a["process_id"] for a in acts)
     assert acts[0]["source_row"] == 7  # 能追溯回 Excel 行号
+    # 单位标准化：样例里的单位本来就是标准写法
+    assert [(a["std_quantity"], a["std_unit"]) for a in acts[2:]] == [
+        (2.0, "kWh"),
+        (1.2, "kg"),
+    ]
+
+
+def test_units_are_standardised_and_unknown_ones_reported(client):
+    dp = new_datapoint(client)
+    rows = matrix_rows(
+        extra_rows=[
+            ["Battery", "Wh", "input", 0, None, -500, 0, 0, 0, 0],
+            ["Bus ride", "pax-km", "input", 0, None, 0, -12, 0, 0, 0],
+            ["Mystery", "bananas", "input", 0, None, 0, -1, 0, 0, 0],
+        ]
+    )
+    s = upload(client, dp, make_xlsx({"Matrix (T1) ISO": rows})).json()
+    assert any("'bananas' (1)" in w for w in s["warnings"])
+    acts = {
+        a["name"]: a for a in client.get(f"/api/v1/datapoints/{dp}/activities").json()
+    }
+    assert (acts["Battery"]["quantity"], acts["Battery"]["unit"]) == (
+        500,
+        "Wh",
+    )  # 原样保留
+    assert (acts["Battery"]["std_quantity"], acts["Battery"]["std_unit"]) == (
+        0.5,
+        "kWh",
+    )
+    assert acts["Bus ride"]["std_unit"] == "person*km"
+    assert (acts["Mystery"]["std_quantity"], acts["Mystery"]["std_unit"]) == (
+        None,
+        None,
+    )
 
 
 def test_processes_and_links_are_saved(client, engine):
@@ -223,6 +264,19 @@ def test_activity_list_matrix_is_imported_with_its_processes(client, engine):
         "Contract Level"
     ] * 2
     assert all(a["stage_id"] and a["process_id"] for a in acts)
+
+
+def test_activities_imported_before_standardisation_are_standardised_on_read(
+    client, engine
+):
+    dp = new_datapoint(client)
+    upload(client, dp)
+    with Session(engine) as db:  # 模拟加单位标准化之前导入的记录
+        for a in db.scalars(select(Activity)):
+            a.std_quantity = a.std_unit = None
+        db.commit()
+    acts = client.get(f"/api/v1/datapoints/{dp}/activities").json()
+    assert all(a["std_unit"] for a in acts)
 
 
 @pytest.mark.parametrize(

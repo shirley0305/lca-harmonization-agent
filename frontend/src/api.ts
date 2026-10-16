@@ -194,6 +194,8 @@ export interface Activity {
   name: string
   quantity: number | null
   unit: string | null
+  std_quantity: number | null // 标准化后的数量和单位（单位认不出时为 null）
+  std_unit: string | null
   flow_type: string | null
   stage: string | null // 文件里写的阶段
   stage_id: number | null // 对应的 Goal & Scope 阶段；对应不上为 null
