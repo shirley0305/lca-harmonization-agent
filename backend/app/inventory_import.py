@@ -160,9 +160,11 @@ def import_matrix(
         or 0
     )
     for key, (name, stage_name) in wanted.items():
-        if key not in processes:
+        stage = by_name.get(stage_name.lower())
+        if key in processes:  # 复用的过程：按当前的 Goal & Scope 重新挂阶段
+            processes[key].stage_id = stage.id if stage else None
+        else:
             next_seq += 1
-            stage = by_name.get(stage_name.lower())
             process = Process(
                 datapoint_id=dp.id,
                 stage_id=stage.id if stage else None,
@@ -244,3 +246,28 @@ def import_matrix(
         empty_rows=len(extraction.empty_rows),
         warnings=warnings,
     )
+
+
+def relink_unassigned(session: Session, dp: Datapoint) -> None:
+    """Goal & Scope 加回（或改名对上）一个阶段后，把之前对不上、没有阶段的活动和过程挂回去。
+
+    活动按文件里写的阶段名对应（不分大小写）；过程跟着它的活动走（矩阵版式里过程名 = 阶段名）。
+    """
+    by_name = {s.name.lower(): s.id for s in dp.stages}
+    loose = select(Activity).where(
+        Activity.datapoint_id == dp.id,
+        Activity.stage_id.is_(None),
+        Activity.stage.is_not(None),
+    )
+    for activity in session.scalars(loose):
+        activity.stage_id = by_name.get(activity.stage.lower())
+    session.flush()
+    for process in session.scalars(
+        select(Process).where(Process.datapoint_id == dp.id, Process.stage_id.is_(None))
+    ):
+        process.stage_id = session.scalar(
+            select(Activity.stage_id)
+            .where(Activity.process_id == process.id, Activity.stage_id.is_not(None))
+            .limit(1)
+        ) or by_name.get(process.name.lower())
+    session.flush()

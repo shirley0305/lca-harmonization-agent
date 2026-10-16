@@ -13,6 +13,7 @@ from app.models import (
     Activity,
     EfMapping,
     ImpactCategory,
+    LifeCycleStage,
     Process,
     ProcessLink,
     SourceFile,
@@ -277,6 +278,71 @@ def test_activities_imported_before_standardisation_are_standardised_on_read(
         db.commit()
     acts = client.get(f"/api/v1/datapoints/{dp}/activities").json()
     assert all(a["std_unit"] for a in acts)
+
+
+def test_process_map_lists_processes_in_stage_order_with_flows_and_links(client):
+    dp = new_datapoint(client)
+    upload(client, dp)
+    m = client.get(f"/api/v1/datapoints/{dp}/process-map").json()
+    assert [s["name"] for s in m["stages"]] == STAGES
+    assert [p["name"] for p in m["processes"]] == STAGES  # 按阶段顺序
+    names = {p["id"]: p["name"] for p in m["processes"]}
+    assert [
+        (names[x["from_process_id"]], names[x["to_process_id"]]) for x in m["links"]
+    ] == [
+        ("Pre-engagement", "Operations"),
+        ("Operations", "Demobilisation"),
+    ]
+    waste = next(f for f in m["flows"] if f["name"] == "Waste (laptop)")
+    assert names[waste["process_id"]] == "Demobilisation"
+    assert (waste["flow_type"], waste["quantity"], waste["unit"]) == (
+        "output",
+        1.2,
+        "kg",
+    )
+    assert {f["mapping_status"] for f in m["flows"]} == {"not_matched"}
+
+
+def test_process_map_puts_processes_without_a_stage_last(client):
+    dp = new_datapoint(client)
+    set_stages(client, dp, ["Operations", "Pre-engagement"])  # 没有 Demobilisation
+    upload(client, dp)
+    m = client.get(f"/api/v1/datapoints/{dp}/process-map").json()
+    assert [p["name"] for p in m["processes"]] == [
+        "Operations",
+        "Pre-engagement",
+        "Demobilisation",
+    ]
+    assert m["processes"][-1]["stage_id"] is None
+
+
+def test_process_map_of_unknown_datapoint_is_404(client):
+    r = client.get("/api/v1/datapoints/999/process-map")
+    assert r.status_code == 404
+
+
+def test_adding_a_stage_back_relinks_its_activities_and_process(client):
+    dp = new_datapoint(client)
+    upload(client, dp)
+    set_stages(client, dp, ["Pre-engagement", "Operations"])  # 删掉 Demobilisation
+    set_stages(client, dp, STAGES)  # 再加回来（新的一行阶段）
+    acts = client.get(f"/api/v1/datapoints/{dp}/activities").json()
+    assert all(a["stage_id"] for a in acts)
+    m = client.get(f"/api/v1/datapoints/{dp}/process-map").json()
+    assert all(p["stage_id"] for p in m["processes"])
+    assert [p["name"] for p in m["processes"]] == STAGES  # 顺序也恢复
+
+
+def test_reimport_moves_reused_processes_to_the_current_stages(client, engine):
+    dp = new_datapoint(client)
+    set_stages(client, dp, ["Pre-engagement", "Operations"])
+    upload(client, dp)  # Demobilisation 对不上：过程没有阶段
+    with Session(engine) as db:  # 模拟旧数据：阶段加回来了，但过程还没挂上
+        db.add(LifeCycleStage(datapoint_id=dp, name="Demobilisation", seq=3))
+        db.commit()
+    upload(client, dp)  # 重新导入：复用的过程也要挂到当前阶段
+    m = client.get(f"/api/v1/datapoints/{dp}/process-map").json()
+    assert all(p["stage_id"] for p in m["processes"])
 
 
 @pytest.mark.parametrize(

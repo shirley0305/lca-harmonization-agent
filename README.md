@@ -50,6 +50,7 @@ backend/app/matrix_extract.py   从专家 Matrix 抽取活动、阶段链和参�
 backend/app/units.py            单位标准化：统一成因子库的写法，只换算量级（见下文“单位标准化”）
 backend/app/inventory_import.py 把抽取结果存进 datapoint：活动、过程、过程链（见下文“Matrix 导入到 datapoint”）
 backend/app/api/inventory.py    导入 Matrix、读活动清单的接口
+backend/app/api/process_map.py  Process Map 接口（见下文“Process Map”）
 backend/app/db.py               数据库连接（默认 SQLite 文件 data/app.db，不进 Git）
 backend/app/models.py           数据库表（目前 20 张：ER 图的 18 张 + #7 加的 process、process_link）
 backend/app/api/projects.py     项目和 datapoint 接口（新建、列出）
@@ -112,6 +113,15 @@ uv run uvicorn app.main:app --reload --app-dir backend     # 启动后端（改�
 - 同一个 datapoint 再次导入**同名文件** = 替换上一次的导入（旧的活动和过程链删掉、按新文件重存，返回 `replaced: true`）；上一次的活动已经审核过时拒绝替换（409 `import_has_reviews`），换个文件名上传即可
 
 `GET /api/v1/datapoints/{id}/activities`：读活动清单。前端 Upload 页预览后点 “Import activities” 导入，下面显示清单（阶段对应不上的标橙色）。
+
+### Process Map（M8，只读）
+
+`GET /api/v1/datapoints/{id}/process-map`：阶段、过程（按阶段顺序）、流（活动，带标准化后的数量和单位、因子匹配状态）、过程链。前端 Upload 页活动清单上方切到 **Process map** 标签，样式照 ADVISE 的 process map：输入（IN，绿色胶囊）→ 过程（PROCESS，按阶段着色）→ 输出（OUT，蓝色胶囊），中间流（INT，橙色胶囊 + 橙色虚线）把各阶段的过程串成一条链，数量写在线上；活动清单版式没有输入 / 输出，标为 FLOW、放在输入一侧。
+- 布局按列排（`frontend/src/processMapLayout.ts` 的纯函数）：每段固定为“输入 | 过程 | 输出 | 中间流”，每列以同一条水平中线居中，主干线穿过的列在中线留出通道——规则固定、每次画得一样、可测试
+- 中间流的线会“流动”：虚线往前走，再加一个沿线移动的小圆点（系统开了“减少动态效果”时不显示圆点）
+- **点图例里的阶段（或点一个过程）**：这个阶段的过程和相连的流高亮，其余变暗，镜头平滑移到这个阶段；再点一次或点空白处取消
+- 搜索（不匹配的变淡）、鼠标指向节点时高亮它和相连的节点、浮动的阶段图例和统计、全屏、**导出 PNG**（`html-to-image`，按全部节点的范围出图）、回到起始视图、缩放；打开时对准第一个过程
+- 用 React Flow（`@xyflow/react`）画；只读，编辑仍在活动清单里做。ADVISE 里一个阶段可以有几个过程（研究员手工加的，Matrix 文件里没有）；本系统从文件生成时一个阶段一个过程
 
 ### 单位标准化（Issue #7）
 
