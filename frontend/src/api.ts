@@ -44,15 +44,14 @@ export class ApiError extends Error {
   }
 }
 
-export async function previewFile(file: File, sheet?: string): Promise<FilePreview> {
+// 上传文件（multipart/form-data），出错时抛出 ApiError
+async function postFile<T>(url: string, file: File): Promise<T> {
   // FormData = 浏览器自带的“包裹”，fetch 会把它按 multipart/form-data 发出去
   const form = new FormData()
   form.append('file', file) // 字段名必须叫 file，和后端参数名一致
-  const query = sheet ? `?sheet=${encodeURIComponent(sheet)}` : ''
-
   let response: Response
   try {
-    response = await fetch(`/api/v1/files/preview${query}`, { method: 'POST', body: form })
+    response = await fetch(url, { method: 'POST', body: form })
   } catch {
     throw new ApiError('network_error', 'Backend not reachable.')
   }
@@ -63,7 +62,12 @@ export async function previewFile(file: File, sheet?: string): Promise<FilePrevi
       body?.message ?? `Upload failed (HTTP ${response.status}).`,
     )
   }
-  return body as FilePreview
+  return body as T
+}
+
+export function previewFile(file: File, sheet?: string): Promise<FilePreview> {
+  const query = sheet ? `?sheet=${encodeURIComponent(sheet)}` : ''
+  return postFile<FilePreview>(`/api/v1/files/preview${query}`, file)
 }
 
 // ---- 通用：发 JSON 请求，出错时抛出 ApiError（后端统一返回 {code, message}）----
@@ -164,3 +168,38 @@ export const saveGoalScope = (datapointId: number, input: GoalScopeInput) =>
     method: 'PUT',
     body: JSON.stringify(input),
   })
+
+// ---- 导入 Matrix（#7）：POST /datapoints/{id}/files，GET /datapoints/{id}/activities ----
+
+// 和后端 app/api/inventory.py 的 ImportResult 一致
+export interface ImportResult {
+  source_file_id: number
+  sheet: string
+  activities: number
+  links: number
+  stages: string[]
+  stages_adopted: boolean // true = 文件里的阶段被写进了 Goal & Scope
+  unmatched_stages: string[]
+  reference_flow: { name: string; unit: string; conversion_factor: number | null } | null
+  empty_rows: number
+  warnings: string[]
+}
+
+export interface Activity {
+  id: number
+  source_file_id: number | null
+  source_row: number | null // Excel 行号
+  name: string
+  quantity: number | null
+  unit: string | null
+  flow_type: string | null
+  stage: string | null // 文件里写的阶段
+  stage_id: number | null // 对应的 Goal & Scope 阶段；对应不上为 null
+  process_id: number | null
+}
+
+export const importMatrix = (datapointId: number, file: File) =>
+  postFile<ImportResult>(`/api/v1/datapoints/${datapointId}/files`, file)
+
+export const listActivities = (datapointId: number) =>
+  requestJson<Activity[]>(`/api/v1/datapoints/${datapointId}/activities`)

@@ -8,11 +8,12 @@
 
 from fastapi import APIRouter
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import select
+from sqlalchemy import select, update
+from sqlalchemy.orm import Session
 
 from app.api.errors import api_error
 from app.db import SessionDep
-from app.models import Datapoint, ImpactCategory, LifeCycleStage
+from app.models import Activity, Datapoint, ImpactCategory, LifeCycleStage, Process
 
 router = APIRouter(prefix="/api/v1", tags=["goal and scope"])
 
@@ -90,6 +91,38 @@ def blank_to_none(value: str | None) -> str | None:
     return value.strip()
 
 
+def replace_stages(session: Session, dp: Datapoint, names: list[str]) -> None:
+    """按新的顺序保存阶段：名字相同（不分大小写）的阶段保留原来那一行，只改顺序。
+
+    为什么不整组删掉重建：活动和过程会挂在阶段上（stage_id），删掉重建会让它们断开。
+    被删掉的阶段：先把挂在它上面的活动 / 过程的 stage_id 置空（它们留着，等研究员重新归类），再删。
+    """
+    existing = {s.name.lower(): s for s in dp.stages}
+    new_list = []
+    for name in names:
+        stage = existing.pop(name.lower(), None) or LifeCycleStage(name=name)
+        stage.name = name  # 大小写可能改了
+        new_list.append(stage)
+
+    removed_ids = [s.id for s in existing.values()]
+    if removed_ids:
+        for model in (Activity, Process):
+            session.execute(
+                update(model)
+                .where(model.stage_id.in_(removed_ids))
+                .values(stage_id=None)
+            )
+
+    # 先把留下来的阶段的 seq 改成临时的负数，避免和新顺序撞上 (datapoint, seq) 唯一约束
+    for stage in dp.stages:
+        stage.seq = -stage.id
+    session.flush()
+    dp.stages = new_list  # 不在新列表里的阶段被删除（delete-orphan）
+    for i, stage in enumerate(new_list, start=1):
+        stage.seq = i
+    session.flush()
+
+
 def not_found(datapoint_id: int):
     return api_error(404, "datapoint_not_found", f"Datapoint {datapoint_id} not found.")
 
@@ -149,13 +182,7 @@ def put_goal_scope(datapoint_id: int, body: GoalScopeIn, session: SessionDep):
     dp.time_period = blank_to_none(body.time_period)
     dp.geography = blank_to_none(body.geography)
 
-    # 阶段整组替换：先清空并 flush（真正删掉旧行），再按新顺序加——
-    # 否则新旧阶段的 (datapoint, seq) 会暂时重复，撞上唯一约束
-    dp.stages.clear()
-    session.flush()
-    dp.stages.extend(
-        LifeCycleStage(name=name, seq=i) for i, name in enumerate(stage_names, start=1)
-    )
+    replace_stages(session, dp, stage_names)
 
     by_code = {c.code: c for c in categories}
     dp.impact_categories = [by_code[c] for c in codes]

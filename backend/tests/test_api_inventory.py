@@ -1,0 +1,197 @@
+"""测试 Matrix 导入（#7 第二部分）：上传 → 存进 datapoint → 读活动清单。数字是虚构的。"""
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+from sqlalchemy.pool import StaticPool
+from test_matrix_extract import STAGES, make_xlsx, matrix_rows
+
+from app.db import Base, get_session, make_engine
+from app.main import app
+from app.models import ImpactCategory, Process, ProcessLink, SourceFile
+
+XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+MATRIX = make_xlsx({"Cover": [["notes"]], "Matrix (T1) ISO": matrix_rows()})
+
+
+@pytest.fixture
+def engine():
+    engine = make_engine(
+        "sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool
+    )
+    Base.metadata.create_all(engine)
+    with Session(engine) as s:
+        s.add(
+            ImpactCategory(
+                code="gwp100", method="IPCC 2021", name="GWP100", unit="kg CO2-eq"
+            )
+        )
+        s.commit()
+    yield engine
+    engine.dispose()
+
+
+@pytest.fixture
+def client(engine):
+    def session_for_tests():
+        with Session(engine) as s:
+            yield s
+
+    app.dependency_overrides[get_session] = session_for_tests
+    yield TestClient(app)
+    app.dependency_overrides.clear()
+
+
+def new_datapoint(client) -> int:
+    project = client.post("/api/v1/projects", json={"name": "Services"}).json()
+    dp = client.post(
+        f"/api/v1/projects/{project['id']}/datapoints", json={"name": "D1"}
+    )
+    return dp.json()["id"]
+
+
+def upload(client, dp_id, data=MATRIX, filename="matrix.xlsx"):
+    return client.post(
+        f"/api/v1/datapoints/{dp_id}/files", files={"file": (filename, data, XLSX)}
+    )
+
+
+def set_stages(client, dp_id, stages):
+    body = {
+        "functional_unit": "1 m2 secured for one man-day",
+        "reference_amount": 1000000,
+        "reference_unit": "m2*man-day",
+        "stages": stages,
+        "impact_categories": ["gwp100"],
+    }
+    r = client.put(f"/api/v1/datapoints/{dp_id}/goal-scope", json=body)
+    assert r.status_code == 200, r.text
+
+
+def test_import_saves_activities_and_adopts_stages_when_none_set(client):
+    dp = new_datapoint(client)
+    r = upload(client, dp)
+    assert r.status_code == 201, r.text
+    s = r.json()
+    assert s["activities"] == 4
+    assert s["links"] == 2
+    assert s["stages_adopted"] is True
+    assert s["unmatched_stages"] == []
+    assert s["reference_flow"]["conversion_factor"] == 500
+
+    # 文件里的阶段写进了 Goal & Scope
+    gs = client.get(f"/api/v1/datapoints/{dp}/goal-scope").json()
+    assert gs["stages"] == STAGES
+
+    acts = client.get(f"/api/v1/datapoints/{dp}/activities").json()
+    assert [(a["name"], a["stage"], a["quantity"]) for a in acts] == [
+        ("Laptop", "Pre-engagement", 0.5),
+        ("Laptop", "Operations", 0.5),
+        ("Electricity (laptop)", "Pre-engagement", 2.0),
+        ("Waste (laptop)", "Demobilisation", 1.2),
+    ]
+    assert all(a["stage_id"] and a["process_id"] for a in acts)
+    assert acts[0]["source_row"] == 7  # 能追溯回 Excel 行号
+
+
+def test_processes_and_links_are_saved(client, engine):
+    dp = new_datapoint(client)
+    upload(client, dp)
+    with Session(engine) as s:
+        names = {p.id: p.name for p in s.scalars(select(Process))}
+        assert sorted(names.values()) == sorted(STAGES)
+        links = [
+            (names[x.from_process_id], names[x.to_process_id])
+            for x in s.scalars(select(ProcessLink))
+        ]
+        assert links == [
+            ("Pre-engagement", "Operations"),
+            ("Operations", "Demobilisation"),
+        ]
+        source = s.scalars(select(SourceFile)).one()
+        assert source.kind == "matrix"
+        assert source.profile["sheet"] == "Matrix (T1) ISO"
+        assert source.profile["header_row"] == 2
+
+
+def test_existing_stages_are_matched_by_name_ignoring_case(client):
+    dp = new_datapoint(client)
+    set_stages(client, dp, ["pre-engagement", "Mobilisation", "OPERATIONS"])
+    s = upload(client, dp).json()
+    assert s["stages_adopted"] is False
+    assert s["unmatched_stages"] == ["Demobilisation"]
+    assert any("Demobilisation" in w for w in s["warnings"])
+
+    # 研究员定义的系统边界没被改
+    gs = client.get(f"/api/v1/datapoints/{dp}/goal-scope").json()
+    assert gs["stages"] == ["pre-engagement", "Mobilisation", "OPERATIONS"]
+
+    acts = client.get(f"/api/v1/datapoints/{dp}/activities").json()
+    waste = next(a for a in acts if a["name"] == "Waste (laptop)")
+    assert waste["stage_id"] is None  # 对应不上：照样存，阶段留空
+    assert waste["process_id"] is not None
+    laptop = next(a for a in acts if a["stage"] == "Operations")
+    assert laptop["stage_id"] is not None
+
+
+def test_second_import_reuses_processes(client, engine):
+    dp = new_datapoint(client)
+    upload(client, dp)
+    upload(client, dp)
+    with Session(engine) as s:
+        assert len(s.scalars(select(Process)).all()) == len(STAGES)
+    assert len(client.get(f"/api/v1/datapoints/{dp}/activities").json()) == 8
+
+
+def test_editing_stages_keeps_ids_and_unlinks_removed_ones(client):
+    dp = new_datapoint(client)
+    upload(client, dp)
+    before = {
+        a["stage"]: a["stage_id"]
+        for a in client.get(f"/api/v1/datapoints/{dp}/activities").json()
+    }
+
+    # 调换顺序、删掉 Demobilisation
+    set_stages(client, dp, ["Operations", "Pre-engagement"])
+    after = client.get(f"/api/v1/datapoints/{dp}/activities").json()
+    by_stage = {a["stage"]: a["stage_id"] for a in after}
+    assert by_stage["Operations"] == before["Operations"]  # 名字没变：同一行，id 不变
+    assert by_stage["Pre-engagement"] == before["Pre-engagement"]
+    assert by_stage["Demobilisation"] is None  # 被删掉的阶段：活动解开，不报错
+    assert len(after) == 4  # 活动本身还在
+
+
+@pytest.mark.parametrize(
+    ("data", "filename", "status", "code"),
+    [
+        (b"not excel", "x.xlsx", 422, "unreadable_file"),
+        (make_xlsx({"Inventory": [["a"]]}), "x.xlsx", 422, "not_a_matrix"),
+        (b"a,b\n1,2\n", "x.csv", 422, "unsupported_file_type"),
+    ],
+    ids=["not-excel", "not-a-matrix", "csv"],
+)
+def test_bad_files_give_a_clear_error_and_save_nothing(
+    client, data, filename, status, code
+):
+    dp = new_datapoint(client)
+    r = upload(client, dp, data, filename)
+    assert r.status_code == status
+    assert r.json()["code"] == code
+    assert client.get(f"/api/v1/datapoints/{dp}/activities").json() == []
+
+
+def test_unknown_datapoint_is_404(client):
+    assert upload(client, 999).json()["code"] == "datapoint_not_found"
+    r = client.get("/api/v1/datapoints/999/activities")
+    assert r.status_code == 404
+
+
+def test_too_large_file_is_413(client, monkeypatch):
+    from app.api import files
+
+    monkeypatch.setattr(files, "MAX_UPLOAD_BYTES", 10)
+    dp = new_datapoint(client)
+    r = upload(client, dp)
+    assert r.status_code == 413
+    assert r.json()["code"] == "file_too_large"

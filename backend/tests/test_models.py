@@ -19,7 +19,7 @@ def session():
     engine.dispose()
 
 
-def test_all_18_tables_are_created(session):
+def test_all_20_tables_are_created(session):
     tables = set(inspect(session.get_bind()).get_table_names())
     assert tables == {
         "project",
@@ -40,6 +40,8 @@ def test_all_18_tables_are_created(session):
         "correction_memory",
         "life_cycle_stage",
         "datapoint_impact_category",
+        "process",
+        "process_link",
     }
 
 

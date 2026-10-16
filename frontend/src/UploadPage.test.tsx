@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import UploadPage from './UploadPage'
 import { columnLetter } from './format'
 import type { FilePreview } from './api'
+import { fakeBackend } from './testUtils'
 
 // 一个假的后端预览结果（和后端 FilePreview 的格式一样）
 const PREVIEW: FilePreview = {
@@ -101,5 +102,88 @@ describe('UploadPage', () => {
     render(<UploadPage />)
     chooseFile()
     expect(await screen.findByText('Backend not reachable.')).toBeInTheDocument()
+  })
+})
+
+describe('UploadPage import (#7)', () => {
+  const DP = { id: 3, project_id: 1, name: 'D1', goal_scope_complete: false }
+  const ACTIVITIES = [
+    {
+      id: 1, source_file_id: 1, source_row: 7, name: 'Laptop', quantity: 0.5, unit: 'unit',
+      flow_type: 'input', stage: 'Operations', stage_id: 2, process_id: 2,
+    },
+    {
+      id: 2, source_file_id: 1, source_row: 9, name: 'Waste (laptop)', quantity: 1.2, unit: 'kg',
+      flow_type: 'output', stage: 'Demobilisation', stage_id: null, process_id: 3,
+    },
+  ]
+  const RESULT = {
+    source_file_id: 1, sheet: 'Matrix ISO', activities: 2, links: 1,
+    stages: ['Operations', 'Demobilisation'], stages_adopted: false,
+    unmatched_stages: ['Demobilisation'],
+    reference_flow: { name: 'Service', unit: 'm2*man-day', conversion_factor: 500 },
+    empty_rows: 1,
+    warnings: ['Stages in the file but not in the goal and scope: Demobilisation.'],
+  }
+
+  it('cannot import without a datapoint', async () => {
+    fakeBackend({ 'POST /api/v1/files/preview': PREVIEW })
+    render(<UploadPage datapoint={null} />)
+    chooseFile()
+    await screen.findByText('Electricity')
+    expect(screen.getByRole('button', { name: /Import activities/ })).toBeDisabled()
+  })
+
+  it('imports the matrix, shows the summary and the activity list', async () => {
+    let imported = false
+    const calls = fakeBackend({
+      'GET /api/v1/datapoints/3/activities': () => ({
+        status: 200,
+        body: imported ? ACTIVITIES : [],
+      }),
+      'POST /api/v1/files/preview': PREVIEW,
+      'POST /api/v1/datapoints/3/files': () => {
+        imported = true
+        return { status: 201, body: RESULT }
+      },
+    })
+    const onImported = vi.fn()
+    render(<UploadPage datapoint={DP} onImported={onImported} />)
+    chooseFile()
+    await screen.findByText('Electricity')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Import activities into D1' }))
+
+    expect(await screen.findByText(/Imported 2 activities and 1 stage links/)).toBeInTheDocument()
+    expect(screen.getByText(/1 unit = 500 m2\*man-day/)).toBeInTheDocument()
+    expect(screen.getByText(/not in the goal and scope: Demobilisation/)).toBeInTheDocument()
+    expect(await screen.findByText('Activities in D1 (2)')).toBeInTheDocument()
+    expect(screen.getByText('Waste (laptop)')).toBeInTheDocument()
+    expect(onImported).toHaveBeenCalledOnce()
+    const post = calls.find((c) => c.url === '/api/v1/datapoints/3/files')
+    expect(post?.body).toBeInstanceOf(FormData)
+  })
+
+  it('shows activities imported earlier when the page opens', async () => {
+    fakeBackend({ 'GET /api/v1/datapoints/3/activities': ACTIVITIES })
+    render(<UploadPage datapoint={DP} />)
+    expect(await screen.findByText('Activities in D1 (2)')).toBeInTheDocument()
+    expect(screen.getByText('Laptop')).toBeInTheDocument()
+  })
+
+  it('shows the backend message when the file is not a matrix', async () => {
+    fakeBackend({
+      'GET /api/v1/datapoints/3/activities': [],
+      'POST /api/v1/files/preview': PREVIEW,
+      'POST /api/v1/datapoints/3/files': () => ({
+        status: 422,
+        body: { code: 'not_a_matrix', message: 'No ISO sheet found.' },
+      }),
+    })
+    render(<UploadPage datapoint={DP} />)
+    chooseFile()
+    await screen.findByText('Electricity')
+    fireEvent.click(screen.getByRole('button', { name: 'Import activities into D1' }))
+    expect(await screen.findByText('No ISO sheet found.')).toBeInTheDocument()
   })
 })

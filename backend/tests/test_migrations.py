@@ -26,7 +26,7 @@ def test_upgrade_creates_tables_matching_models(tmp_path):
     engine = make_engine(url)
     with engine.connect() as connection:
         tables = set(inspect(connection).get_table_names()) - {"alembic_version"}
-        assert len(tables) == 18
+        assert len(tables) == 20
         # 对比“迁移建出来的表”和“models.py 里定义的表”：没有任何差异
         diff = compare_metadata(MigrationContext.configure(connection), Base.metadata)
         assert diff == []
