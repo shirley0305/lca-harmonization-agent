@@ -179,6 +179,7 @@ export interface ImportResult {
   links: number
   stages: string[]
   stages_adopted: boolean // true = 文件里的阶段被写进了 Goal & Scope
+  replaced: boolean // true = 替换了同名文件的上一次导入
   unmatched_stages: string[]
   reference_flow: { name: string; unit: string; conversion_factor: number | null } | null
   empty_rows: number

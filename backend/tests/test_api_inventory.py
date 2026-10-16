@@ -9,7 +9,7 @@ from test_matrix_extract import STAGES, make_xlsx, matrix_rows
 
 from app.db import Base, get_session, make_engine
 from app.main import app
-from app.models import ImpactCategory, Process, ProcessLink, SourceFile
+from app.models import EfMapping, ImpactCategory, Process, ProcessLink, SourceFile
 
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 MATRIX = make_xlsx({"Cover": [["notes"]], "Matrix (T1) ISO": matrix_rows()})
@@ -135,13 +135,54 @@ def test_existing_stages_are_matched_by_name_ignoring_case(client):
     assert laptop["stage_id"] is not None
 
 
-def test_second_import_reuses_processes(client, engine):
+def test_importing_the_same_file_again_replaces_it(client, engine):
     dp = new_datapoint(client)
     upload(client, dp)
-    upload(client, dp)
+    second = upload(client, dp).json()
+    assert second["replaced"] is True
+    # 还是 4 条活动、2 条链、1 个文件，过程复用（不重复）
+    assert len(client.get(f"/api/v1/datapoints/{dp}/activities").json()) == 4
     with Session(engine) as s:
+        assert len(s.scalars(select(SourceFile)).all()) == 1
+        assert len(s.scalars(select(ProcessLink)).all()) == 2
         assert len(s.scalars(select(Process)).all()) == len(STAGES)
+
+
+def test_a_file_with_another_name_is_added(client):
+    dp = new_datapoint(client)
+    upload(client, dp)
+    second = upload(client, dp, filename="matrix_v2.xlsx").json()
+    assert second["replaced"] is False
     assert len(client.get(f"/api/v1/datapoints/{dp}/activities").json()) == 8
+
+
+def test_replacing_drops_processes_the_new_file_no_longer_has(client, engine):
+    dp = new_datapoint(client)
+    upload(client, dp)
+    # 新版文件：去掉 Demobilisation 列（第 8 列），中间流只连前两个阶段
+    rows = [r[:7] + r[8:] for r in matrix_rows()]
+    smaller = make_xlsx({"Matrix (T1) ISO": rows})
+    r = upload(client, dp, smaller)
+    assert r.status_code == 201, r.text
+    assert r.json()["replaced"] is True
+    with Session(engine) as s:
+        names = sorted(p.name for p in s.scalars(select(Process)))
+    assert names == ["Operations", "Pre-engagement"]
+
+
+def test_a_reviewed_import_is_not_replaced(client, engine):
+    dp = new_datapoint(client)
+    upload(client, dp)
+    acts = client.get(f"/api/v1/datapoints/{dp}/activities").json()
+    with Session(engine) as s:  # 模拟研究员已经审核过一条
+        s.add(EfMapping(activity_id=acts[0]["id"]))
+        s.commit()
+    r = upload(client, dp)
+    assert r.status_code == 409
+    assert r.json()["code"] == "import_has_reviews"
+    # 什么都没改
+    after = client.get(f"/api/v1/datapoints/{dp}/activities").json()
+    assert [a["id"] for a in after] == [a["id"] for a in acts]
 
 
 def test_editing_stages_keeps_ids_and_unlinks_removed_ones(client):

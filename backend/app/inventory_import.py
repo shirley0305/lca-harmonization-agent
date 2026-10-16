@@ -7,23 +7,38 @@
 - datapoint 的 Goal & Scope 还没有阶段 → 直接采用文件里的阶段（研究员不用再输一遍）
 - 已经有阶段 → 按名字对应（不分大小写）；对应不上的活动照样存，stage_id 为空，并给出警告，
   不自动改研究员定义好的系统边界
+
+同一个 datapoint 再次导入同名文件 = 研究员改了文件重新上传 → 先删掉上一次导入的活动和过程链，
+再按新文件存（replaced=True）。上一次的活动如果已经审核过（有 ef_mapping），拒绝覆盖，
+免得审核结果丢失。
 """
 
 from dataclasses import dataclass, field
 
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from app.matrix_extract import MatrixExtraction
 from app.models import (
     Activity,
     Datapoint,
+    EfMapping,
     LifeCycleStage,
     Process,
     ProcessLink,
+    QualityFlag,
     SourceFile,
     SourceKind,
 )
+
+
+class ImportConflictError(Exception):
+    """不能导入（如上一次导入的活动已审核过）。message 给用户看。"""
+
+    def __init__(self, code: str, message: str):
+        super().__init__(message)
+        self.code = code
+        self.message = message
 
 
 @dataclass
@@ -34,15 +49,65 @@ class ImportSummary:
     links: int
     stages: list[str]
     stages_adopted: bool  # True = 文件里的阶段被写进了 Goal & Scope
+    replaced: bool = False  # True = 替换了同名文件的上一次导入
     unmatched_stages: list[str] = field(default_factory=list)
     reference_flow: dict | None = None
     empty_rows: int = 0
     warnings: list[str] = field(default_factory=list)
 
 
+def _remove_previous_import(session: Session, dp: Datapoint, filename: str) -> bool:
+    """删掉这个 datapoint 里同名文件上一次导入的东西。返回是否删了。"""
+    old_files = select(SourceFile.id).where(
+        SourceFile.datapoint_id == dp.id, SourceFile.filename == filename
+    )
+    if session.scalar(select(func.count()).select_from(old_files.subquery())) == 0:
+        return False
+    old_activities = select(Activity.id).where(Activity.source_file_id.in_(old_files))
+    reviewed = session.scalar(
+        select(func.count())
+        .select_from(EfMapping)
+        .where(EfMapping.activity_id.in_(old_activities))
+    )
+    if reviewed:
+        raise ImportConflictError(
+            "import_has_reviews",
+            f"'{filename}' was imported before and {reviewed} of its activities "
+            "already have factor decisions. Upload it under a new name instead.",
+        )
+    # 先删引用别人的行，再删被引用的行（外键顺序）
+    session.execute(
+        delete(QualityFlag).where(QualityFlag.activity_id.in_(old_activities))
+    )
+    session.execute(delete(Activity).where(Activity.source_file_id.in_(old_files)))
+    session.execute(
+        delete(ProcessLink).where(ProcessLink.source_file_id.in_(old_files))
+    )
+    session.execute(delete(SourceFile).where(SourceFile.id.in_(old_files)))
+    return True
+
+
+def _remove_unused_processes(session: Session, dp: Datapoint) -> None:
+    """替换导入后，新文件里已经没有的过程（没有活动、也不在任何链上）删掉。"""
+    used = (
+        select(Activity.process_id)
+        .where(Activity.datapoint_id == dp.id, Activity.process_id.is_not(None))
+        .union(
+            select(ProcessLink.from_process_id).where(
+                ProcessLink.datapoint_id == dp.id
+            ),
+            select(ProcessLink.to_process_id).where(ProcessLink.datapoint_id == dp.id),
+        )
+    )
+    session.execute(
+        delete(Process).where(Process.datapoint_id == dp.id, Process.id.not_in(used))
+    )
+
+
 def import_matrix(
     session: Session, dp: Datapoint, filename: str, extraction: MatrixExtraction
 ) -> ImportSummary:
+    replaced = _remove_previous_import(session, dp, filename)
     ref = extraction.reference_flow
     reference = (
         {"name": ref.name, "unit": ref.unit, "conversion_factor": ref.conversion_factor}
@@ -134,6 +199,8 @@ def import_matrix(
             )
         )
     session.flush()
+    if replaced:
+        _remove_unused_processes(session, dp)
 
     warnings = list(extraction.warnings)
     if unmatched:
@@ -149,6 +216,7 @@ def import_matrix(
         links=len(extraction.links),
         stages=list(extraction.stages),
         stages_adopted=adopted,
+        replaced=replaced,
         unmatched_stages=unmatched,
         reference_flow=reference,
         empty_rows=len(extraction.empty_rows),

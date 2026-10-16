@@ -50,6 +50,7 @@ function ImportSummary({ result }: { result: ImportResult }) {
       title={`Imported ${result.activities} activities and ${result.links} stage links from '${result.sheet}'.`}
       description={
         <>
+          {result.replaced && <div>Replaced the previous import of this file.</div>}
           <div>
             Stages: {result.stages.join(' → ')}
             {result.stages_adopted && ' (added to the goal and scope)'}
