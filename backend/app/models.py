@@ -1,7 +1,8 @@
 """数据库表（ORM 模型）：一个类 = 一张表，一个属性 = 一列。
 
-与 Detailed Design 的 ER 图一一对应（第 1–3 节 + 第 7 节 v0.2 的改动），目前 18 张表，分 3 组：
-- 输入数据：project、datapoint、life_cycle_stage、datapoint_impact_category、source_file、activity、quality_flag
+与 Detailed Design 的 ER 图一一对应（第 1–3 节 + 第 7 节 v0.2 的改动），目前 20 张表，分 3 组：
+- 输入数据：project、datapoint、life_cycle_stage、datapoint_impact_category、source_file、process、
+  process_link、activity、quality_flag
 - 匹配与审核：app_user、ef_mapping、mapping_suggestion、unit_conversion、agent_run、audit_log
 - 因子库：factor_source、emission_factor、impact_category、factor_impact、correction_memory（Should S2）
 """
@@ -153,6 +154,43 @@ class LifeCycleStage(Base):
     datapoint: Mapped[Datapoint] = relationship(back_populates="stages")
 
 
+class Process(Base):
+    """阶段里的一个过程（Process Map 的节点）。Matrix 的 ISO 表一个阶段就是一个过程。
+
+    stage_id 可以为空：文件里的阶段不在 Goal & Scope 里时，先不挂到任何阶段，等研究员处理。
+    """
+
+    __tablename__ = "process"
+    __table_args__ = (
+        UniqueConstraint("datapoint_id", "name", name="uq_process_datapoint_name"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    datapoint_id: Mapped[int] = mapped_column(ForeignKey("datapoint.id"), index=True)
+    stage_id: Mapped[int | None] = mapped_column(
+        ForeignKey("life_cycle_stage.id"), index=True
+    )
+    name: Mapped[str] = mapped_column(String(200))
+    seq: Mapped[int]
+
+
+class ProcessLink(Base):
+    """中间流把两个过程串起来：from 产出 → to 消耗（Matrix 里相邻两列的 +1 / −1）。"""
+
+    __tablename__ = "process_link"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    datapoint_id: Mapped[int] = mapped_column(ForeignKey("datapoint.id"), index=True)
+    source_file_id: Mapped[int | None] = mapped_column(
+        ForeignKey("source_file.id"), index=True
+    )
+    from_process_id: Mapped[int] = mapped_column(ForeignKey("process.id"), index=True)
+    to_process_id: Mapped[int] = mapped_column(ForeignKey("process.id"), index=True)
+    flow_name: Mapped[str] = mapped_column(String(500))
+    amount: Mapped[float] = mapped_column(Float)
+    unit: Mapped[str | None] = mapped_column(String(50))
+
+
 class DatapointImpactCategory(Base):
     """这个 datapoint 要报告哪些影响指标（多对多的“连接表”：datapoint × 指标，每对一行）。"""
 
@@ -200,8 +238,14 @@ class Activity(Base):
     unit: Mapped[str | None] = mapped_column(String(50))
     std_quantity: Mapped[float | None] = mapped_column(Float)
     std_unit: Mapped[str | None] = mapped_column(String(50))
+    # 文件里写的阶段 / 过程名（原样保留，可追溯）
     stage: Mapped[str | None] = mapped_column(String(100))
     process: Mapped[str | None] = mapped_column(String(200))
+    # 对应到 Goal & Scope 的阶段和 Process Map 的过程；对应不上时为空（会有警告）
+    stage_id: Mapped[int | None] = mapped_column(
+        ForeignKey("life_cycle_stage.id"), index=True
+    )
+    process_id: Mapped[int | None] = mapped_column(ForeignKey("process.id"), index=True)
     flow_type: Mapped[str | None] = mapped_column(String(50))
     category: Mapped[str | None] = mapped_column(String(100))
     data_quality: Mapped[str | None] = mapped_column(String(50))

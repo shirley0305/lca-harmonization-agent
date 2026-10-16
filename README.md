@@ -48,7 +48,7 @@ backend/app/api/files.py        上传文件预览接口（见下文“上传文
 backend/app/file_preview.py     读 Excel / CSV 的前 50 行（不依赖网络和数据库，测试直接调用）
 backend/app/matrix_extract.py   从专家 Matrix 的 ISO 技术矩阵抽取活动、阶段链和参考流（见下文“Matrix 抽取”）
 backend/app/db.py               数据库连接（默认 SQLite 文件 data/app.db，不进 Git）
-backend/app/models.py           数据库表（目前 18 张，与 Detailed Design 的 ER 图一致）
+backend/app/models.py           数据库表（目前 20 张：ER 图的 18 张 + #7 加的 process、process_link）
 backend/app/api/projects.py     项目和 datapoint 接口（新建、列出）
 backend/app/api/goal_scope.py   ① Goal & Scope 接口（见下文“Goal & Scope”）
 backend/app/api/errors.py       统一错误格式 {code, message}
@@ -95,7 +95,19 @@ uv run uvicorn app.main:app --reload --app-dir backend     # 启动后端（改�
 - **参考流**：FU 列为 1 的 flow，以及它在 Conversion 列的换算系数
 - 跳过全零行、“Spare” 占位行和 “Scaling Factor” 以下的内容；符号和类型不一致（输入是正数等）时给出警告，不静默改掉
 
-只“读出来”：单位换算、类别分类、保存到数据库、专业服务的第二种版式在 #7 后续步骤做。
+只“读出来”，不碰数据库。
+
+### Matrix 导入到 datapoint（Issue #7，第二部分）
+
+`POST /api/v1/datapoints/{id}/files`（上传 .xlsx）：抽取 → 存进这个 datapoint（`app/inventory_import.py`），一次导入要么全部成功、要么全部撤销。
+- 存一条 `source_file`（记下工作表、表头行、参考流），每个活动一行 `activity`（带 Excel 行号，可追溯）
+- **阶段**：datapoint 的 Goal & Scope 还没填阶段 → 直接采用文件里的阶段；已经填了 → 按名字对应（不分大小写），对应不上的活动照样存，阶段留空，并给出警告（不改研究员定的系统边界）
+- **过程与过程链**：ISO 表里一个阶段 = 一个 `process`；中间流存成 `process_link`（以后 Process Map 用）
+- 在 Goal & Scope 里改阶段：名字没变的阶段保留原来的 id；删掉的阶段，挂在上面的活动先解开（阶段留空）再删除
+
+`GET /api/v1/datapoints/{id}/activities`：读活动清单。前端 Upload 页预览后点 “Import activities” 导入，下面显示清单（阶段对应不上的标橙色）。
+
+单位换算、类别分类、专业服务的第二种版式在 #7 后续步骤做。
 
 ### 数据库
 

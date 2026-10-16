@@ -7,7 +7,7 @@
 from fastapi import FastAPI
 from fastapi.exceptions import RequestValidationError
 
-from app.api import files, goal_scope, projects
+from app.api import files, goal_scope, inventory, projects
 from app.api.errors import validation_error_handler
 
 # 创建整个后端应用；title / version 会显示在自动生成的 API 文档页 /docs 上
@@ -17,6 +17,7 @@ app = FastAPI(title="AI-Assisted LCA Platform API", version="0.1.0")
 app.include_router(files.router)
 app.include_router(projects.router)
 app.include_router(goal_scope.router)
+app.include_router(inventory.router)
 
 # 请求格式不对（缺字段、类型错）时也返回统一的 {code, message}
 app.add_exception_handler(RequestValidationError, validation_error_handler)

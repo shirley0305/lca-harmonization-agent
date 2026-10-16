@@ -10,7 +10,7 @@ const { Header, Content } = Layout
 // 步骤：① Goal & Scope（M0）+ Detailed Design 第 4 节的三张线框图
 const STEPS = [
   { title: 'Goal & Scope', content: 'Define the study' },
-  { title: 'Upload', content: 'Upload and preview a file' },
+  { title: 'Upload', content: 'Upload and import a matrix' },
   { title: 'Review', content: 'Review suggested factors' },
   { title: 'Results', content: 'Impact results and export' },
 ]
@@ -66,7 +66,13 @@ function App() {
                 description="Create a project and a datapoint above to define its goal and scope."
               />
             ))}
-          {current === 1 && <UploadPage />}
+          {current === 1 && (
+            <UploadPage
+              key={datapoint?.id ?? 'none'} // 换 datapoint 时整页重建
+              datapoint={datapoint}
+              onImported={() => setRefreshKey((k) => k + 1)}
+            />
+          )}
           {current > 1 && (
             <Typography.Paragraph type="secondary" style={{ marginTop: 24 }}>
               {STEPS[current].title} page — coming soon.

@@ -1,0 +1,112 @@
+"""清单接口（#7 第二部分）：上传 Matrix 并导入到 datapoint、读取活动清单。
+
+POST /api/v1/datapoints/{id}/files：文件 → 抽取（matrix_extract）→ 存进数据库（inventory_import）。
+任何一步出错，整次导入一起撤销（不会留下半截数据）。
+"""
+
+from fastapi import APIRouter, UploadFile
+from pydantic import BaseModel
+from sqlalchemy import select
+
+from app.api import files
+from app.api.errors import api_error
+from app.db import SessionDep
+from app.inventory_import import ImportSummary, import_matrix
+from app.matrix_extract import MatrixExtractError, extract_matrix
+from app.models import Activity, Datapoint
+
+router = APIRouter(prefix="/api/v1", tags=["inventory"])
+
+
+class ImportResult(BaseModel):
+    source_file_id: int
+    sheet: str
+    activities: int
+    links: int
+    stages: list[str]
+    stages_adopted: bool
+    unmatched_stages: list[str]
+    reference_flow: dict | None
+    empty_rows: int
+    warnings: list[str]
+
+
+class ActivityOut(BaseModel):
+    id: int
+    source_file_id: int | None
+    source_row: int | None
+    name: str
+    quantity: float | None
+    unit: str | None
+    flow_type: str | None
+    stage: str | None  # 文件里写的阶段
+    stage_id: int | None  # 对应的 Goal & Scope 阶段（对应不上为空）
+    process_id: int | None
+
+
+def not_found(datapoint_id: int):
+    return api_error(404, "datapoint_not_found", f"Datapoint {datapoint_id} not found.")
+
+
+@router.post(
+    "/datapoints/{datapoint_id}/files", response_model=ImportResult, status_code=201
+)
+def upload_and_import(datapoint_id: int, file: UploadFile, session: SessionDep):
+    """上传一个 Matrix（第一种版式：ISO 技术矩阵），把活动、阶段、过程链存进这个 datapoint。"""
+    dp = session.get(Datapoint, datapoint_id)
+    if dp is None:
+        return not_found(datapoint_id)
+
+    data = file.file.read(files.MAX_UPLOAD_BYTES + 1)
+    if len(data) > files.MAX_UPLOAD_BYTES:
+        limit_mb = files.MAX_UPLOAD_BYTES // (1024 * 1024)
+        return api_error(
+            413, "file_too_large", f"The file is larger than {limit_mb} MB."
+        )
+    filename = file.filename or "upload.xlsx"
+    if not filename.lower().endswith(".xlsx"):
+        return api_error(
+            422,
+            "unsupported_file_type",
+            "Only .xlsx matrices can be imported for now. Use preview for CSV files.",
+        )
+
+    try:
+        extraction = extract_matrix(data)
+    except MatrixExtractError as e:
+        return api_error(422, e.code, e.message)
+
+    try:
+        summary: ImportSummary = import_matrix(session, dp, filename, extraction)
+        session.commit()
+    except Exception:
+        session.rollback()  # 存到一半出错：全部撤销
+        raise
+    return ImportResult(**summary.__dict__)
+
+
+@router.get("/datapoints/{datapoint_id}/activities", response_model=list[ActivityOut])
+def list_activities(datapoint_id: int, session: SessionDep):
+    """这个 datapoint 的活动清单，按文件和行号排序。"""
+    if session.get(Datapoint, datapoint_id) is None:
+        return not_found(datapoint_id)
+    rows = session.scalars(
+        select(Activity)
+        .where(Activity.datapoint_id == datapoint_id)
+        .order_by(Activity.source_file_id, Activity.source_row, Activity.id)
+    )
+    return [
+        ActivityOut(
+            id=a.id,
+            source_file_id=a.source_file_id,
+            source_row=a.source_row,
+            name=a.raw_name,
+            quantity=a.quantity,
+            unit=a.unit,
+            flow_type=a.flow_type,
+            stage=a.stage,
+            stage_id=a.stage_id,
+            process_id=a.process_id,
+        )
+        for a in rows
+    ]
