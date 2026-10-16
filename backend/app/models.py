@@ -1,7 +1,7 @@
 """数据库表（ORM 模型）：一个类 = 一张表，一个属性 = 一列。
 
-与 Detailed Design 的 ER 图一一对应（第 1–3 节 + 第 7 节 v0.2 的改动），目前 16 张表，分 3 组：
-- 输入数据：project、datapoint、source_file、activity、quality_flag
+与 Detailed Design 的 ER 图一一对应（第 1–3 节 + 第 7 节 v0.2 的改动），目前 18 张表，分 3 组：
+- 输入数据：project、datapoint、life_cycle_stage、datapoint_impact_category、source_file、activity、quality_flag
 - 匹配与审核：app_user、ef_mapping、mapping_suggestion、unit_conversion、agent_run、audit_log
 - 因子库：factor_source、emission_factor、impact_category、factor_impact、correction_memory（Should S2）
 """
@@ -94,19 +94,76 @@ class Project(Base):
 
 
 class Datapoint(Base):
-    """一个合同或产品系统。"""
+    """一个合同或产品系统 = 一份 LCA。下面的 Goal & Scope 字段对应 LCA 第 ① 步（FR-25）。"""
 
     __tablename__ = "datapoint"
 
     id: Mapped[int] = mapped_column(primary_key=True)
     project_id: Mapped[int] = mapped_column(ForeignKey("project.id"), index=True)
     name: Mapped[str] = mapped_column(String(200))
-    functional_unit: Mapped[str | None] = mapped_column(String(200))
-    reference_unit: Mapped[str | None] = mapped_column(String(50))
     notes: Mapped[str | None] = mapped_column(Text)
+
+    # ---- ① Goal & Scope（M0）：都可以先空着，研究员在 Goal & Scope 页填写 ----
+    goal: Mapped[str | None] = mapped_column(Text)  # 研究目的
+    # 功能单位，如 "1 m2 of site secured for one man-day"
+    functional_unit: Mapped[str | None] = mapped_column(String(200))
+    # 参考流：数量 + 单位，如 73,216,000 m2*man-day（所有结果都除以它）
+    reference_amount: Mapped[float | None] = mapped_column(Float)
+    reference_unit: Mapped[str | None] = mapped_column(String(50))
+    cut_off_rule: Mapped[str | None] = mapped_column(Text)  # 截断规则
+    time_period: Mapped[str | None] = mapped_column(
+        String(100)
+    )  # 如 "2022-06 to 2024-05"
+    geography: Mapped[str | None] = mapped_column(String(100))  # 如 "Singapore"
 
     project: Mapped[Project] = relationship(back_populates="datapoints")
     activities: Mapped[list["Activity"]] = relationship(back_populates="datapoint")
+    # 系统边界 = 有顺序的生命周期阶段；改阶段时整组替换（delete-orphan：移出列表就删除）
+    stages: Mapped[list["LifeCycleStage"]] = relationship(
+        back_populates="datapoint",
+        order_by="LifeCycleStage.seq",
+        cascade="all, delete-orphan",
+    )
+    impact_categories: Mapped[list["ImpactCategory"]] = relationship(
+        secondary="datapoint_impact_category"
+    )
+
+
+class LifeCycleStage(Base):
+    """系统边界里的一个生命周期阶段（如 Pre-engagement、Operations）；seq = 第几个。
+
+    #7 抽取活动时，阶段只能从这里选（FR-25 的验收标准）。
+    """
+
+    __tablename__ = "life_cycle_stage"
+    __table_args__ = (
+        UniqueConstraint(
+            "datapoint_id", "seq", name="uq_life_cycle_stage_datapoint_seq"
+        ),
+        UniqueConstraint(
+            "datapoint_id", "name", name="uq_life_cycle_stage_datapoint_name"
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    datapoint_id: Mapped[int] = mapped_column(ForeignKey("datapoint.id"), index=True)
+    name: Mapped[str] = mapped_column(String(100))
+    seq: Mapped[int]
+
+    datapoint: Mapped[Datapoint] = relationship(back_populates="stages")
+
+
+class DatapointImpactCategory(Base):
+    """这个 datapoint 要报告哪些影响指标（多对多的“连接表”：datapoint × 指标，每对一行）。"""
+
+    __tablename__ = "datapoint_impact_category"
+
+    datapoint_id: Mapped[int] = mapped_column(
+        ForeignKey("datapoint.id"), primary_key=True
+    )
+    impact_category_id: Mapped[int] = mapped_column(
+        ForeignKey("impact_category.id"), primary_key=True
+    )
 
 
 class SourceFile(Base):

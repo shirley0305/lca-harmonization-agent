@@ -1,12 +1,15 @@
-import { useEffect, useState } from 'react'
-import { Alert, ConfigProvider, Layout, Steps, Typography } from 'antd'
-import { fetchHealth, type HealthStatus } from './api'
+import { useCallback, useEffect, useState } from 'react'
+import { Alert, ConfigProvider, Empty, Layout, Steps, Typography } from 'antd'
+import { fetchHealth, type Datapoint, type HealthStatus } from './api'
+import GoalScopePage from './GoalScopePage'
+import StudyBar from './StudyBar'
 import UploadPage from './UploadPage'
 
 const { Header, Content } = Layout
 
-// 三个步骤，对应 Detailed Design 第 4 节的三张线框图
+// 步骤：① Goal & Scope（M0）+ Detailed Design 第 4 节的三张线框图
 const STEPS = [
+  { title: 'Goal & Scope', content: 'Define the study' },
   { title: 'Upload', content: 'Upload and preview a file' },
   { title: 'Review', content: 'Review suggested factors' },
   { title: 'Results', content: 'Impact results and export' },
@@ -22,6 +25,11 @@ function App() {
   // state：当前在第几步、后端状态。state 一变，界面自动重新显示
   const [current, setCurrent] = useState(0)
   const [health, setHealth] = useState<HealthStatus>('checking')
+  const [datapoint, setDatapoint] = useState<Datapoint | null>(null)
+  // 每次保存 Goal & Scope 加 1 → StudyBar 重新读列表，更新“已设置”标记
+  const [refreshKey, setRefreshKey] = useState(0)
+  // useCallback：保证传给 StudyBar 的函数不会每次重新创建（否则它的 useEffect 会反复触发）
+  const handleSelect = useCallback((d: Datapoint | null) => setDatapoint(d), [])
 
   // 页面第一次显示时，调用一次后端健康检查
   useEffect(() => {
@@ -44,9 +52,22 @@ function App() {
             title={STATUS_TEXT[health].text}
             showIcon
           />
-          {current === 0 ? (
-            <UploadPage />
-          ) : (
+          <StudyBar onSelect={handleSelect} refreshKey={refreshKey} />
+          {current === 0 &&
+            (datapoint ? (
+              <GoalScopePage
+                key={datapoint.id} // 换 datapoint 时整页重建，表单不会残留上一个的内容
+                datapointId={datapoint.id}
+                onSaved={() => setRefreshKey((k) => k + 1)}
+              />
+            ) : (
+              <Empty
+                style={{ marginTop: 48 }}
+                description="Create a project and a datapoint above to define its goal and scope."
+              />
+            ))}
+          {current === 1 && <UploadPage />}
+          {current > 1 && (
             <Typography.Paragraph type="secondary" style={{ marginTop: 24 }}>
               {STEPS[current].title} page — coming soon.
             </Typography.Paragraph>

@@ -8,19 +8,14 @@
 """
 
 from fastapi import APIRouter, UploadFile
-from fastapi.responses import JSONResponse
 
+from app.api.errors import api_error
 from app.file_preview import FilePreview, FilePreviewError, preview_file
 
 router = APIRouter(prefix="/api/v1/files", tags=["files"])
 
 # 导师的 Matrix 每个约 33 MB，留一些余量
 MAX_UPLOAD_BYTES = 50 * 1024 * 1024
-
-
-def api_error(status: int, code: str, message: str) -> JSONResponse:
-    """统一的错误格式 {code, message}（Detailed Design 第 6 节的约定）。"""
-    return JSONResponse(status_code=status, content={"code": code, "message": message})
 
 
 @router.post("/preview", response_model=FilePreview)
