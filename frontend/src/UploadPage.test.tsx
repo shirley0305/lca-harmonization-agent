@@ -204,6 +204,34 @@ describe('UploadPage import (#7)', () => {
     expect(screen.getByText('1.2 kg')).toBeInTheDocument() // Standardised 列
   })
 
+  it('shows the process map in its own tab', async () => {
+    fakeBackend({
+      'GET /api/v1/datapoints/3/activities': ACTIVITIES,
+      'GET /api/v1/datapoints/3/process-map': {
+        datapoint_id: 3,
+        stages: [{ id: 2, name: 'Operations', seq: 1 }],
+        processes: [{ id: 2, name: 'Operations', stage_id: 2, seq: 1 }],
+        flows: [
+          { id: 1, process_id: 2, name: 'Laptop', flow_type: 'input', quantity: 0.5, unit: 'unit', mapping_status: 'not_matched' },
+        ],
+        links: [],
+      },
+    })
+    render(<UploadPage datapoint={DP} />)
+    await screen.findByText('Activities in D1 (2)')
+    fireEvent.click(screen.getByRole('tab', { name: 'Process map' }))
+    expect(await screen.findByRole('searchbox', { name: 'Search the process map' })).toBeInTheDocument()
+    expect(screen.getByText(/Read-only/)).toBeInTheDocument()
+
+    // 点图例里的阶段：选中（再点一次取消）
+    const stage = screen.getByRole('button', { name: 'Operations' })
+    expect(stage).toHaveAttribute('aria-pressed', 'false')
+    fireEvent.click(stage)
+    expect(stage).toHaveAttribute('aria-pressed', 'true')
+    fireEvent.click(stage)
+    expect(stage).toHaveAttribute('aria-pressed', 'false')
+  })
+
   it('marks activities whose unit is not recognised', async () => {
     const odd = { ...ACTIVITIES[0], id: 9, name: 'Mystery', unit: 'bananas', std_quantity: null, std_unit: null }
     fakeBackend({ 'GET /api/v1/datapoints/3/activities': [odd] })

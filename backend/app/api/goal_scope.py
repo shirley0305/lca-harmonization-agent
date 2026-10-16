@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 
 from app.api.errors import api_error
 from app.db import SessionDep
+from app.inventory_import import relink_unassigned
 from app.models import Activity, Datapoint, ImpactCategory, LifeCycleStage, Process
 
 router = APIRouter(prefix="/api/v1", tags=["goal and scope"])
@@ -96,6 +97,7 @@ def replace_stages(session: Session, dp: Datapoint, names: list[str]) -> None:
 
     为什么不整组删掉重建：活动和过程会挂在阶段上（stage_id），删掉重建会让它们断开。
     被删掉的阶段：先把挂在它上面的活动 / 过程的 stage_id 置空（它们留着，等研究员重新归类），再删。
+    新加（或加回）的阶段：名字对得上的、没有阶段的活动和过程自动挂上。
     """
     existing = {s.name.lower(): s for s in dp.stages}
     new_list = []
@@ -121,6 +123,7 @@ def replace_stages(session: Session, dp: Datapoint, names: list[str]) -> None:
     for i, stage in enumerate(new_list, start=1):
         stage.seq = i
     session.flush()
+    relink_unassigned(session, dp)  # 加回的阶段：之前对不上的活动 / 过程挂回去
 
 
 def not_found(datapoint_id: int):

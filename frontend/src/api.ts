@@ -207,3 +207,48 @@ export const importMatrix = (datapointId: number, file: File) =>
 
 export const listActivities = (datapointId: number) =>
   requestJson<Activity[]>(`/api/v1/datapoints/${datapointId}/activities`)
+
+// ---- Process Map（M8）：GET /datapoints/{id}/process-map ----
+
+export interface MapStage {
+  id: number
+  name: string
+  seq: number
+}
+
+export interface MapProcess {
+  id: number
+  name: string
+  stage_id: number | null // 对不上 Goal & Scope 的阶段时为 null
+  seq: number
+}
+
+export interface MapFlow {
+  id: number // 活动 id
+  process_id: number | null
+  name: string
+  flow_type: string | null
+  quantity: number | null
+  unit: string | null
+  mapping_status: string // not_matched / suggested / approved / rejected
+}
+
+export interface MapLink {
+  id: number
+  from_process_id: number
+  to_process_id: number
+  flow_name: string
+  amount: number
+  unit: string | null
+}
+
+export interface ProcessMap {
+  datapoint_id: number
+  stages: MapStage[]
+  processes: MapProcess[]
+  flows: MapFlow[]
+  links: MapLink[]
+}
+
+export const getProcessMap = (datapointId: number) =>
+  requestJson<ProcessMap>(`/api/v1/datapoints/${datapointId}/process-map`)

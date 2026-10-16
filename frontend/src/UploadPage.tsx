@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Alert, Button, Select, Space, Spin, Table, Tooltip, Typography, Upload } from 'antd'
+import { Alert, Button, Select, Space, Spin, Table, Tabs, Tooltip, Typography, Upload } from 'antd'
 import type { TableColumnsType } from 'antd'
 import {
   ApiError,
@@ -13,6 +13,7 @@ import {
   type PreviewRow,
 } from './api'
 import ActivityTable from './ActivityTable'
+import ProcessMapView from './ProcessMapView'
 import { columnLetter, formatCell } from './format'
 
 // 第 2 步“上传与导入”（Detailed Design 第 4 节 Page 1）：
@@ -212,7 +213,14 @@ export default function UploadPage({ datapoint, onImported }: Props) {
           <Typography.Title level={5} style={{ marginBottom: 0 }}>
             Activities in {datapoint.name} ({activities.length})
           </Typography.Title>
-          <ActivityTable activities={activities} />
+          <Tabs
+            // destroyOnHidden：每次切到 Process map 都重新读一次（导入后会变）
+            destroyOnHidden
+            items={[
+              { key: 'table', label: 'Table', children: <ActivityTable activities={activities} /> },
+              { key: 'map', label: 'Process map', children: <ProcessMapView datapointId={datapoint.id} /> },
+            ]}
+          />
         </>
       )}
     </Space>
