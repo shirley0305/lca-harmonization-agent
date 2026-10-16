@@ -5,7 +5,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
-from test_matrix_extract import STAGES, make_xlsx, matrix_rows
+from test_matrix_extract import STAGES, list_rows, make_xlsx, matrix_rows
 
 from app.db import Base, get_session, make_engine
 from app.main import app
@@ -74,6 +74,7 @@ def test_import_saves_activities_and_adopts_stages_when_none_set(client):
     r = upload(client, dp)
     assert r.status_code == 201, r.text
     s = r.json()
+    assert s["layout"] == "iso_matrix"
     assert s["activities"] == 4
     assert s["links"] == 2
     assert s["stages_adopted"] is True
@@ -201,6 +202,27 @@ def test_editing_stages_keeps_ids_and_unlinks_removed_ones(client):
     assert by_stage["Pre-engagement"] == before["Pre-engagement"]
     assert by_stage["Demobilisation"] is None  # 被删掉的阶段：活动解开，不报错
     assert len(after) == 4  # 活动本身还在
+
+
+def test_activity_list_matrix_is_imported_with_its_processes(client, engine):
+    dp = new_datapoint(client)
+    data = make_xlsx({"Demo C1 (ISO)": list_rows()})
+    r = upload(client, dp, data, "demo.xlsx")
+    assert r.status_code == 201, r.text
+    s = r.json()
+    assert s["layout"] == "activity_list"
+    assert (s["activities"], s["links"], s["reference_flow"]) == (4, 0, None)
+    assert s["stages_adopted"] is True
+    with Session(engine) as db:
+        assert sorted(p.name for p in db.scalars(select(Process))) == [
+            "Company inputs",
+            "Contract specific",
+        ]  # 过程名来自文件的 Process 列
+    acts = client.get(f"/api/v1/datapoints/{dp}/activities").json()
+    assert [a["stage"] for a in acts] == ["Organization Level (Overhead)"] * 2 + [
+        "Contract Level"
+    ] * 2
+    assert all(a["stage_id"] and a["process_id"] for a in acts)
 
 
 @pytest.mark.parametrize(

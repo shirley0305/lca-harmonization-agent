@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
-from app.matrix_extract import MatrixExtraction
+from app.matrix_extract import ISO_MATRIX, MatrixExtraction
 from app.models import (
     Activity,
     Datapoint,
@@ -45,6 +45,7 @@ class ImportConflictError(Exception):
 class ImportSummary:
     source_file_id: int
     sheet: str
+    layout: str  # iso_matrix（矩阵）或 activity_list（活动清单）
     activities: int
     links: int
     stages: list[str]
@@ -119,7 +120,7 @@ def import_matrix(
         filename=filename,
         kind=SourceKind.MATRIX,
         profile={
-            "layout": "iso_matrix",
+            "layout": extraction.layout,
             "sheet": extraction.sheet,
             "header_row": extraction.header_row,
             "reference_flow": reference,
@@ -138,7 +139,14 @@ def import_matrix(
     by_name = {s.name.lower(): s for s in dp.stages}
     unmatched = [s for s in extraction.stages if s.lower() not in by_name]
 
-    # ---- 过程：ISO 表里一个阶段 = 一个过程；同名过程已存在（之前导入过）就复用 ----
+    # ---- 过程：矩阵版式一个阶段 = 一个过程；活动清单版式用文件里的 Process 列 ----
+    # 同名过程已存在（之前导入过）就复用
+    wanted: dict[str, tuple[str, str]] = {}  # 过程名（小写）→ (过程名, 所属阶段)
+    if extraction.layout == ISO_MATRIX:  # 阶段链连的是阶段，没有活动的阶段也要有过程
+        for name in extraction.stages:
+            wanted.setdefault(name.lower(), (name, name))
+    for flow in extraction.flows:
+        wanted.setdefault(flow.process.lower(), (flow.process, flow.stage))
     processes = {
         p.name.lower(): p
         for p in session.scalars(select(Process).where(Process.datapoint_id == dp.id))
@@ -149,10 +157,10 @@ def import_matrix(
         )
         or 0
     )
-    for name in extraction.stages:
-        if name.lower() not in processes:
+    for key, (name, stage_name) in wanted.items():
+        if key not in processes:
             next_seq += 1
-            stage = by_name.get(name.lower())
+            stage = by_name.get(stage_name.lower())
             process = Process(
                 datapoint_id=dp.id,
                 stage_id=stage.id if stage else None,
@@ -160,13 +168,13 @@ def import_matrix(
                 seq=next_seq,
             )
             session.add(process)
-            processes[name.lower()] = process
+            processes[key] = process
     session.flush()
 
     # ---- 活动 ----
     for flow in extraction.flows:
         stage = by_name.get(flow.stage.lower())
-        process = processes[flow.stage.lower()]
+        process = processes[flow.process.lower()]
         session.add(
             Activity(
                 datapoint_id=dp.id,
@@ -178,7 +186,7 @@ def import_matrix(
                 quantity=flow.quantity,
                 unit=flow.unit,
                 stage=flow.stage,
-                process=flow.stage,
+                process=flow.process,
                 stage_id=stage.id if stage else None,
                 process_id=process.id,
                 flow_type=flow.flow_type,
@@ -212,6 +220,7 @@ def import_matrix(
     return ImportSummary(
         source_file_id=source.id,
         sheet=extraction.sheet,
+        layout=extraction.layout,
         activities=len(extraction.flows),
         links=len(extraction.links),
         stages=list(extraction.stages),

@@ -16,6 +16,18 @@ ISO 工作表的样子（行 = flow，列 = 过程）：
 - 中间流在 +1 的阶段产出、在 −1 的阶段消耗 → 一条“阶段 → 阶段”的链（Process Map 用）
 - FU 列为 1 的 flow = 参考流；它在 Conversion 列的值 = 每 1 单位最终服务对应多少功能单位
 
+第二种版式（专业服务的 Matrix，如 “XX C1 (ISO)” 工作表）是**活动清单**，不是矩阵：
+
+    行 3:   | Life Cycle Stage | | Process | Activity Data | Activity Data Amount | Unit | Emission Factor Name | 结果…
+    行 4:   | 1 | Organization Level (Overhead) | Overall company level … | Total electricity consumption | 12345 | kWh | …
+    行 5:   |   |                               |                         | Total water consumption       | 678   | m3  | …   ← 阶段、过程空着 = 同上
+    …       Further Analysis（按人日分摊的汇总表，不是清单）
+
+- 一行 = 一条活动；阶段、过程只写在每组第一行（Excel 合并单元格），往下沿用
+- 没有中间流和 FU 行 → 没有阶段链、没有参考流；数量就是 Amount 列（都是正数），没有输入 / 输出列
+- 按表头文字找列，不写死列号；“Emission Factor Name” 是专家答案，不读
+- 读到 “Further Analysis” 停止
+
 只做“读出来”：不改单位、不分类别、不匹配因子（这些是 #7 / #8 的后续步骤）。
 用 dataclass 而不是 pydantic：这一层不依赖 Web 框架，脚本也能直接用。
 """
@@ -29,6 +41,8 @@ from openpyxl.utils.exceptions import InvalidFileException
 
 FLOW_TYPES = {"input", "output", "intermediate"}
 END_MARKERS = ("scaling factor", "matrix b")  # 从这一行开始往下不是清单
+LIST_END = "further analysis"  # 第二种版式：汇总表从这里开始
+ISO_MATRIX, ACTIVITY_LIST = "iso_matrix", "activity_list"  # 两种版式
 
 
 class MatrixExtractError(ValueError):
@@ -45,10 +59,11 @@ class ExtractedFlow:
     source_row: int  # Excel 行号
     name: str
     unit: str
-    flow_type: str  # "input" 或 "output"
+    flow_type: str | None  # "input" 或 "output"；活动清单版式没有这一列 → None
     stage: str
     quantity: float  # 正数
-    raw_value: float  # 矩阵里的原始值（输入为负）
+    raw_value: float  # 文件里的原始值（矩阵里输入为负）
+    process: str = ""  # 所属过程；矩阵版式一个阶段 = 一个过程（= stage）
 
 
 @dataclass
@@ -84,6 +99,7 @@ class MatrixExtraction:
         default_factory=list
     )  # 有名字但所有阶段都是 0 的 flow
     warnings: list[str] = field(default_factory=list)
+    layout: str = ISO_MATRIX
 
 
 def extract_matrix(data: bytes, sheet: str | None = None) -> MatrixExtraction:
@@ -109,7 +125,8 @@ def extract_matrix(data: bytes, sheet: str | None = None) -> MatrixExtraction:
 
 
 def _find_iso_sheet(names: list[str]) -> str:
-    candidates = [n for n in names if n.strip().upper().endswith("ISO")]
+    # “Matrix (L5) ISO”（矩阵）或 “XX C1 (ISO)”（活动清单）；同文件里的 (PACT) 表不读
+    candidates = [n for n in names if n.strip().upper().rstrip(")").endswith("ISO")]
     if not candidates:
         raise MatrixExtractError(
             "not_a_matrix",
@@ -123,6 +140,9 @@ def _text(value) -> str:
 
 
 def _parse(sheet: str, rows: list[list]) -> MatrixExtraction:
+    list_header = _find_list_header(rows)
+    if list_header is not None:
+        return _parse_activity_list(sheet, rows, list_header)
     header_idx = _find_header_row(rows)
     header = rows[header_idx]
     above = rows[header_idx - 1] if header_idx > 0 else []
@@ -190,6 +210,7 @@ def _parse(sheet: str, rows: list[list]) -> MatrixExtraction:
                     stage=stage,
                     quantity=abs(value),
                     raw_value=value,
+                    process=stage,
                 )
             )
 
@@ -209,7 +230,8 @@ def _find_header_row(rows: list[list]) -> int:
             return idx
     raise MatrixExtractError(
         "no_header",
-        "Matrix header not found (expected 'Matrix …' and 'Unit' in the first columns).",
+        "Matrix header not found (expected 'Matrix …' and 'Unit' in the first columns, "
+        "or 'Life Cycle Stage' and 'Activity Data').",
     )
 
 
@@ -259,3 +281,102 @@ def _add_link(result: MatrixExtraction, row: int, name: str, unit: str, values):
         result.warnings.append(
             f"Row {row} ({name}): intermediate flow does not link exactly two stages."
         )
+
+
+# ---------- 第二种版式：活动清单（专业服务） ----------
+
+
+def _find_list_header(rows: list[list]) -> int | None:
+    """表头行：同一行里有 “Life Cycle Stage” 和 “Activity Data”。只在前 20 行里找。"""
+    for idx, row in enumerate(rows[:20]):
+        labels = {_text(v).lower() for v in row}
+        if "life cycle stage" in labels and "activity data" in labels:
+            return idx
+    return None
+
+
+def _parse_activity_list(
+    sheet: str, rows: list[list], header_idx: int
+) -> MatrixExtraction:
+    labels = [_text(v).lower() for v in rows[header_idx]]
+    c_stage = labels.index("life cycle stage")
+    c_name = labels.index("activity data")
+    c_process = labels.index("process") if "process" in labels else None
+    c_amount = (
+        labels.index("activity data amount")
+        if "activity data amount" in labels
+        else c_name + 1
+    )
+    # 单位：数量列之后的第一个 “Unit”（后面结果区还有一个 Unit 列）
+    c_unit = next(
+        (i for i in range(c_amount + 1, len(labels)) if labels[i] == "unit"), None
+    )
+    # 阶段名可能在表头那一列，也可能在它右边（左边一格是阶段编号 1、2…）
+    stage_cols = range(c_stage, c_process if c_process is not None else c_name)
+
+    result = MatrixExtraction(
+        sheet=sheet, header_row=header_idx + 1, stages=[], layout=ACTIVITY_LIST
+    )
+    stage = process = ""
+    for idx in range(header_idx + 1, len(rows)):
+        row = rows[idx]
+        if any(_text(v).lower() == LIST_END for v in row):
+            break
+        new_stage = next(
+            (
+                _text(_cell(row, c))
+                for c in stage_cols
+                if _text(_cell(row, c)) and not _is_number(_cell(row, c))
+            ),
+            "",
+        )
+        if new_stage:  # 合并单元格：只有每组第一行有值，往下沿用
+            stage = new_stage
+            if stage not in result.stages:
+                result.stages.append(stage)
+        if _text(_cell(row, c_process)):
+            process = _text(_cell(row, c_process))
+        name = _text(_cell(row, c_name))
+        if not name or not stage:
+            continue
+        excel_row = idx + 1
+        value = _number(_cell(row, c_amount))
+        if not value:
+            result.empty_rows.append(excel_row)
+            continue
+        unit = _text(_cell(row, c_unit))
+        if unit.startswith("#"):  # #REF! 等公式错误
+            result.warnings.append(
+                f"Row {excel_row} ({name}): the unit is a broken formula ({unit})."
+            )
+            unit = ""
+        if value < 0:
+            result.warnings.append(
+                f"Row {excel_row} ({name}): negative amount ({value})."
+            )
+        result.flows.append(
+            ExtractedFlow(
+                source_row=excel_row,
+                name=name,
+                unit=unit,
+                flow_type=None,
+                stage=stage,
+                quantity=abs(value),
+                raw_value=value,
+                process=process or stage,
+            )
+        )
+    if not result.stages:
+        raise MatrixExtractError(
+            "no_stages", "No life cycle stages found in the activity list."
+        )
+    return result
+
+
+def _cell(row: list, col: int | None):
+    """取一格；列不存在或这一行比较短时返回 None。"""
+    return row[col] if col is not None and col < len(row) else None
+
+
+def _is_number(value) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)

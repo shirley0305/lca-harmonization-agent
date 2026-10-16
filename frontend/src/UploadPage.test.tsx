@@ -118,7 +118,7 @@ describe('UploadPage import (#7)', () => {
     },
   ]
   const RESULT = {
-    source_file_id: 1, sheet: 'Matrix ISO', activities: 2, links: 1,
+    source_file_id: 1, sheet: 'Matrix ISO', layout: 'iso_matrix', activities: 2, links: 1,
     stages: ['Operations', 'Demobilisation'], stages_adopted: false, replaced: false,
     unmatched_stages: ['Demobilisation'],
     reference_flow: { name: 'Service', unit: 'm2*man-day', conversion_factor: 500 },
@@ -175,6 +175,23 @@ describe('UploadPage import (#7)', () => {
     await screen.findByText('Electricity')
     fireEvent.click(screen.getByRole('button', { name: 'Import activities into D1' }))
     expect(await screen.findByText('Replaced the previous import of this file.')).toBeInTheDocument()
+  })
+
+  it('describes an activity list without stage links', async () => {
+    fakeBackend({
+      'GET /api/v1/datapoints/3/activities': ACTIVITIES,
+      'POST /api/v1/files/preview': PREVIEW,
+      'POST /api/v1/datapoints/3/files': () => ({
+        status: 201,
+        body: { ...RESULT, layout: 'activity_list', links: 0, reference_flow: null, warnings: [] },
+      }),
+    })
+    render(<UploadPage datapoint={DP} />)
+    chooseFile()
+    await screen.findByText('Electricity')
+    fireEvent.click(screen.getByRole('button', { name: 'Import activities into D1' }))
+    expect(await screen.findByText("Imported 2 activities from 'Matrix ISO'.")).toBeInTheDocument()
+    expect(screen.getByText(/Activity list layout/)).toBeInTheDocument()
   })
 
   it('shows activities imported earlier when the page opens', async () => {

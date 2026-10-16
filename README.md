@@ -46,7 +46,7 @@ uv run poc/recommend_ef.py             # 4. 跑全部
 backend/app/main.py             后端入口：健康检查接口，并挂上 app/api/ 下的各组接口
 backend/app/api/files.py        上传文件预览接口（见下文“上传文件预览”）
 backend/app/file_preview.py     读 Excel / CSV 的前 50 行（不依赖网络和数据库，测试直接调用）
-backend/app/matrix_extract.py   从专家 Matrix 的 ISO 技术矩阵抽取活动、阶段链和参考流（见下文“Matrix 抽取”）
+backend/app/matrix_extract.py   从专家 Matrix 抽取活动、阶段链和参考流（技术矩阵 / 活动清单两种版式，见下文“Matrix 抽取”）
 backend/app/db.py               数据库连接（默认 SQLite 文件 data/app.db，不进 Git）
 backend/app/models.py           数据库表（目前 20 张：ER 图的 18 张 + #7 加的 process、process_link）
 backend/app/api/projects.py     项目和 datapoint 接口（新建、列出）
@@ -86,7 +86,7 @@ uv run uvicorn app.main:app --reload --app-dir backend     # 启动后端（改�
 - 错误统一为 `{"code": ..., "message": ...}`，如 `unsupported_file_type`、`unreadable_file`、`sheet_not_found`、`file_too_large`
 - 需要 `python-multipart`（解析文件上传请求，已在依赖里）
 
-### Matrix 抽取（Issue #7，第一部分：清洁 / 安保服务的 ISO 版式）
+### Matrix 抽取（Issue #7：两种版式）
 
 `app/matrix_extract.py` 的 `extract_matrix(文件内容)`：自动找名字以 “ISO” 结尾的工作表和表头行（第 1 列 “Matrix …”、第 2 列 “Unit”），读出：
 - **阶段**：“Primary Processes” 下、Conversion 之前的列（Conversion 是换算到功能单位用的，不算阶段）
@@ -94,6 +94,8 @@ uv run uvicorn app.main:app --reload --app-dir backend     # 启动后端（改�
 - **阶段链**：中间流在一个阶段 +1、下一个阶段 −1 → 阶段 → 阶段（Process Map 用）
 - **参考流**：FU 列为 1 的 flow，以及它在 Conversion 列的换算系数
 - 跳过全零行、“Spare” 占位行和 “Scaling Factor” 以下的内容；符号和类型不一致（输入是正数等）时给出警告，不静默改掉
+
+**第二种版式：活动清单**（专业服务的 Matrix，工作表名如 “XX C1 (ISO)”）：表头一行有 “Life Cycle Stage”“Activity Data”，一行 = 一条活动（数量是 Amount 列）。阶段和过程只写在每组第一行（合并单元格），往下沿用；过程名取 Process 列；没有中间流和 FU 行，所以没有阶段链和参考流，也没有输入 / 输出列；按表头文字找列，“Emission Factor Name” 是专家答案，不读；读到 “Further Analysis” 停止。两种版式由表头自动判断，结果格式相同（`layout` 字段区分）。
 
 只“读出来”，不碰数据库。
 
@@ -108,7 +110,7 @@ uv run uvicorn app.main:app --reload --app-dir backend     # 启动后端（改�
 
 `GET /api/v1/datapoints/{id}/activities`：读活动清单。前端 Upload 页预览后点 “Import activities” 导入，下面显示清单（阶段对应不上的标橙色）。
 
-单位换算、类别分类、专业服务的第二种版式在 #7 后续步骤做。
+单位换算、类别分类在 #7 后续步骤做。
 
 ### 数据库
 
