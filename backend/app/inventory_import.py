@@ -13,6 +13,7 @@
 免得审核结果丢失。
 """
 
+from collections import Counter
 from dataclasses import dataclass, field
 
 from sqlalchemy import delete, func, select
@@ -30,6 +31,7 @@ from app.models import (
     SourceFile,
     SourceKind,
 )
+from app.units import standardize
 
 
 class ImportConflictError(Exception):
@@ -171,8 +173,12 @@ def import_matrix(
             processes[key] = process
     session.flush()
 
-    # ---- 活动 ----
+    # ---- 活动（单位同时标准化，原单位保留）----
+    unrecognised: Counter[str] = Counter()
     for flow in extraction.flows:
+        std_quantity, std_unit = standardize(flow.quantity, flow.unit)
+        if std_unit is None and flow.unit:
+            unrecognised[flow.unit] += 1
         stage = by_name.get(flow.stage.lower())
         process = processes[flow.process.lower()]
         session.add(
@@ -185,6 +191,8 @@ def import_matrix(
                 name_scrubbed=flow.name,
                 quantity=flow.quantity,
                 unit=flow.unit,
+                std_quantity=std_quantity,
+                std_unit=std_unit,
                 stage=flow.stage,
                 process=flow.process,
                 stage_id=stage.id if stage else None,
@@ -211,6 +219,11 @@ def import_matrix(
         _remove_unused_processes(session, dp)
 
     warnings = list(extraction.warnings)
+    if unrecognised:
+        listed = ", ".join(f"'{u}' ({n})" for u, n in sorted(unrecognised.items()))
+        warnings.append(
+            f"Units not recognised, kept as written without a standard unit: {listed}."
+        )
     if unmatched:
         warnings.append(
             "Stages in the file but not in the goal and scope: "
