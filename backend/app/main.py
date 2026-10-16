@@ -1,18 +1,25 @@
-"""LCA Harmonization Agent 后端入口。
+"""AI-Assisted LCA Platform 后端入口。
 
 本地启动（在项目根目录运行）：
     uv run uvicorn app.main:app --reload --app-dir backend
 """
 
 from fastapi import FastAPI
+from fastapi.exceptions import RequestValidationError
 
-from app.api import files
+from app.api import files, goal_scope, projects
+from app.api.errors import validation_error_handler
 
 # 创建整个后端应用；title / version 会显示在自动生成的 API 文档页 /docs 上
-app = FastAPI(title="LCA Harmonization Agent API", version="0.1.0")
+app = FastAPI(title="AI-Assisted LCA Platform API", version="0.1.0")
 
 # 挂上各组接口（每组写在 app/api/ 下的一个文件里）
 app.include_router(files.router)
+app.include_router(projects.router)
+app.include_router(goal_scope.router)
+
+# 请求格式不对（缺字段、类型错）时也返回统一的 {code, message}
+app.add_exception_handler(RequestValidationError, validation_error_handler)
 
 
 @app.get("/api/v1/health")

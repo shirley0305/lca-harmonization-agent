@@ -47,7 +47,10 @@ backend/app/main.py             后端入口：健康检查接口，并挂上 ap
 backend/app/api/files.py        上传文件预览接口（见下文“上传文件预览”）
 backend/app/file_preview.py     读 Excel / CSV 的前 50 行（不依赖网络和数据库，测试直接调用）
 backend/app/db.py               数据库连接（默认 SQLite 文件 data/app.db，不进 Git）
-backend/app/models.py           数据库表（目前 16 张，与 Detailed Design 的 ER 图一致）
+backend/app/models.py           数据库表（目前 18 张，与 Detailed Design 的 ER 图一致）
+backend/app/api/projects.py     项目和 datapoint 接口（新建、列出）
+backend/app/api/goal_scope.py   ① Goal & Scope 接口（见下文“Goal & Scope”）
+backend/app/api/errors.py       统一错误格式 {code, message}
 backend/app/factor_import.py    导入因子库（见下文“导入因子库”）
 backend/migrations/             数据库迁移脚本（Alembic）
 backend/tests/                  后端测试（pytest）
@@ -66,6 +69,13 @@ uv run uvicorn app.main:app --reload --app-dir backend     # 启动后端（改�
 - http://127.0.0.1:8000/docs → 自动生成的 API 文档，可以直接在网页上调用接口
 
 按 `Ctrl + C` 停止。
+
+### 项目、datapoint 与 Goal & Scope（M0）
+
+- `GET/POST /api/v1/projects`、`GET/POST /api/v1/projects/{id}/datapoints`：新建和列出项目、datapoint（一个 datapoint = 一份 LCA，如一个合同）
+- `GET /api/v1/impact-categories`：因子库能报告的影响指标
+- `GET/PUT /api/v1/datapoints/{id}/goal-scope`：读取 / 保存研究定义——目的、功能单位、参考流（数量 > 0 + 单位）、系统边界（有顺序的生命周期阶段）、截断规则、时间、地域、影响指标。功能单位、参考流、至少 1 个阶段、至少 1 个指标必填（缺了后面算不出每功能单位的结果），阶段名不能重复
+- 所有错误（包括请求格式错误）都返回 `{"code": ..., "message": ...}`
 
 ### 上传文件预览（Issue #6）
 
@@ -90,11 +100,13 @@ uv run alembic downgrade -1                                  # 撤销最近一�
 需要：Node 24 LTS。以下命令都在 `frontend/` 里运行。
 
 ```
-frontend/src/App.tsx            页面框架：顶栏 + 上传 / 审核 / 结果步骤条 + 后端连接状态
+frontend/src/App.tsx            页面框架：顶栏 + Goal & Scope / 上传 / 审核 / 结果步骤条 + 后端连接状态
+frontend/src/StudyBar.tsx       “当前研究”栏：选择或新建项目和 datapoint
+frontend/src/GoalScopePage.tsx  ① Goal & Scope 表单（阶段可增删、调顺序；默认指标 GWP100 + CED + 用水）
 frontend/src/UploadPage.tsx     第 1 步上传页：拖入文件 → 原样预览（行号、A/B/C 列名、切换工作表、错误提示）
 frontend/src/format.ts          预览表格用的小函数（Excel 式列名、长小数显示 6 位有效数字）
 frontend/src/api.ts             调用后端接口的函数
-frontend/src/*.test.tsx         前端测试（vitest）
+frontend/src/*.test.tsx         前端测试（vitest）；testUtils.ts 是测试用的假后端
 frontend/vite.config.ts         开发服务器：/api 开头的请求转给本机后端（8000）
 ```
 

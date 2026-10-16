@@ -1,5 +1,7 @@
 // 让测试里可以写 expect(...).toBeInTheDocument() 这类针对网页元素的断言
 import '@testing-library/jest-dom/vitest'
+import { cleanup } from '@testing-library/react'
+import { afterEach } from 'vitest'
 
 // jsdom（测试用的模拟浏览器）没有 window.matchMedia，而 Ant Design 用它判断屏幕宽度
 // → 补一个最简单的假实现，否则 antd 组件在测试里会报错
@@ -29,3 +31,7 @@ globalThis.ResizeObserver ??= ResizeObserverStub as unknown as typeof ResizeObse
 // “Not implemented … pseudo-elements”。测试不需要伪元素的样式 → 忽略第二个参数
 const originalGetComputedStyle = window.getComputedStyle.bind(window)
 window.getComputedStyle = (element: Element) => originalGetComputedStyle(element)
+
+// 每个测试结束后清掉渲染出来的页面（vitest 没开 globals 时 Testing Library 不会自动清理，
+// 否则上一个测试的页面还留着，同一个按钮会找到两个）
+afterEach(() => cleanup())
