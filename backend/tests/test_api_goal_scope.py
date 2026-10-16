@@ -18,11 +18,11 @@ CATEGORIES = [
 GOOD = {
     "goal": "Carbon footprint of a security service contract",
     "functional_unit": "1 m2 of site secured for one man-day",
-    "reference_amount": 73216000,
+    "reference_amount": 1000000,
     "reference_unit": "m2*man-day",
     "stages": ["Pre-engagement", "Mobilisation", "Operations", "Demobilisation"],
     "cut_off_rule": "Flows below 1% of mass excluded",
-    "time_period": "2022-06 to 2024-05",
+    "time_period": "2025-01 to 2025-12",
     "geography": "Singapore",
     "impact_categories": ["gwp100", "ced_total"],
 }
@@ -131,7 +131,7 @@ def test_save_and_read_back_goal_scope(client):
     gs = client.get(f"/api/v1/datapoints/{dp}/goal-scope").json()
     assert gs["stages"] == GOOD["stages"]  # 顺序保持不变
     assert gs["impact_categories"] == ["gwp100", "ced_total"]
-    assert gs["reference_amount"] == 73216000
+    assert gs["reference_amount"] == 1000000
     # datapoint 列表里也显示“已填完”
     project_id = client.get("/api/v1/projects").json()[0]["id"]
     assert client.get(f"/api/v1/projects/{project_id}/datapoints").json()[0][

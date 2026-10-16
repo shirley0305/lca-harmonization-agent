@@ -107,13 +107,13 @@ class Datapoint(Base):
     goal: Mapped[str | None] = mapped_column(Text)  # 研究目的
     # 功能单位，如 "1 m2 of site secured for one man-day"
     functional_unit: Mapped[str | None] = mapped_column(String(200))
-    # 参考流：数量 + 单位，如 73,216,000 m2*man-day（所有结果都除以它）
+    # 参考流：数量 + 单位，如 1,000,000 m2*man-day（所有结果都除以它）
     reference_amount: Mapped[float | None] = mapped_column(Float)
     reference_unit: Mapped[str | None] = mapped_column(String(50))
     cut_off_rule: Mapped[str | None] = mapped_column(Text)  # 截断规则
     time_period: Mapped[str | None] = mapped_column(
         String(100)
-    )  # 如 "2022-06 to 2024-05"
+    )  # 如 "2025-01 to 2025-12"
     geography: Mapped[str | None] = mapped_column(String(100))  # 如 "Singapore"
 
     project: Mapped[Project] = relationship(back_populates="datapoints")

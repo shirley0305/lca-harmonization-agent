@@ -118,7 +118,7 @@ export default function GoalScopePage({ datapointId, onSaved }: Props) {
             { type: 'number', min: Number.MIN_VALUE, message: 'Must be greater than 0' },
           ]}
         >
-          <InputNumber style={{ width: 220 }} placeholder="e.g. 73216000" />
+          <InputNumber style={{ width: 220 }} placeholder="e.g. 1000000" />
         </Form.Item>
         <Form.Item label="Unit" name="reference_unit" rules={required('Unit')}>
           <Input style={{ width: 200 }} placeholder="e.g. m2*man-day" />
@@ -182,7 +182,7 @@ export default function GoalScopePage({ datapointId, onSaved }: Props) {
       <Typography.Title level={5}>Time and geography</Typography.Title>
       <Space align="start" wrap>
         <Form.Item label="Time period" name="time_period">
-          <Input style={{ width: 240 }} placeholder="e.g. 2022-06 to 2024-05" />
+          <Input style={{ width: 240 }} placeholder="e.g. 2025-01 to 2025-12" />
         </Form.Item>
         <Form.Item label="Geography" name="geography">
           <Input style={{ width: 240 }} placeholder="e.g. Singapore" />
