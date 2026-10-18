@@ -3,6 +3,7 @@ import { Alert, ConfigProvider, Empty, Layout, Steps, Typography } from 'antd'
 import { fetchHealth, type Datapoint, type HealthStatus } from './api'
 import GoalScopePage from './GoalScopePage'
 import StudyBar from './StudyBar'
+import ReviewPage from './ReviewPage'
 import UploadPage from './UploadPage'
 
 const { Header, Content } = Layout
@@ -73,7 +74,8 @@ function App() {
               onImported={() => setRefreshKey((k) => k + 1)}
             />
           )}
-          {current > 1 && (
+          {current === 2 && <ReviewPage key={datapoint?.id ?? 'none'} datapoint={datapoint} />}
+          {current > 2 && (
             <Typography.Paragraph type="secondary" style={{ marginTop: 24 }}>
               {STEPS[current].title} page — coming soon.
             </Typography.Paragraph>

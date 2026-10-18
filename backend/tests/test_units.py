@@ -2,7 +2,13 @@
 
 import pytest
 
-from app.units import STANDARD_UNITS, standardize, standardize_unit
+from app.units import (
+    DEFINITIONS,
+    STANDARD_UNITS,
+    definition_factor,
+    standardize,
+    standardize_unit,
+)
 
 
 @pytest.mark.parametrize(
@@ -52,3 +58,14 @@ def test_only_the_scale_is_converted(quantity, unit, expected):
 def test_unknown_units_are_not_guessed(unit):
     assert standardize_unit(unit) is None
     assert standardize(3, unit) == (None, None)
+
+
+def test_conversions_by_definition_work_both_ways_and_never_cross_quantities():
+    assert definition_factor("kWh", "MJ") == 3.6
+    assert definition_factor("MJ", "kWh") == pytest.approx(1 / 3.6)
+    assert definition_factor("kg", "metric ton") == pytest.approx(0.001)
+    assert definition_factor("l", "MJ") is None  # 要热值，不是定义
+    assert definition_factor("m3", "kg") is None  # 要密度
+    assert definition_factor(None, "kg") is None
+    # 只用标准写法（活动单位先标准化，再和因子单位比）
+    assert all(a in STANDARD_UNITS and b in STANDARD_UNITS for a, b in DEFINITIONS)

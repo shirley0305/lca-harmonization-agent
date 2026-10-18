@@ -359,7 +359,7 @@ describe('UploadPage import (#7)', () => {
     fakeBackend({
       'GET /api/v1/datapoints/3/files': FILES,
       'GET /api/v1/datapoints/3/activities': [...ACTIVITIES, { ...ACTIVITIES[0], id: 3, name: 'Earpiece' }],
-      'GET /api/v1/datapoints/3/mappings': [
+      'GET /api/v1/datapoints/3/mappings?sort=activity': [
         {
           activity_id: 1, status: 'suggested', no_suitable_factor: false, no_suggestion: false, chosen: laptop,
           suggestions: [

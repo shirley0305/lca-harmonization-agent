@@ -172,6 +172,18 @@ uv run scripts/evaluate_matching.py                                # 全部 362 
 ```
 只报严格命中率（ecoinvent 按名称、SEFR / 文献按同义组）；请求失败的不算答错（单独计数，超过 5% 会警告）。
 
+### 审核页（Issue #9）
+
+网页第 3 步 **Review**：每条活动一行——活动（数量、单位、阶段）/ Agent 选的因子（置信度、理由）/ 单位 / 状态。需要注意的行浅橙色底、排在最前，并写明原因：请求失败没有建议、Agent 说没有合适因子、置信度低于 90%、因子的单位和活动不同又没有换算。90% 的依据：全量评估里置信度 ≥ 0.9 的第 1 名 83% 和专家一致，0.8–0.9 只有 47%。
+
+- **Accept**：接受预填的因子（Agent 说没有合适因子时按钮是 **Confirm none**）；**Undo** 撤销，回到待审
+- **Change**：换 Top-3 里的另一个、搜索因子库（每个词都要出现在因子名里，也可以输编号；所有地区版本都列出），或标“没有合适因子”
+- 勾选多行 → 底部 **Confirm selected** 一起接受（已审核的、没有建议的跳过）
+- **单位换算**（Unit 列，FR-07）：活动和因子单位相同直接用；同一种量（kWh ↔ MJ、kg ↔ metric ton、l ↔ m3、m ↔ km、m2 ↔ ha）按单位定义自动换算；不同的量（升柴油 → MJ 要热值、m3 水 → kg 要密度）不能猜，点 **Add conversion** 填“1 l = ? MJ”和来源 / 假设（必填）。缺换算的行一直标橙色（已审核的也是），因为算不出结果
+- 页面底部 **Audit log**：每个决定（和类别的手动修改）一条记录：前后的因子、当时 Agent 的 Top-3、谁、什么时间。登录功能做好之前，“谁”都记为 researcher
+
+接口：`PATCH /api/v1/mappings/{id}`（`{"action": "accept" | "choose" | "no_suitable" | "reopen", "factor_id"}`）、`POST /api/v1/datapoints/{id}/mappings/confirm`、`GET /api/v1/factors?q=`、`GET /api/v1/datapoints/{id}/audit-log`、`GET /api/v1/datapoints/{id}/mappings?sort=attention`、`PUT / DELETE /api/v1/mappings/{id}/conversion`（`{"factor", "source"}`）。改动和它的审计日志在同一个数据库事务里保存，不会出现“改了却没记录”。
+
 ### 数据库
 
 开发阶段用 SQLite（一个文件 `data/app.db`，不用安装数据库服务）；部署时设置环境变量 `DATABASE_URL` 换成 PostgreSQL，代码不用改。

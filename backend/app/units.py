@@ -135,3 +135,35 @@ def standardize(
     if std is None:
         return None, None
     return (quantity * std.factor if quantity is not None else None), std.unit
+
+
+# ---------- 活动单位 → 因子单位（#9，FR-07）----------
+#
+# 活动的单位和选中的因子不同时，要先把数量换算成因子的单位才能相乘。分两种：
+# - 同一种量、只是单位不同（kWh 和 MJ 都是能量）：换算系数是单位的定义，不用任何假设，这里自动换算
+# - 不同的量（升柴油 → MJ 要密度和热值；m3 水 → kg 要密度；person*km → km 要载客率）：
+#   系数取决于具体物质或假设，不能猜，由研究员填写系数和来源（存进 unit_conversion 表）
+
+# (从, 到) → 1 个“从”等于多少个“到”。反方向自动取倒数
+DEFINITIONS: dict[tuple[str, str], float] = {
+    ("kWh", "MJ"): 3.6,
+    ("metric ton", "kg"): 1000,
+    ("m3", "l"): 1000,
+    ("km", "m"): 1000,
+    ("ha", "m2"): 10000,
+}
+
+
+def definition_factor(from_unit: str | None, to_unit: str) -> float | None:
+    """两个单位之间按定义的换算系数（1 from = ? to）；不是同一种量、或没收录，返回 None。"""
+    if from_unit is None:
+        return None
+    if (from_unit, to_unit) in DEFINITIONS:
+        return DEFINITIONS[(from_unit, to_unit)]
+    if (to_unit, from_unit) in DEFINITIONS:
+        return 1 / DEFINITIONS[(to_unit, from_unit)]
+    return None
+
+
+def definition_source(from_unit: str, to_unit: str, factor: float) -> str:
+    return f"Unit definition: 1 {from_unit} = {factor:g} {to_unit}"
