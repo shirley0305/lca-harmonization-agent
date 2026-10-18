@@ -1,4 +1,4 @@
-import { Table, Tag, Tooltip } from 'antd'
+import { Select, Table, Tag, Tooltip, Typography } from 'antd'
 import type { TableColumnsType } from 'antd'
 import type { Activity } from './api'
 import { formatCell } from './format'
@@ -6,9 +6,36 @@ import { formatCell } from './format'
 // 导入后的活动清单（#7）：每一行 = 一个 flow 在一个阶段里的量。
 // 阶段对应不上 Goal & Scope 的、单位认不出的，用橙色标出来，让研究员去处理。
 
-const columns: TableColumnsType<Activity> = [
+// 全名提示：白底卡片 + 细边框 + 柔和阴影（和图例等卡片同一风格），限制宽度让长名字换行
+const nameTooltip = {
+  color: '#fff',
+  placement: 'topLeft' as const,
+  styles: {
+    container: {
+      color: 'rgba(0, 0, 0, 0.85)',
+      fontSize: 13,
+      lineHeight: 1.5,
+      maxWidth: 360,
+      padding: '8px 12px',
+      border: '1px solid #e5e7eb',
+      borderRadius: 6,
+      boxShadow: '0 6px 16px rgba(0, 0, 0, 0.08)',
+    },
+  },
+}
+
+const baseColumns: TableColumnsType<Activity> = [
   { title: 'Row', dataIndex: 'source_row', width: 64 }, // Excel 行号，方便回去核对
-  { title: 'Activity', dataIndex: 'name', ellipsis: true },
+  // 给活动名一个宽度：其他列都是固定宽度，不给的话加了 Category 列后它会被挤成 0
+  {
+    title: 'Activity',
+    dataIndex: 'name',
+    width: 280,
+    // 太长显示省略号；只有真被截断时，鼠标移上去才显示全名（Typography 会自己检测）
+    render: (name: string) => (
+      <Typography.Text ellipsis={{ tooltip: { title: name, ...nameTooltip } }}>{name}</Typography.Text>
+    ),
+  },
   {
     title: 'Type',
     dataIndex: 'flow_type',
@@ -54,7 +81,36 @@ const columns: TableColumnsType<Activity> = [
   },
 ]
 
-export default function ActivityTable({ activities }: { activities: Activity[] }) {
+interface Props {
+  activities: Activity[]
+  // 有类别清单时显示 Category 列（下拉框，可手动改）
+  categories?: string[]
+  onCategoryChange?: (activity: Activity, category: string | null) => void
+}
+
+export default function ActivityTable({ activities, categories, onCategoryChange }: Props) {
+  const columns = [...baseColumns]
+  if (categories) {
+    columns.splice(3, 0, {
+      title: 'Category',
+      key: 'category',
+      width: 290,
+      render: (_: unknown, a: Activity) => (
+        <Select
+          size="small"
+          aria-label={`Category of ${a.name}`}
+          style={{ width: '100%' }}
+          // 还没分类的标橙色，提醒研究员
+          status={a.category === null ? 'warning' : undefined}
+          placeholder="Not classified"
+          value={a.category ?? undefined}
+          allowClear
+          options={categories.map((c) => ({ value: c, label: c }))}
+          onChange={(c?: string) => onCategoryChange?.(a, c ?? null)}
+        />
+      ),
+    })
+  }
   return (
     <Table<Activity>
       size="small"
@@ -62,6 +118,10 @@ export default function ActivityTable({ activities }: { activities: Activity[] }
       rowKey="id"
       columns={columns}
       dataSource={activities}
+      // fixed：严格按每列设定的宽度排（长名字显示省略号，悬停看全名）；
+      // 总宽度 = 各列宽度之和，屏幕放不下时左右滚动
+      tableLayout="fixed"
+      scroll={{ x: columns.reduce((sum, c) => sum + (Number(c.width) || 0), 0) }}
       pagination={{ pageSize: 50, hideOnSinglePage: true }}
     />
   )

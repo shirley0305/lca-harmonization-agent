@@ -15,6 +15,20 @@ SCOPE_LABELS = {
     "service": "Service related",
     "commute": "Employee Commute",
 }
+# 合法的类别名（审核页下拉框用）：每个 Tier 1 配 Office / Service related，Transport 另有 Employee Commute
+CATEGORIES = tuple(
+    f"{tier1} ({label})"
+    for tier1 in TIER1
+    for scope, label in SCOPE_LABELS.items()
+    if scope != "commute" or tier1 == "Transport"
+)
+# 合法的类别名（审核时下拉框用）：每个 Tier 1 配 Office / Service related，Transport 另有 Employee Commute
+CATEGORIES = tuple(
+    f"{tier1} ({label})"
+    for tier1 in TIER1
+    for scope, label in SCOPE_LABELS.items()
+    if scope != "commute" or tier1 == "Transport"
+)
 FLOW_TYPES = ("input", "output")
 BATCH_SIZE = 30  # 一次请求分类几条：太多回答容易漏，太少请求次数多
 

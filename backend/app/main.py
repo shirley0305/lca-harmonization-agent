@@ -4,14 +4,27 @@
     uv run uvicorn app.main:app --reload --app-dir backend
 """
 
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 from fastapi.exceptions import RequestValidationError
 
-from app.api import files, goal_scope, inventory, process_map, projects
+from app.agent.runner import fail_interrupted_runs
+from app.api import files, goal_scope, inventory, process_map, projects, runs
 from app.api.errors import validation_error_handler
+from app.db import SessionLocal
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    """服务器启动时执行一次：上次没跑完的 Agent 运行标为失败（不会自己继续）。"""
+    with SessionLocal() as session:
+        fail_interrupted_runs(session)
+    yield
+
 
 # 创建整个后端应用；title / version 会显示在自动生成的 API 文档页 /docs 上
-app = FastAPI(title="AI-Assisted LCA Platform API", version="0.1.0")
+app = FastAPI(title="AI-Assisted LCA Platform API", version="0.1.0", lifespan=lifespan)
 
 # 挂上各组接口（每组写在 app/api/ 下的一个文件里）
 app.include_router(files.router)
@@ -19,6 +32,7 @@ app.include_router(projects.router)
 app.include_router(goal_scope.router)
 app.include_router(inventory.router)
 app.include_router(process_map.router)
+app.include_router(runs.router)
 
 # 请求格式不对（缺字段、类型错）时也返回统一的 {code, message}
 app.add_exception_handler(RequestValidationError, validation_error_handler)

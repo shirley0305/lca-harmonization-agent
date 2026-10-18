@@ -1,0 +1,166 @@
+"""Agent 运行接口：启动（后台跑，立刻返回 202）、查进度；以及类别清单和手动改类别。
+
+POST /api/v1/datapoints/{id}/runs        启动分类（{"kind": "classify"}）→ 202 + 运行记录
+GET  /api/v1/runs/{id}                   查一次运行的状态和进度（前端每秒问一次）
+GET  /api/v1/datapoints/{id}/runs/latest 这个 datapoint 最近一次运行（刷新页面后接着显示进度）
+GET  /api/v1/categories                  合法的类别名
+PATCH /api/v1/activities/{id}            研究员手动改一条活动的类别
+"""
+
+from collections.abc import Callable
+from datetime import datetime
+from typing import Annotated, Literal
+
+from fastapi import APIRouter, BackgroundTasks, Depends
+from pydantic import BaseModel
+from sqlalchemy import delete, func, select
+from sqlalchemy.orm import Session
+
+from app.agent.classify import CATEGORIES
+from app.agent.graph import UNCLASSIFIED
+from app.agent.llm import LLMClient, LLMError, llm_from_env
+from app.agent.runner import active_run, execute_classification
+from app.api.errors import api_error
+from app.db import SessionDep, SessionLocal
+from app.models import Activity, AgentRun, Datapoint, QualityFlag, RunStatus
+
+router = APIRouter(prefix="/api/v1", tags=["agent"])
+
+
+# ---- 依赖：测试里换成内存数据库的会话工厂和 FakeLLM ----
+# 给的是“工厂”（需要时才调用的函数）：没配置 LLM 时，只有真要启动运行才报错
+
+
+def get_session_factory() -> Callable[[], Session]:
+    return SessionLocal
+
+
+def get_llm_factory() -> Callable[[], LLMClient]:
+    return llm_from_env
+
+
+SessionFactoryDep = Annotated[Callable[[], Session], Depends(get_session_factory)]
+LLMFactoryDep = Annotated[Callable[[], LLMClient], Depends(get_llm_factory)]
+
+
+class RunIn(BaseModel):
+    kind: Literal["classify"] = "classify"  # 以后加 "match"（因子匹配）
+
+
+class RunOut(BaseModel):
+    id: int
+    datapoint_id: int
+    kind: str
+    status: str
+    model: str | None
+    total: int
+    processed: int
+    tokens: int
+    error: str | None
+    started_at: datetime
+    finished_at: datetime | None
+
+
+def run_out(run: AgentRun) -> RunOut:
+    return RunOut(
+        id=run.id,
+        datapoint_id=run.datapoint_id,
+        kind=run.kind,
+        status=run.status,
+        model=run.model,
+        total=run.total,
+        processed=run.processed,
+        tokens=run.tokens,
+        error=run.error,
+        started_at=run.started_at,
+        finished_at=run.finished_at,
+    )
+
+
+@router.post("/datapoints/{datapoint_id}/runs", response_model=RunOut, status_code=202)
+def start_run(
+    datapoint_id: int,
+    body: RunIn,
+    session: SessionDep,
+    background: BackgroundTasks,
+    session_factory: SessionFactoryDep,
+    llm_factory: LLMFactoryDep,
+):
+    """启动分类：先检查能不能跑，建一条 queued 的运行记录，真正的工作交给后台任务。"""
+    if session.get(Datapoint, datapoint_id) is None:
+        return api_error(
+            404, "datapoint_not_found", f"Datapoint {datapoint_id} not found."
+        )
+    n = session.scalar(
+        select(func.count())
+        .select_from(Activity)
+        .where(Activity.datapoint_id == datapoint_id)
+    )
+    if not n:
+        return api_error(
+            422, "no_activities", "Import activities before running the agent."
+        )
+    if active_run(session, datapoint_id):
+        return api_error(
+            409, "run_in_progress", "The agent is already running for this datapoint."
+        )
+    try:
+        llm = llm_factory()
+    except LLMError as e:
+        return api_error(503, "llm_not_configured", str(e))
+    run = AgentRun(datapoint_id=datapoint_id, kind=body.kind, status=RunStatus.QUEUED)
+    session.add(run)
+    session.commit()
+    background.add_task(execute_classification, run.id, session_factory, llm)
+    return run_out(run)
+
+
+@router.get("/runs/{run_id}", response_model=RunOut)
+def get_run(run_id: int, session: SessionDep):
+    run = session.get(AgentRun, run_id)
+    if run is None:
+        return api_error(404, "run_not_found", f"Run {run_id} not found.")
+    return run_out(run)
+
+
+@router.get("/datapoints/{datapoint_id}/runs/latest", response_model=RunOut | None)
+def latest_run(datapoint_id: int, session: SessionDep):
+    run = session.scalar(
+        select(AgentRun)
+        .where(AgentRun.datapoint_id == datapoint_id)
+        .order_by(AgentRun.id.desc())
+        .limit(1)
+    )
+    return run_out(run) if run else None
+
+
+@router.get("/categories", response_model=list[str])
+def list_categories():
+    return list(CATEGORIES)
+
+
+class CategoryIn(BaseModel):
+    category: str | None  # None = 清空
+
+
+@router.patch("/activities/{activity_id}", response_model=dict)
+def set_category(activity_id: int, body: CategoryIn, session: SessionDep):
+    """研究员手动改类别：只能选清单里的；改了就把“分不出来”的标记去掉。"""
+    activity = session.get(Activity, activity_id)
+    if activity is None:
+        return api_error(
+            404, "activity_not_found", f"Activity {activity_id} not found."
+        )
+    if body.category is not None and body.category not in CATEGORIES:
+        return api_error(
+            422, "unknown_category", f"'{body.category}' is not a category."
+        )
+    activity.category = body.category
+    if body.category is not None:
+        session.execute(
+            delete(QualityFlag).where(
+                QualityFlag.activity_id == activity_id, QualityFlag.type == UNCLASSIFIED
+            )
+        )
+    session.commit()
+    return {"id": activity.id, "category": activity.category}

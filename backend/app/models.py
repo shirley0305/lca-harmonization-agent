@@ -335,8 +335,17 @@ class AgentRun(Base):
     status: Mapped[RunStatus] = mapped_column(
         str_enum(RunStatus), default=RunStatus.QUEUED
     )
+    # 运行的是哪一段流水线：classify（分类）；以后加 match（因子匹配）
+    # server_default：表里已有的旧记录也有值（加必填列时不会失败，见 Week 5 学习日志）
+    kind: Mapped[str] = mapped_column(
+        String(30), default="classify", server_default="classify"
+    )
     model: Mapped[str | None] = mapped_column(String(100))
     tokens: Mapped[int] = mapped_column(default=0)
+    # 进度：要处理几条、已处理几条（前端轮询显示）
+    total: Mapped[int] = mapped_column(default=0, server_default="0")
+    processed: Mapped[int] = mapped_column(default=0, server_default="0")
+    error: Mapped[str | None] = mapped_column(Text)  # 失败原因 / 部分请求失败的说明
     started_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utc_now
     )
