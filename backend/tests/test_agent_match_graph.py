@@ -176,3 +176,42 @@ def test_suggestions_of_each_run_are_kept(session):
     second = run_matching(session, dp, FakeLLM(pick_first))
     runs = {s.agent_run_id for s in session.scalars(select(MappingSuggestion))}
     assert runs == {first.run_id, second.run_id}  # 历史保留，审核页显示最新一次
+
+
+def test_only_missing_retries_just_the_failed_and_new_activities(session):
+    dp = add_datapoint(session, [("Electricity (laptop)", "kWh"), ("Tap water", "kg")])
+
+    def water_fails(system, user):
+        if system != EXPAND_PROMPT and "Tap water" in user:
+            raise LLMError("LLM request failed: 500")
+        return pick_first(system, user)
+
+    first = run_matching(session, dp, FakeLLM(water_fails))
+    assert first.no_suggestion == 1 and first.suggested == 1
+    # 之后又导入了一条新活动
+    session.add(
+        Activity(
+            datapoint_id=dp,
+            raw_name="Grid power",
+            name_scrubbed="Grid power",
+            unit="kWh",
+            std_unit="kWh",
+            flow_type="input",
+        )
+    )
+    session.flush()
+
+    llm = FakeLLM(pick_first)
+    second = run_matching(session, dp, llm, only_missing=True)
+    asked = "".join(rank_calls(llm))
+    assert "Tap water" in asked and "Grid power" in asked  # 失败的 + 新的
+    assert "Electricity (laptop)" not in asked  # 已有建议的不再问（省 token）
+    assert second.activities == 2 and second.no_suggestion == 0
+    assert session.scalars(select(QualityFlag)).all() == []
+    # 已有建议的那条还是第一次运行的结果
+    electricity = session.scalars(
+        select(EfMapping)
+        .join(Activity)
+        .where(Activity.raw_name == "Electricity (laptop)")
+    ).one()
+    assert {s.agent_run_id for s in electricity.suggestions} == {first.run_id}

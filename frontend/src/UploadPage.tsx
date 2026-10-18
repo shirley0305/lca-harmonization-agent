@@ -8,17 +8,19 @@ import {
   listActivities,
   listCategories,
   listImportedFiles,
+  listMappings,
   previewFile,
   setCategory,
   type Activity,
   type Datapoint,
   type FilePreview,
   type ImportedFile,
+  type Mapping,
   type ImportResult,
   type PreviewRow,
 } from './api'
 import ActivityTable from './ActivityTable'
-import ClassifyPanel from './ClassifyPanel'
+import AgentRunPanel from './AgentRunPanel'
 import ProcessMapView from './ProcessMapView'
 import { columnLetter, formatCell } from './format'
 
@@ -141,6 +143,15 @@ function ImportedFiles({
   )
 }
 
+// 还没有因子建议的活动：从没匹配过的，或上次请求失败的（“没有合适因子”是一个答案，不算）
+function withoutSuggestion(activities: Activity[], mappings: Mapping[]) {
+  const byActivity = new Map(mappings.map((m) => [m.activity_id, m]))
+  return activities.filter((a) => {
+    const m = byActivity.get(a.id)
+    return !m || m.no_suggestion
+  }).length
+}
+
 export default function UploadPage({ datapoint, onImported }: Props) {
   // 页面上会变的东西都放在 state 里：选中的文件、预览结果、是否在加载、错误信息
   const [file, setFile] = useState<File | null>(null)
@@ -154,6 +165,7 @@ export default function UploadPage({ datapoint, onImported }: Props) {
   const [deletingId, setDeletingId] = useState<number | null>(null)
   const [deleted, setDeleted] = useState<string | null>(null)
   const [categories, setCategories] = useState<string[]>([])
+  const [mappings, setMappings] = useState<Mapping[]>([])
   const datapointId = datapoint?.id
 
   // 类别清单（下拉框选项）：选了 datapoint 才需要，只读一次
@@ -181,6 +193,16 @@ export default function UploadPage({ datapoint, onImported }: Props) {
     }
   }
 
+  // 因子匹配的结果（#8）单独读：读不到（比如还没匹配过）不影响活动清单
+  const loadMappings = (id: number) =>
+    listMappings(id)
+      .then(setMappings)
+      .catch(() => setMappings([]))
+
+  useEffect(() => {
+    if (datapointId !== undefined) loadMappings(datapointId)
+  }, [datapointId])
+
   // 打开页面 / 换 datapoint 时，读出已经导入的文件和活动
   useEffect(() => {
     if (datapointId === undefined) return
@@ -201,6 +223,7 @@ export default function UploadPage({ datapoint, onImported }: Props) {
     const [f, a] = await Promise.all([listImportedFiles(id), listActivities(id)])
     setFiles(f)
     setActivities(a)
+    await loadMappings(id)
   }
 
   async function removeImport(f: ImportedFile) {
@@ -340,9 +363,18 @@ export default function UploadPage({ datapoint, onImported }: Props) {
           <Typography.Title level={5} style={{ marginBottom: 0 }}>
             Activities in {datapoint.name} ({activities.length})
           </Typography.Title>
-          <ClassifyPanel
-            key={datapoint.id}
+          <AgentRunPanel
+            key={`classify-${datapoint.id}`}
+            kind="classify"
             datapointId={datapoint.id}
+            missing={activities.filter((a) => a.category === null).length}
+            onFinished={() => reload(datapoint.id)}
+          />
+          <AgentRunPanel
+            key={`match-${datapoint.id}`}
+            kind="match"
+            datapointId={datapoint.id}
+            missing={withoutSuggestion(activities, mappings)}
             onFinished={() => reload(datapoint.id)}
           />
           <Tabs
@@ -356,6 +388,7 @@ export default function UploadPage({ datapoint, onImported }: Props) {
                   <ActivityTable
                     activities={activities}
                     categories={categories.length > 0 ? categories : undefined}
+                    mappings={mappings}
                     onCategoryChange={changeCategory}
                   />
                 ),

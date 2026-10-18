@@ -1,6 +1,6 @@
 import { Select, Table, Tag, Tooltip, Typography } from 'antd'
 import type { TableColumnsType } from 'antd'
-import type { Activity } from './api'
+import type { Activity, Mapping } from './api'
 import { formatCell } from './format'
 
 // 导入后的活动清单（#7）：每一行 = 一个 flow 在一个阶段里的量。
@@ -81,15 +81,67 @@ const baseColumns: TableColumnsType<Activity> = [
   },
 ]
 
+// 因子匹配（#8）的建议：第 1 名 + 置信度；悬停看 Top-3 和理由。没有合适因子 / 没给出建议用标签标出来
+function SuggestedFactor({ mapping }: { mapping?: Mapping }) {
+  if (!mapping) return <Typography.Text type="secondary">—</Typography.Text>
+  if (mapping.no_suggestion) {
+    return (
+      <Tooltip title="The request failed; run the matching again.">
+        <Tag color="red">No suggestion</Tag>
+      </Tooltip>
+    )
+  }
+  if (mapping.no_suitable_factor || !mapping.chosen) {
+    return (
+      <Tooltip title="None of the candidate factors describes this activity.">
+        <Tag color="orange">No suitable factor</Tag>
+      </Tooltip>
+    )
+  }
+  const top = mapping.suggestions[0]
+  const details = (
+    <ol style={{ margin: 0, paddingLeft: 18 }}>
+      {mapping.suggestions.map((s) => (
+        <li key={s.rank} style={{ marginBottom: 4 }}>
+          <strong>{s.factor.name}</strong> ({s.factor.unit}, {s.factor.geography ?? '—'}, {s.factor.source}) ·{' '}
+          {Math.round(s.confidence * 100)}%
+          <div style={{ opacity: 0.75 }}>{s.reason}</div>
+        </li>
+      ))}
+    </ol>
+  )
+  return (
+    <Tooltip title={details} {...nameTooltip} styles={{ container: { ...nameTooltip.styles.container, maxWidth: 480 } }}>
+      <span style={{ display: 'flex', gap: 6, alignItems: 'center', minWidth: 0 }}>
+        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+          {mapping.chosen.name}
+        </span>
+        {top && <Tag style={{ marginInlineEnd: 0 }}>{Math.round(top.confidence * 100)}%</Tag>}
+      </span>
+    </Tooltip>
+  )
+}
+
 interface Props {
   activities: Activity[]
+  // 有匹配结果时显示 Suggested factor 列
+  mappings?: Mapping[]
   // 有类别清单时显示 Category 列（下拉框，可手动改）
   categories?: string[]
   onCategoryChange?: (activity: Activity, category: string | null) => void
 }
 
-export default function ActivityTable({ activities, categories, onCategoryChange }: Props) {
+export default function ActivityTable({ activities, categories, onCategoryChange, mappings }: Props) {
   const columns = [...baseColumns]
+  if (mappings && mappings.length > 0) {
+    const byActivity = new Map(mappings.map((m) => [m.activity_id, m]))
+    columns.splice(3, 0, {
+      title: 'Suggested factor',
+      key: 'factor',
+      width: 320,
+      render: (_: unknown, a: Activity) => <SuggestedFactor mapping={byActivity.get(a.id)} />,
+    })
+  }
   if (categories) {
     columns.splice(3, 0, {
       title: 'Category',
