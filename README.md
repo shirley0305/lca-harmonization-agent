@@ -136,6 +136,22 @@ uv run uvicorn app.main:app --reload --app-dir backend     # 启动后端（改�
 
 类别分类在 #7 后续步骤做。
 
+### Agent：活动分类（Issue #7，LangGraph）
+
+`backend/app/agent/`：给每条活动选 Tier 1 类别（Materials and equipment / Electricity / Waste / Transport）和范围（Office / Service related / Employee Commute），照专家 Matrix 的 Hotspot categories sheet；活动清单版式缺输入 / 输出时一起判断。
+
+- 流水线（`graph.py`）：prepare（读活动、脱敏、同名同单位同阶段合并）→ classify（LLM，每次 30 条）→ validate（代码检查：值在清单里、id 对得上）→ 不合法的重试一次 → save（写 `activity.category`；分不出来的留空并加 `quality_flag`）
+- `llm.py`：调用 LLM 的薄客户端（读 `.env` 的 LLM_BASE_URL / LLM_API_KEY / LLM_MODEL）和测试用的 `FakeLLM`；测试不联网
+- `scrub.py`：发给 LLM 前把 `data/private/company_names.txt` 里的公司名换成 `[company]`
+
+评估（答案 = 专家标的类别，只在本机）：
+```bash
+uv run scripts/build_category_answers.py <Matrix 文件夹> data/private/category_answers.csv
+uv run scripts/evaluate_classification.py --dry-run     # 不调用 LLM，只检查流程
+uv run scripts/evaluate_classification.py --limit 40    # 先试 40 条
+uv run scripts/evaluate_classification.py               # 全部；逐条结果在 outputs/classification_eval.csv
+```
+
 ### 数据库
 
 开发阶段用 SQLite（一个文件 `data/app.db`，不用安装数据库服务）；部署时设置环境变量 `DATABASE_URL` 换成 PostgreSQL，代码不用改。

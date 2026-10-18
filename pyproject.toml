@@ -14,6 +14,7 @@ dependencies = [
     "alembic>=1.20.0",     # 数据库迁移：记录并执行表结构的每次变化（类似 Flyway）
     "psycopg[binary]>=3.3.6",   # PostgreSQL 驱动（Docker / 部署用；本机开发默认 SQLite）
     "python-multipart>=0.0.32",   # 解析浏览器上传文件的请求（multipart/form-data），FastAPI 的 UploadFile 需要它
+    "langgraph>=1.2.16",   # Agent 流水线：节点（函数）+ 边（下一步去哪）+ 状态（工单），见 backend/app/agent/
 ]
 
 [tool.uv]

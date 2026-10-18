@@ -1,0 +1,83 @@
+"""调用 LLM 的薄客户端 + 测试用的假 LLM。
+
+为什么自己写一层，而不用 LangChain 的模型类：我们只需要“发 prompt → 拿回 JSON”这一件事。
+openai SDK 一个函数就够了（DeepSeek 和 OpenAI 用同一套接口，改 .env 三行切换），少一层封装更好懂。
+节点只依赖下面的 LLMClient 接口，所以测试时换成 FakeLLM，不联网、不花钱、结果固定。
+"""
+
+import json
+import os
+from collections.abc import Callable
+from typing import Protocol
+
+from dotenv import load_dotenv
+
+
+class LLMError(Exception):
+    """LLM 没给出能用的回答（网络 / 账户问题、返回的不是 JSON）。"""
+
+
+class LLMClient(Protocol):
+    """节点眼里的 LLM：给 system + user 两段文字，返回 (解析好的 JSON, 用了多少 token)。"""
+
+    model: str
+
+    def complete_json(self, system: str, user: str) -> tuple[dict, int]: ...
+
+
+class OpenAICompatibleClient:
+    def __init__(self, base_url: str, api_key: str, model: str):
+        from openai import OpenAI  # 用到时才导入：测试不需要它
+
+        # max_retries：429（太频繁）/ 5xx 由 SDK 自动等待后重试
+        self._client = OpenAI(base_url=base_url, api_key=api_key, max_retries=3)
+        self.model = model
+
+    def complete_json(self, system: str, user: str) -> tuple[dict, int]:
+        try:
+            response = self._client.chat.completions.create(
+                model=self.model,
+                temperature=0,  # 尽量让同样的问题得到同样的回答
+                response_format={"type": "json_object"},
+                messages=[
+                    {"role": "system", "content": system},
+                    {"role": "user", "content": user},
+                ],
+            )
+        except (
+            Exception
+        ) as e:  # 网络、key、余额等问题：交给调用方记为“失败”，不算“答错”
+            raise LLMError(f"LLM request failed: {e}") from e
+        text = response.choices[0].message.content or ""
+        tokens = response.usage.total_tokens if response.usage else 0
+        try:
+            return json.loads(text), tokens
+        except json.JSONDecodeError as e:
+            raise LLMError("LLM did not return valid JSON.") from e
+
+
+def llm_from_env() -> OpenAICompatibleClient:
+    """按 .env 的 LLM_BASE_URL / LLM_API_KEY / LLM_MODEL 创建客户端。"""
+    load_dotenv()
+    missing = [
+        k for k in ("LLM_BASE_URL", "LLM_API_KEY", "LLM_MODEL") if not os.getenv(k)
+    ]
+    if missing:
+        raise LLMError(f"LLM is not configured: set {', '.join(missing)} in .env.")
+    return OpenAICompatibleClient(
+        os.environ["LLM_BASE_URL"], os.environ["LLM_API_KEY"], os.environ["LLM_MODEL"]
+    )
+
+
+class FakeLLM:
+    """测试用：answer(system, user) 决定回答什么；记下每次收到的 prompt。"""
+
+    model = "fake"
+
+    def __init__(self, answer: Callable[[str, str], dict]):
+        self._answer = answer
+        self.calls: list[tuple[str, str]] = []
+
+    def complete_json(self, system: str, user: str) -> tuple[dict, int]:
+        self.calls.append((system, user))
+        return self._answer(system, user), 100
