@@ -303,6 +303,15 @@ uv run scripts/import_factors.py --sources public     # 公开版：只有 SEFR 
 - 重复运行是安全的：按因子编号更新，不会产生重复，已有因子的 id 不变
 - 影响指标：所有因子都有 GWP100（专家口径）；ecoinvent 因子另有 CED 和 ReCiPe 2016 midpoint (H) 17 个类别；没有数值的不存（不当作 0）
 
+## 演示数据（Week 7）
+
+`data/demo/demo_security_services.xlsx`：给导师、答辩、demo 视频用的演示文件，**可以公开展示**。和导师的 Matrix 同一种 ISO 技术矩阵版式，在 Upload 页直接导入即可（73 条活动、4 个阶段、3 条阶段链）。
+
+- 底稿是一个文献型的安保服务 Matrix（不是真实客户）：保留活动名、单位、输入 / 输出、阶段和阶段链
+- **所有数量都是虚构的**：原值乘 0.5–1.5 的随机系数再取 3 位有效数字；不带任何因子和因子数值；文件里的 “About this file” 表写明了这些
+- 重新生成（底稿在本机资料文件夹，不进仓库）：`uv run scripts/make_demo_dataset.py "<底稿>.xlsx"`；脚本会用系统自己的抽取代码读回来，核对结构和底稿一致
+- `backend/tests/test_demo_dataset.py` 保证以后改抽取代码时演示文件仍能干净地导入
+
 ## 数据安全规则
 
 - `.env`（API key）和 `data/private/`（SIMTech 真实数据）都在 `.gitignore` 里，不会上传
