@@ -46,7 +46,7 @@ class OpenAICompatibleClient:
             )
         except (
             Exception
-        ) as e:  # 网络、key、余额等问题：交给调用方记为“失败”，不算“答错”
+        ) as e:  # 网络、key、账户等问题：交给调用方记为“失败”，不算“答错”
             raise LLMError(f"LLM request failed: {e}") from e
         text = response.choices[0].message.content or ""
         tokens = response.usage.total_tokens if response.usage else 0
