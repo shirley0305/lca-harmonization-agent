@@ -350,4 +350,35 @@ describe('UploadPage import (#7)', () => {
     // 重新读回后端的真实状态：这一条还是没分类
     expect(await screen.findByText('Not classified')).toBeInTheDocument()
   })
+
+  it('shows the suggested factor of each activity with the top 3 on hover', async () => {
+    const factor = (id: number, name: string) => ({
+      id, code: `E0000${id}`, name, unit: 'unit', geography: 'GLO', source: 'ecoinvent',
+    })
+    const laptop = factor(1, 'market for computer, laptop')
+    fakeBackend({
+      'GET /api/v1/datapoints/3/files': FILES,
+      'GET /api/v1/datapoints/3/activities': [...ACTIVITIES, { ...ACTIVITIES[0], id: 3, name: 'Earpiece' }],
+      'GET /api/v1/datapoints/3/mappings': [
+        {
+          activity_id: 1, status: 'suggested', no_suitable_factor: false, no_suggestion: false, chosen: laptop,
+          suggestions: [
+            { rank: 1, confidence: 0.85, reason: 'Same product', factor: laptop },
+            { rank: 2, confidence: 0.4, reason: 'Close', factor: factor(2, 'market for computer, desktop') },
+          ],
+        },
+        { activity_id: 2, status: 'suggested', no_suitable_factor: true, no_suggestion: false, chosen: null, suggestions: [] },
+        { activity_id: 3, status: 'suggested', no_suitable_factor: false, no_suggestion: true, chosen: null, suggestions: [] },
+      ],
+    })
+    render(<UploadPage datapoint={DP} />)
+    const name = await screen.findByText('market for computer, laptop')
+    expect(screen.getByText('85%')).toBeInTheDocument()
+    expect(screen.getByText('No suitable factor')).toBeInTheDocument()
+    expect(screen.getByText('No suggestion')).toBeInTheDocument()
+
+    fireEvent.mouseEnter(name) // 悬停：Top-3 和理由
+    expect(await screen.findByText('Same product')).toBeInTheDocument()
+    expect(screen.getByText('market for computer, desktop')).toBeInTheDocument()
+  })
 })

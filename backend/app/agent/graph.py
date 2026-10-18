@@ -57,11 +57,12 @@ def _llm(config: RunnableConfig) -> LLMClient:
 
 
 def prepare(state: State, config: RunnableConfig) -> dict:
-    activities = _session(config).scalars(
-        select(Activity)
-        .where(Activity.datapoint_id == state["datapoint_id"])
-        .order_by(Activity.id)
-    )
+    query = select(Activity).where(Activity.datapoint_id == state["datapoint_id"])
+    if config["configurable"].get(
+        "only_missing"
+    ):  # 只补还没分类的（不重跑已经分好的，省 token）
+        query = query.where(Activity.category.is_(None))
+    activities = _session(config).scalars(query.order_by(Activity.id))
     items: list[Item] = []
     members: dict[int, list[int]] = {}
     seen: dict[tuple, int] = {}
@@ -187,8 +188,11 @@ def run_classification(
     llm: LLMClient,
     run: AgentRun | None = None,
     on_progress: Callable[[int, int], None] | None = None,
+    only_missing: bool = False,
 ) -> ClassificationRun:
-    """给一个 datapoint 的全部活动分类（重新运行会覆盖上一次的结果）。不 commit。
+    """给一个 datapoint 的活动分类（重新运行会覆盖上一次的结果）。不 commit。
+
+    only_missing=True：只处理还没有类别的活动（上次分不出来的、后来新导入的）。
 
     run：接口已经建好的运行记录（后台运行时）；不给就新建一条（脚本、测试）。
     on_progress(已处理, 总数)：每批请求之后调用，后台运行用它更新进度。
@@ -212,7 +216,12 @@ def run_classification(
             "errors": [],
         },
         config={
-            "configurable": {"session": session, "llm": llm, "on_progress": on_progress}
+            "configurable": {
+                "session": session,
+                "llm": llm,
+                "on_progress": on_progress,
+                "only_missing": only_missing,
+            }
         },
     )
     members = state["members"]

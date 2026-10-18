@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 
 from app.agent.graph import run_classification
 from app.agent.llm import LLMClient
+from app.agent.match_graph import run_matching
 from app.models import AgentRun, RunStatus
 
 ACTIVE = (RunStatus.QUEUED, RunStatus.RUNNING)
@@ -28,20 +29,33 @@ def active_run(session: Session, datapoint_id: int) -> AgentRun | None:
     )
 
 
-def execute_classification(
-    run_id: int, session_factory: Callable[[], Session], llm: LLMClient
+# 每种运行对应哪条流水线（agent_run.kind）
+PIPELINES = {"classify": run_classification, "match": run_matching}
+
+
+def execute_run(
+    run_id: int,
+    session_factory: Callable[[], Session],
+    llm: LLMClient,
+    only_missing: bool = False,
 ) -> None:
-    """后台任务：跑分类流水线，边跑边更新进度；出错时把运行标为失败，已写的分类全部撤销。"""
+    """后台任务：按 run.kind 跑对应的流水线，边跑边更新进度；出错时把运行标为失败，写了一半的结果全部撤销。"""
     with session_factory() as session:
         run = session.get(AgentRun, run_id)
+        pipeline = PIPELINES[run.kind]
 
         def progress(done: int, total: int) -> None:
             run.processed, run.total = done, total
-            session.commit()  # 这时只有 run 这一行有改动（分类结果在最后的 save 节点才写）
+            session.commit()  # 这时只有 run 这一行有改动（结果在最后的 save 节点才写）
 
         try:
-            run_classification(
-                session, run.datapoint_id, llm, run=run, on_progress=progress
+            pipeline(
+                session,
+                run.datapoint_id,
+                llm,
+                run=run,
+                on_progress=progress,
+                only_missing=only_missing,
             )
             session.commit()
         # 后台任务没有调用方接异常：任何错误都要记进运行记录给前端看，并把完整信息打进日志

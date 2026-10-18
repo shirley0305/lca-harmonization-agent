@@ -1,8 +1,8 @@
 """Agent 运行接口：启动（后台跑，立刻返回 202）、查进度；以及类别清单和手动改类别。
 
-POST /api/v1/datapoints/{id}/runs        启动分类（{"kind": "classify"}）→ 202 + 运行记录
+POST /api/v1/datapoints/{id}/runs        启动分类或因子匹配（{"kind": "classify" | "match"}）→ 202 + 运行记录
 GET  /api/v1/runs/{id}                   查一次运行的状态和进度（前端每秒问一次）
-GET  /api/v1/datapoints/{id}/runs/latest 这个 datapoint 最近一次运行（刷新页面后接着显示进度）
+GET  /api/v1/datapoints/{id}/runs/latest?kind=… 这个 datapoint 最近一次（某种）运行（刷新页面后接着显示进度）
 GET  /api/v1/categories                  合法的类别名
 PATCH /api/v1/activities/{id}            研究员手动改一条活动的类别
 """
@@ -19,7 +19,7 @@ from sqlalchemy.orm import Session
 from app.agent.classify import CATEGORIES
 from app.agent.graph import UNCLASSIFIED
 from app.agent.llm import LLMClient, LLMError, llm_from_env
-from app.agent.runner import active_run, execute_classification
+from app.agent.runner import active_run, execute_run
 from app.api.errors import api_error
 from app.db import SessionDep, SessionLocal
 from app.models import Activity, AgentRun, Datapoint, QualityFlag, RunStatus
@@ -44,7 +44,9 @@ LLMFactoryDep = Annotated[Callable[[], LLMClient], Depends(get_llm_factory)]
 
 
 class RunIn(BaseModel):
-    kind: Literal["classify"] = "classify"  # 以后加 "match"（因子匹配）
+    kind: Literal["classify", "match"] = "classify"  # 分类 / 因子匹配
+    # all = 全部重跑；missing = 只补还没有结果的（没分类的 / 没有建议的），已有结果的不动，省 token
+    scope: Literal["all", "missing"] = "all"
 
 
 class RunOut(BaseModel):
@@ -111,7 +113,9 @@ def start_run(
     run = AgentRun(datapoint_id=datapoint_id, kind=body.kind, status=RunStatus.QUEUED)
     session.add(run)
     session.commit()
-    background.add_task(execute_classification, run.id, session_factory, llm)
+    background.add_task(
+        execute_run, run.id, session_factory, llm, body.scope == "missing"
+    )
     return run_out(run)
 
 
@@ -124,13 +128,12 @@ def get_run(run_id: int, session: SessionDep):
 
 
 @router.get("/datapoints/{datapoint_id}/runs/latest", response_model=RunOut | None)
-def latest_run(datapoint_id: int, session: SessionDep):
-    run = session.scalar(
-        select(AgentRun)
-        .where(AgentRun.datapoint_id == datapoint_id)
-        .order_by(AgentRun.id.desc())
-        .limit(1)
-    )
+def latest_run(datapoint_id: int, session: SessionDep, kind: str | None = None):
+    """最近一次运行；给了 kind 就只看这一种（分类和匹配的面板各自显示自己的）。"""
+    query = select(AgentRun).where(AgentRun.datapoint_id == datapoint_id)
+    if kind:
+        query = query.where(AgentRun.kind == kind)
+    run = session.scalar(query.order_by(AgentRun.id.desc()).limit(1))
     return run_out(run) if run else None
 
 

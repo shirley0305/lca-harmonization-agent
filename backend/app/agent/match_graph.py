@@ -74,13 +74,18 @@ def _cfg(config: RunnableConfig, key: str):
 def prepare(state: State, config: RunnableConfig) -> dict:
     session: Session = _cfg(config, "session")
     reviewed = select(EfMapping.activity_id).where(EfMapping.status.in_(REVIEWED))
-    activities = session.scalars(
-        select(Activity)
-        .where(
-            Activity.datapoint_id == state["datapoint_id"], Activity.id.not_in(reviewed)
-        )
-        .order_by(Activity.id)
+    query = select(Activity).where(
+        Activity.datapoint_id == state["datapoint_id"], Activity.id.not_in(reviewed)
     )
+    if _cfg(config, "only_missing"):
+        # 只补还没有建议的：上次请求失败的（no_suggestion）、或者从没匹配过的（新导入的）。
+        # 已有 Top-3 的、明确说“没有合适因子”的都不动，省 token
+        matched = select(EfMapping.activity_id)
+        failed = select(QualityFlag.activity_id).where(
+            QualityFlag.type == NO_SUGGESTION
+        )
+        query = query.where(Activity.id.not_in(matched) | Activity.id.in_(failed))
+    activities = session.scalars(query.order_by(Activity.id))
     items: list[MatchItem] = []
     members: dict[int, list[int]] = {}
     seen: dict[tuple, int] = {}
@@ -280,8 +285,12 @@ def run_matching(
     llm: LLMClient,
     run: AgentRun | None = None,
     on_progress: Callable[[int, int], None] | None = None,
+    only_missing: bool = False,
 ) -> MatchingRun:
-    """为一个 datapoint 还没审核过的活动匹配因子（重新运行会覆盖上一次的建议）。不 commit。"""
+    """为一个 datapoint 还没审核过的活动匹配因子（重新运行会覆盖上一次的建议）。不 commit。
+
+    only_missing=True：只处理还没有建议的活动（请求失败的、从没匹配过的）。
+    """
     if run is None:
         run = AgentRun(datapoint_id=datapoint_id, kind="match")
         session.add(run)
@@ -309,6 +318,7 @@ def run_matching(
                 "llm": llm,
                 "on_progress": on_progress,
                 "run_id": run.id,
+                "only_missing": only_missing,
             }
         },
     )

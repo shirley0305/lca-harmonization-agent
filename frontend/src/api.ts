@@ -294,16 +294,21 @@ export interface AgentRun {
 export const isActive = (run: AgentRun | null) =>
   run !== null && (run.status === 'queued' || run.status === 'running')
 
-export const startClassification = (datapointId: number) =>
+export type RunKind = 'classify' | 'match' // 分类 / 因子匹配
+
+// scope：all = 全部重跑；missing = 只补还没有结果的（已有结果的不动，省 token）
+export type RunScope = 'all' | 'missing'
+
+export const startRun = (datapointId: number, kind: RunKind, scope: RunScope = 'all') =>
   requestJson<AgentRun>(`/api/v1/datapoints/${datapointId}/runs`, {
     method: 'POST',
-    body: JSON.stringify({ kind: 'classify' }),
+    body: JSON.stringify({ kind, scope }),
   })
 
 export const getRun = (runId: number) => requestJson<AgentRun>(`/api/v1/runs/${runId}`)
 
-export const getLatestRun = (datapointId: number) =>
-  requestJson<AgentRun | null>(`/api/v1/datapoints/${datapointId}/runs/latest`)
+export const getLatestRun = (datapointId: number, kind: RunKind) =>
+  requestJson<AgentRun | null>(`/api/v1/datapoints/${datapointId}/runs/latest?kind=${kind}`)
 
 export const listCategories = () => requestJson<string[]>('/api/v1/categories')
 
@@ -312,3 +317,33 @@ export const setCategory = (activityId: number, category: string | null) =>
     method: 'PATCH',
     body: JSON.stringify({ category }),
   })
+
+// ---- 因子匹配结果（#8）：每条活动的 Agent 建议 ----
+
+export interface Factor {
+  id: number
+  code: string
+  name: string
+  unit: string
+  geography: string | null
+  source: string
+}
+
+export interface Suggestion {
+  rank: number
+  confidence: number // 0–1
+  reason: string
+  factor: Factor
+}
+
+export interface Mapping {
+  activity_id: number
+  status: string // suggested / approved / rejected
+  no_suitable_factor: boolean
+  no_suggestion: boolean // 请求失败，重新运行会再试
+  chosen: Factor | null // 预填的第 1 名（或研究员改过的）
+  suggestions: Suggestion[] // 最近一次运行的 Top-3
+}
+
+export const listMappings = (datapointId: number) =>
+  requestJson<Mapping[]>(`/api/v1/datapoints/${datapointId}/mappings`)

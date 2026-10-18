@@ -237,3 +237,21 @@ def test_company_names_are_scrubbed_before_sending(session, monkeypatch, tmp_pat
         assert "[company]" in llm.calls[0][1]
     finally:
         scrub_module.company_names.cache_clear()
+
+
+def test_only_missing_classifies_just_the_activities_without_a_category(session):
+    dp = add_datapoint(
+        session,
+        [
+            ("Paper", "kg", "Operations", "input"),
+            ("Laptop", "unit", "Operations", "input"),
+        ],
+    )
+    paper = session.scalars(select(Activity).where(Activity.raw_name == "Paper")).one()
+    paper.category = "Waste (Office)"  # 已经有类别（研究员改过的也一样）
+    session.flush()
+    llm = FakeLLM(rule_based)
+    result = run_classification(session, dp, llm, only_missing=True)
+    assert [a["activity"] for a in asked(llm.calls[0][1])] == ["Laptop"]  # 只问缺的
+    assert result.activities == 1
+    assert categories(session, dp)[0] == ("Paper", "Waste (Office)", "input")  # 没被动
