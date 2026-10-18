@@ -108,7 +108,7 @@ uv run uvicorn app.main:app --reload --app-dir backend     # 启动后端（改�
 `POST /api/v1/datapoints/{id}/files`（上传 .xlsx）：抽取 → 存进这个 datapoint（`app/inventory_import.py`），一次导入要么全部成功、要么全部撤销。
 - 存一条 `source_file`（记下工作表、表头行、参考流），每个活动一行 `activity`（带 Excel 行号，可追溯）
 - **阶段**：datapoint 的 Goal & Scope 还没填阶段 → 直接采用文件里的阶段；已经填了 → 按名字对应（不分大小写），对应不上的活动照样存，阶段留空，并给出警告（不改研究员定的系统边界）
-- **过程与过程链**：ISO 表里一个阶段 = 一个 `process`；中间流存成 `process_link`（以后 Process Map 用）
+- **过程与过程链**：ISO 表里一个阶段 = 一个 `process`；中间流存成 `process_link`（Process Map 用它画阶段之间的链）
 - 在 Goal & Scope 里改阶段：名字没变的阶段保留原来的 id；删掉的阶段，挂在上面的活动先解开（阶段留空）再删除
 - 同一个 datapoint 再次导入**同名文件** = 替换上一次的导入（旧的活动和过程链删掉、按新文件重存，返回 `replaced: true`）；上一次的活动已经审核过时拒绝替换（409 `import_has_reviews`），换个文件名上传即可
 

@@ -335,7 +335,7 @@ class AgentRun(Base):
     status: Mapped[RunStatus] = mapped_column(
         str_enum(RunStatus), default=RunStatus.QUEUED
     )
-    # 运行的是哪一段流水线：classify（分类）；以后加 match（因子匹配）
+    # 运行的是哪一段流水线：classify（分类）或 match（因子匹配）
     # server_default：表里已有的旧记录也有值（加必填列时不会失败，见 Week 5 学习日志）
     kind: Mapped[str] = mapped_column(
         String(30), default="classify", server_default="classify"
