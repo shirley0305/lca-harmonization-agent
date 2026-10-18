@@ -233,6 +233,11 @@ describe('UploadPage import (#7)', () => {
     fireEvent.click(screen.getByRole('tab', { name: 'Process map' }))
     expect(await screen.findByRole('searchbox', { name: 'Search the process map' })).toBeInTheDocument()
     expect(screen.getByText(/Read-only/)).toBeInTheDocument()
+    // 图例：默认按类型上色，说明各类型和条数；切到按因子状态上色（#18）：说明各状态和条数
+    expect(screen.getByText('Input (1)')).toBeInTheDocument()
+    fireEvent.click(screen.getByText('Status'))
+    expect(screen.getByText('Not matched yet (1)')).toBeInTheDocument()
+    expect(screen.getByText('Approved (0)')).toBeInTheDocument()
 
     // 点图例里的阶段：选中（再点一次取消）
     const stage = screen.getByRole('button', { name: 'Operations' })

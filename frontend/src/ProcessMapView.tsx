@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Alert, Empty, Input, Spin, Tooltip } from 'antd'
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
+import { Alert, Empty, Input, Segmented, Spin, Tooltip } from 'antd'
 import {
   BaseEdge,
   Controls,
@@ -116,11 +116,29 @@ function ProcessNode({ data }: NodeProps<Node<ProcessNodeData>>) {
   )
 }
 
+// 流的因子状态（#18，来自审核页 #9）。平时按类型上色（输入绿、输出蓝，同 ADVISE），图干净；
+// 图例里 “Colour flows by” 切到 “Status” 时，流改按状态上色——要看的时候才出现，不额外加标记
+const STATUS_STYLE: Record<string, { colour: string; tint: string; text: string; dashed?: boolean }> = {
+  approved: { colour: '#2f9e44', tint: '#ebfbee', text: 'Approved' },
+  suggested: { colour: '#e67700', tint: '#fff4e6', text: 'To review' },
+  rejected: { colour: '#868e96', tint: '#f1f3f5', text: 'No suitable factor' },
+  not_matched: { colour: '#adb5bd', tint: '#fff', text: 'Not matched yet', dashed: true },
+}
+const STATUS_ORDER = ['approved', 'suggested', 'rejected', 'not_matched']
+const statusStyle = (status: string) => STATUS_STYLE[status] ?? STATUS_STYLE.not_matched
+
+type ColourBy = 'type' | 'status'
+// 上色方式由图例切换，流节点从这里读（不用重新计算布局）
+const ColourByContext = createContext<ColourBy>('type')
+
 function FlowNode({ data, width }: NodeProps<Node<FlowNodeData>>) {
-  const colour = KIND_COLOUR[data.kind]
-  const title = [data.name, data.amount, data.mappingStatus && `factor: ${data.mappingStatus.replace('_', ' ')}`]
-    .filter(Boolean)
-    .join(' · ')
+  const byStatus = useContext(ColourByContext) === 'status'
+  const status = data.mappingStatus ? statusStyle(data.mappingStatus) : null
+  // 按状态上色时：有因子状态的流用状态色；中间流不需要因子，变淡退到背景
+  const colour = byStatus && status ? status.colour : KIND_COLOUR[data.kind]
+  const tint = byStatus && status ? status.tint : KIND_TINT[data.kind]
+  const faded = byStatus && !status
+  const title = [data.name, data.amount, status && `factor: ${status.text.toLowerCase()}`].filter(Boolean).join(' · ')
   return (
     <div
       title={title}
@@ -128,8 +146,8 @@ function FlowNode({ data, width }: NodeProps<Node<FlowNodeData>>) {
         position: 'relative',
         width: width ?? FLOW_W, // 宽度跟着名字长短走（布局里算好的）
         height: FLOW_H,
-        background: data.active ? KIND_TINT[data.kind] : '#fff',
-        border: `${data.active ? 3.5 : 3}px solid ${colour}`,
+        background: data.active || (byStatus && status) ? tint : '#fff',
+        border: `${data.active ? 3.5 : 3}px ${byStatus && status?.dashed ? 'dashed' : 'solid'} ${colour}`,
         borderRadius: FLOW_H / 2, // 胶囊形
         display: 'flex',
         alignItems: 'center',
@@ -137,7 +155,7 @@ function FlowNode({ data, width }: NodeProps<Node<FlowNodeData>>) {
         padding: '0 16px',
         boxSizing: 'border-box',
         boxShadow: data.active ? glow(colour) : '0 1px 3px rgba(16, 24, 40, 0.06)',
-        opacity: data.dimmed ? 0.22 : 1,
+        opacity: data.dimmed ? 0.22 : faded ? 0.4 : 1,
         transition: 'opacity 200ms, box-shadow 200ms, background 200ms',
       }}
     >
@@ -320,14 +338,50 @@ function Toolbar({ focus, container, fileName, clearHighlight, full }: ToolbarPr
   )
 }
 
+interface KeyItem {
+  label: string
+  colour: string
+  tint: string
+  count: number
+  dashed?: boolean
+}
+
+// 按类型上色时的说明（中间流 = 过程之间的连接）
+function typeKey(map: ProcessMap): KeyItem[] {
+  const count = (t: string | null) => map.flows.filter((f) => f.flow_type === t).length
+  const items: KeyItem[] = [
+    { label: 'Input', colour: KIND_COLOUR.IN, tint: KIND_TINT.IN, count: count('input') },
+    { label: 'Output', colour: KIND_COLOUR.OUT, tint: KIND_TINT.OUT, count: count('output') },
+    { label: 'Intermediate', colour: KIND_COLOUR.INT, tint: KIND_TINT.INT, count: map.links.length },
+  ]
+  const untyped = map.flows.length - count('input') - count('output')
+  if (untyped > 0) items.push({ label: 'Flow (no type)', colour: KIND_COLOUR.FLOW, tint: KIND_TINT.FLOW, count: untyped })
+  return items
+}
+
+// 按因子状态上色时的说明
+function statusKey(map: ProcessMap): KeyItem[] {
+  return STATUS_ORDER.map((st) => ({
+    label: STATUS_STYLE[st].text,
+    colour: STATUS_STYLE[st].colour,
+    tint: STATUS_STYLE[st].tint,
+    dashed: STATUS_STYLE[st].dashed,
+    count: map.flows.filter((f) => f.mapping_status === st).length,
+  }))
+}
+
 function Legend({
   map,
   selected,
   onSelect,
+  colourBy,
+  onColourBy,
 }: {
   map: ProcessMap
   selected: StageKey | null
   onSelect: (stage: StageKey | null) => void
+  colourBy: ColourBy
+  onColourBy: (c: ColourBy) => void
 }) {
   const unmatched = map.processes.some((p) => p.stage_id === null)
   const item = (key: StageKey, colour: string, label: string) => {
@@ -372,6 +426,35 @@ function Legend({
       <div style={{ fontSize: 11, color: '#868e96', marginTop: 2 }}>
         {map.stages.length} Stages • {map.processes.length} Processes • {map.flows.length} Flows
       </div>
+      <div style={{ borderTop: '1px solid #e9ecef', margin: '6px 0 2px' }} />
+      <div style={{ fontSize: 12, fontWeight: 600 }}>Colour flows by</div>
+      <Segmented<ColourBy>
+        size="small"
+        block // 两个选项等宽
+        value={colourBy}
+        onChange={onColourBy}
+        options={[
+          { value: 'type', label: 'Type' },
+          { value: 'status', label: 'Status' },
+        ]}
+      />
+      {/* 两种上色方式都有同样格式的说明：色块 + 含义 + 条数 */}
+      {(colourBy === 'type' ? typeKey(map) : statusKey(map)).map((k) => (
+        <div key={k.label} style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, color: '#343a40' }}>
+          <span
+            style={{
+              width: 14,
+              height: 14,
+              borderRadius: 7,
+              border: `2px ${k.dashed ? 'dashed' : 'solid'} ${k.colour}`,
+              background: k.tint,
+              boxSizing: 'border-box',
+              flex: 'none',
+            }}
+          />
+          {k.label} ({k.count})
+        </div>
+      ))}
     </Panel>
   )
 }
@@ -393,6 +476,7 @@ export default function ProcessMapView({ datapointId }: { datapointId: number })
   const [search, setSearch] = useState('')
   const [hovered, setHovered] = useState<string | null>(null)
   const [stage, setStage] = useState<StageKey | null>(null)
+  const [colourBy, setColourBy] = useState<ColourBy>('type') // 流按类型还是按因子状态上色
   const box = useRef<HTMLDivElement>(null)
   // 全屏：浏览器把外框放大到整个屏幕，画布要跟着撑满（平时固定 620 高）
   const [full, setFull] = useState(false)
@@ -492,45 +576,47 @@ export default function ProcessMapView({ datapointId }: { datapointId: number })
       }}
     >
       <div style={full ? { flex: 1, minHeight: 0 } : { height: 620 }}>
-        <ReactFlow
-          nodes={view.nodes}
-          edges={view.edges}
-          nodeTypes={nodeTypes}
-          edgeTypes={edgeTypes}
-          fitView
-          // 打开时对准第一个过程和它旁边的流；看全貌点左下角的“适应窗口”
-          fitViewOptions={{ nodes: view.focus.map((id) => ({ id })), maxZoom: 1, padding: 0.3 }}
-          minZoom={0.05}
-          nodesDraggable={false}
-          nodesConnectable={false}
-          onNodeMouseEnter={onEnter}
-          onNodeMouseLeave={onLeave}
-          onNodeClick={onNodeClick}
-          onPaneClick={() => setStage(null)} // 点空白处取消选中
-          proOptions={{ hideAttribution: true }}
-          style={{ background: CANVAS }}
-        >
-          <Panel position="top-left">
-            <Input.Search
-              allowClear
-              size="small"
-              placeholder="Search processes and flows"
-              aria-label="Search the process map"
-              style={{ width: 240 }}
-              onChange={(e) => setSearch(e.target.value)}
+        <ColourByContext.Provider value={colourBy}>
+          <ReactFlow
+            nodes={view.nodes}
+            edges={view.edges}
+            nodeTypes={nodeTypes}
+            edgeTypes={edgeTypes}
+            fitView
+            // 打开时对准第一个过程和它旁边的流；看全貌点左下角的“适应窗口”
+            fitViewOptions={{ nodes: view.focus.map((id) => ({ id })), maxZoom: 1, padding: 0.3 }}
+            minZoom={0.05}
+            nodesDraggable={false}
+            nodesConnectable={false}
+            onNodeMouseEnter={onEnter}
+            onNodeMouseLeave={onLeave}
+            onNodeClick={onNodeClick}
+            onPaneClick={() => setStage(null)} // 点空白处取消选中
+            proOptions={{ hideAttribution: true }}
+            style={{ background: CANVAS }}
+          >
+            <Panel position="top-left">
+              <Input.Search
+                allowClear
+                size="small"
+                placeholder="Search processes and flows"
+                aria-label="Search the process map"
+                style={{ width: 240 }}
+                onChange={(e) => setSearch(e.target.value)}
+              />
+            </Panel>
+            <Toolbar
+              focus={view.focus}
+              container={() => box.current}
+              fileName={`process-map-${datapointId}.png`}
+              clearHighlight={clearHighlight}
+              full={full}
             />
-          </Panel>
-          <Toolbar
-            focus={view.focus}
-            container={() => box.current}
-            fileName={`process-map-${datapointId}.png`}
-            clearHighlight={clearHighlight}
-            full={full}
-          />
-          <Legend map={map} selected={stage} onSelect={setStage} />
-          <FocusOn ids={view.group} />
-          <Controls showInteractive={false} position="bottom-right" />
-        </ReactFlow>
+            <Legend map={map} selected={stage} onSelect={setStage} colourBy={colourBy} onColourBy={setColourBy} />
+            <FocusOn ids={view.group} />
+            <Controls showInteractive={false} position="bottom-right" />
+          </ReactFlow>
+        </ColourByContext.Provider>
       </div>
       <div style={{ padding: '8px 14px', borderTop: '1px solid #dee2e6', fontSize: 12, color: '#868e96', background: '#fff' }}>
         Read-only. IN = input, OUT = output, INT = intermediate flow linking one process to the next; quantities are
