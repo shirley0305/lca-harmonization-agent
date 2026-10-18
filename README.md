@@ -154,6 +154,22 @@ uv run scripts/evaluate_classification.py --limit 40    # 先试 40 条
 uv run scripts/evaluate_classification.py               # 全部；逐条结果在 outputs/classification_eval.csv
 ```
 
+### Agent：排放因子匹配（Issue #8，LangGraph）
+
+`backend/app/agent/` 里 PoC 第二步的正式版：为每条活动从因子库推荐 Top-3 因子（附理由和置信度），研究员审核。
+
+- `retrieve.py`：BM25 检索（搬自 PoC，算法不变）。候选从数据库读、遵守因子库的来源开关；ecoinvent 同名只留一个地区代表（SG > RoW > GLO）；每条最多 40 个候选
+- `match.py`：两次 LLM 判断的 prompt 和检查——查询扩展（日常说法 → 因子库说法，每次 20 条）；排序（候选编成 C01…，只能回这些编号，编造的一律丢掉；没有合适因子时如实说明）
+- `match_graph.py`：prepare → expand → retrieve → rank（同时发 4 个请求）→ validate →（不合法的重试一次）→ save。结果存 `ef_mapping`（预填第 1 名，状态 suggested）和 `mapping_suggestion`（Top-3，每次运行都保留）；请求失败的加 `no_suggestion` 标记，重新运行会再试；**已审核过的活动不动**
+
+评估（答案 = 专家在 Matrix 里选的因子，只在本机；在内存数据库里跑，不改动 `data/app.db`；LLM 回答缓存在 `outputs/match_llm_cache.json`）：
+```bash
+uv run scripts/evaluate_matching.py --retrieval-only               # 只测 BM25 召回率（不调用 LLM）
+uv run scripts/evaluate_matching.py --subset sample --show-misses  # 样例合同 31 条
+uv run scripts/evaluate_matching.py                                # 全部 362 条；逐条结果在 outputs/matching_eval.csv
+```
+只报严格命中率（ecoinvent 按名称、SEFR / 文献按同义组）；请求失败的不算答错（单独计数，超过 5% 会警告）。
+
 ### 数据库
 
 开发阶段用 SQLite（一个文件 `data/app.db`，不用安装数据库服务）；部署时设置环境变量 `DATABASE_URL` 换成 PostgreSQL，代码不用改。
