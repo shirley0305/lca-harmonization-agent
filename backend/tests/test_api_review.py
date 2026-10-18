@@ -310,3 +310,24 @@ def test_units_of_the_same_quantity_are_converted_by_definition(client):
     assert row["attention"] == []
     r = put_conversion(client, electricity["id"], 3.0)
     assert r.json()["code"] == "converted_by_definition"
+
+
+def test_process_map_shows_every_flow_once_with_its_quantity_and_factor_status(client):
+    dp, rows = matched(client)
+    review(client, rows["Electricity (laptop)"]["id"], "accept")
+    review(client, rows["Waste (laptop)"]["id"], "no_suitable")
+    acts = client.get(f"/api/v1/datapoints/{dp}/activities").json()
+    m = client.get(f"/api/v1/datapoints/{dp}/process-map").json()
+    # 每条活动在图上恰好一次，数量和单位与活动清单一致（#18 验收清单最后一条）
+    assert sorted(f["id"] for f in m["flows"]) == sorted(a["id"] for a in acts)
+    by_id = {f["id"]: f for f in m["flows"]}
+    for a in acts:
+        assert (by_id[a["id"]]["quantity"], by_id[a["id"]]["unit"]) == (
+            a["std_quantity"],
+            a["std_unit"],
+        )
+    assert len({p["id"] for p in m["processes"]}) == len(m["processes"])
+    status = {f["name"]: f["mapping_status"] for f in m["flows"]}
+    assert status["Electricity (laptop)"] == "approved"
+    assert status["Waste (laptop)"] == "rejected"
+    assert status["Laptop"] == "suggested"
