@@ -128,6 +128,13 @@ describe('UploadPage import (#7)', () => {
     warnings: ['Stages in the file but not in the goal and scope: Demobilisation.'],
   }
 
+  const FILES = [
+    {
+      id: 1, filename: 'matrix.xlsx', layout: 'iso_matrix', sheet: 'Matrix ISO',
+      uploaded_at: '2026-10-18T08:00:00Z', activities: 2,
+    },
+  ]
+
   it('cannot import without a datapoint', async () => {
     fakeBackend({ 'POST /api/v1/files/preview': PREVIEW })
     render(<UploadPage datapoint={null} />)
@@ -139,6 +146,7 @@ describe('UploadPage import (#7)', () => {
   it('imports the matrix, shows the summary and the activity list', async () => {
     let imported = false
     const calls = fakeBackend({
+      'GET /api/v1/datapoints/3/files': FILES,
       'GET /api/v1/datapoints/3/activities': () => ({
         status: 200,
         body: imported ? ACTIVITIES : [],
@@ -162,12 +170,13 @@ describe('UploadPage import (#7)', () => {
     expect(await screen.findByText('Activities in D1 (2)')).toBeInTheDocument()
     expect(screen.getByText('Waste (laptop)')).toBeInTheDocument()
     expect(onImported).toHaveBeenCalledOnce()
-    const post = calls.find((c) => c.url === '/api/v1/datapoints/3/files')
+    const post = calls.find((c) => c.method === 'POST' && c.url === '/api/v1/datapoints/3/files')
     expect(post?.body).toBeInstanceOf(FormData)
   })
 
   it('says when the import replaced an earlier one of the same file', async () => {
     fakeBackend({
+      'GET /api/v1/datapoints/3/files': FILES,
       'GET /api/v1/datapoints/3/activities': ACTIVITIES,
       'POST /api/v1/files/preview': PREVIEW,
       'POST /api/v1/datapoints/3/files': () => ({ status: 201, body: { ...RESULT, replaced: true } }),
@@ -181,6 +190,7 @@ describe('UploadPage import (#7)', () => {
 
   it('describes an activity list without stage links', async () => {
     fakeBackend({
+      'GET /api/v1/datapoints/3/files': FILES,
       'GET /api/v1/datapoints/3/activities': ACTIVITIES,
       'POST /api/v1/files/preview': PREVIEW,
       'POST /api/v1/datapoints/3/files': () => ({
@@ -197,7 +207,7 @@ describe('UploadPage import (#7)', () => {
   })
 
   it('shows activities imported earlier when the page opens', async () => {
-    fakeBackend({ 'GET /api/v1/datapoints/3/activities': ACTIVITIES })
+    fakeBackend({ 'GET /api/v1/datapoints/3/files': FILES, 'GET /api/v1/datapoints/3/activities': ACTIVITIES })
     render(<UploadPage datapoint={DP} />)
     expect(await screen.findByText('Activities in D1 (2)')).toBeInTheDocument()
     expect(screen.getByText('Laptop')).toBeInTheDocument()
@@ -206,6 +216,7 @@ describe('UploadPage import (#7)', () => {
 
   it('shows the process map in its own tab', async () => {
     fakeBackend({
+      'GET /api/v1/datapoints/3/files': FILES,
       'GET /api/v1/datapoints/3/activities': ACTIVITIES,
       'GET /api/v1/datapoints/3/process-map': {
         datapoint_id: 3,
@@ -234,13 +245,14 @@ describe('UploadPage import (#7)', () => {
 
   it('marks activities whose unit is not recognised', async () => {
     const odd = { ...ACTIVITIES[0], id: 9, name: 'Mystery', unit: 'bananas', std_quantity: null, std_unit: null }
-    fakeBackend({ 'GET /api/v1/datapoints/3/activities': [odd] })
+    fakeBackend({ 'GET /api/v1/datapoints/3/files': FILES, 'GET /api/v1/datapoints/3/activities': [odd] })
     render(<UploadPage datapoint={DP} />)
     expect(await screen.findByText('unknown unit')).toBeInTheDocument()
   })
 
   it('shows the backend message when the file is not a matrix', async () => {
     fakeBackend({
+      'GET /api/v1/datapoints/3/files': FILES,
       'GET /api/v1/datapoints/3/activities': [],
       'POST /api/v1/files/preview': PREVIEW,
       'POST /api/v1/datapoints/3/files': () => ({
@@ -253,5 +265,47 @@ describe('UploadPage import (#7)', () => {
     await screen.findByText('Electricity')
     fireEvent.click(screen.getByRole('button', { name: 'Import activities into D1' }))
     expect(await screen.findByText('No ISO sheet found.')).toBeInTheDocument()
+  })
+
+  it('lists imported files and deletes one after confirming', async () => {
+    let gone = false
+    const calls = fakeBackend({
+      'GET /api/v1/datapoints/3/files': () => ({ status: 200, body: gone ? [] : FILES }),
+      'GET /api/v1/datapoints/3/activities': () => ({ status: 200, body: gone ? [] : ACTIVITIES }),
+      'DELETE /api/v1/datapoints/3/files/1': () => {
+        gone = true
+        return { status: 200, body: { source_file_id: 1, activities_deleted: 2 } }
+      },
+    })
+    const onImported = vi.fn()
+    render(<UploadPage datapoint={DP} onImported={onImported} />)
+    expect(await screen.findByText('Imported files (1)')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Delete matrix.xlsx' }))
+    // 先弹出确认，还没删
+    expect(await screen.findByText('Its 2 activities will be removed.')).toBeInTheDocument()
+    expect(calls.some((c) => c.method === 'DELETE')).toBe(false)
+    fireEvent.click(screen.getByRole('button', { name: 'Yes, delete' }))
+
+    expect(await screen.findByText('Deleted the import of matrix.xlsx (2 activities).')).toBeInTheDocument()
+    await waitFor(() => expect(screen.queryByText('Imported files (1)')).not.toBeInTheDocument())
+    expect(screen.queryByText('Laptop')).not.toBeInTheDocument()
+    expect(onImported).toHaveBeenCalledOnce()
+  })
+
+  it('shows why a reviewed import cannot be deleted', async () => {
+    fakeBackend({
+      'GET /api/v1/datapoints/3/files': FILES,
+      'GET /api/v1/datapoints/3/activities': ACTIVITIES,
+      'DELETE /api/v1/datapoints/3/files/1': () => ({
+        status: 409,
+        body: { code: 'import_has_reviews', message: '1 activities from matrix.xlsx already have factor decisions.' },
+      }),
+    })
+    render(<UploadPage datapoint={DP} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete matrix.xlsx' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Yes, delete' }))
+    expect(await screen.findByText(/already have factor decisions/)).toBeInTheDocument()
+    expect(screen.getByText('Laptop')).toBeInTheDocument() // 什么都没删
   })
 })

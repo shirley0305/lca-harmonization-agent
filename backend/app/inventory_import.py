@@ -10,7 +10,7 @@
 
 同一个 datapoint 再次导入同名文件 = 研究员改了文件重新上传 → 先删掉上一次导入的活动和过程链，
 再按新文件存（replaced=True）。上一次的活动如果已经审核过（有 ef_mapping），拒绝覆盖，
-免得审核结果丢失。
+免得审核结果丢失。导错了文件可以整次删除（delete_import），规则相同。
 """
 
 from collections import Counter
@@ -59,14 +59,13 @@ class ImportSummary:
     warnings: list[str] = field(default_factory=list)
 
 
-def _remove_previous_import(session: Session, dp: Datapoint, filename: str) -> bool:
-    """删掉这个 datapoint 里同名文件上一次导入的东西。返回是否删了。"""
-    old_files = select(SourceFile.id).where(
-        SourceFile.datapoint_id == dp.id, SourceFile.filename == filename
-    )
-    if session.scalar(select(func.count()).select_from(old_files.subquery())) == 0:
-        return False
-    old_activities = select(Activity.id).where(Activity.source_file_id.in_(old_files))
+def _delete_files(session: Session, file_ids, conflict_message: str) -> None:
+    """删掉这些 source_file 和它们带进来的活动、质量标记、过程链（替换和删除共用）。
+
+    file_ids 是一个 select（选出要删的 source_file.id）。有活动已经审核过（有 ef_mapping）
+    就拒绝，免得审核结果丢失；conflict_message 里的 {n} 换成已审核的条数。
+    """
+    old_activities = select(Activity.id).where(Activity.source_file_id.in_(file_ids))
     reviewed = session.scalar(
         select(func.count())
         .select_from(EfMapping)
@@ -74,24 +73,73 @@ def _remove_previous_import(session: Session, dp: Datapoint, filename: str) -> b
     )
     if reviewed:
         raise ImportConflictError(
-            "import_has_reviews",
-            f"'{filename}' was imported before and {reviewed} of its activities "
-            "already have factor decisions. Upload it under a new name instead.",
+            "import_has_reviews", conflict_message.format(n=reviewed)
         )
     # 先删引用别人的行，再删被引用的行（外键顺序）
     session.execute(
         delete(QualityFlag).where(QualityFlag.activity_id.in_(old_activities))
     )
-    session.execute(delete(Activity).where(Activity.source_file_id.in_(old_files)))
-    session.execute(
-        delete(ProcessLink).where(ProcessLink.source_file_id.in_(old_files))
+    session.execute(delete(Activity).where(Activity.source_file_id.in_(file_ids)))
+    session.execute(delete(ProcessLink).where(ProcessLink.source_file_id.in_(file_ids)))
+    session.execute(delete(SourceFile).where(SourceFile.id.in_(file_ids)))
+
+
+def _remove_previous_import(session: Session, dp: Datapoint, filename: str) -> bool:
+    """删掉这个 datapoint 里同名文件上一次导入的东西。返回是否删了。"""
+    old_files = select(SourceFile.id).where(
+        SourceFile.datapoint_id == dp.id, SourceFile.filename == filename
     )
-    session.execute(delete(SourceFile).where(SourceFile.id.in_(old_files)))
+    if session.scalar(select(func.count()).select_from(old_files.subquery())) == 0:
+        return False
+    _delete_files(
+        session,
+        old_files,
+        f"'{filename}' was imported before and {{n}} of its activities "
+        "already have factor decisions. Upload it under a new name instead.",
+    )
     return True
 
 
+def delete_import(session: Session, dp: Datapoint, source: SourceFile) -> int:
+    """删除一次导入（研究员导错了文件）。返回删掉的活动条数。
+
+    Goal & Scope 的阶段不动（那是研究员定的系统边界，哪怕当初是从这个文件采用的）；
+    删完以后没人用的过程一起删掉。不 commit，由接口决定。
+    """
+    count = session.scalar(
+        select(func.count())
+        .select_from(Activity)
+        .where(Activity.source_file_id == source.id)
+    )
+    _delete_files(
+        session,
+        select(SourceFile.id).where(SourceFile.id == source.id),
+        f"{{n}} activities from '{source.filename}' already have factor decisions, "
+        "so this import cannot be deleted.",
+    )
+    session.flush()
+    _remove_unused_processes(session, dp)
+    return count
+
+
+def list_imports(session: Session, dp: Datapoint) -> list[tuple[SourceFile, int]]:
+    """这个 datapoint 导入过的文件（按导入顺序），每个带它的活动条数。"""
+    counts = (
+        select(Activity.source_file_id, func.count().label("n"))
+        .group_by(Activity.source_file_id)
+        .subquery()
+    )
+    rows = session.execute(
+        select(SourceFile, func.coalesce(counts.c.n, 0))
+        .outerjoin(counts, counts.c.source_file_id == SourceFile.id)
+        .where(SourceFile.datapoint_id == dp.id)
+        .order_by(SourceFile.id)
+    )
+    return [(f, n) for f, n in rows]
+
+
 def _remove_unused_processes(session: Session, dp: Datapoint) -> None:
-    """替换导入后，新文件里已经没有的过程（没有活动、也不在任何链上）删掉。"""
+    """替换或删除导入后，已经没人用的过程（没有活动、也不在任何链上）删掉。"""
     used = (
         select(Activity.process_id)
         .where(Activity.datapoint_id == dp.id, Activity.process_id.is_not(None))

@@ -114,6 +114,8 @@ uv run uvicorn app.main:app --reload --app-dir backend     # 启动后端（改�
 
 `GET /api/v1/datapoints/{id}/activities`：读活动清单。前端 Upload 页预览后点 “Import activities” 导入，下面显示清单（阶段对应不上的标橙色）。
 
+`GET /api/v1/datapoints/{id}/files`：导入过哪些文件（每个带活动条数）；`DELETE /api/v1/datapoints/{id}/files/{file_id}`：整次删除一次导入（导错文件时用）——这个文件的活动、过程链和没人用的过程一起删，Goal & Scope 的阶段不动；已审核过的拒绝（409 `import_has_reviews`）。Upload 页的 “Imported files” 表里每个文件有 Delete 按钮（先确认再删）。
+
 ### Process Map（M8，只读）
 
 `GET /api/v1/datapoints/{id}/process-map`：阶段、过程（按阶段顺序）、流（活动，带标准化后的数量和单位、因子匹配状态）、过程链。前端 Upload 页活动清单上方切到 **Process map** 标签，样式照 ADVISE 的 process map：输入（IN，绿色胶囊）→ 过程（PROCESS，按阶段着色）→ 输出（OUT，蓝色胶囊），中间流（INT，橙色胶囊 + 橙色虚线）把各阶段的过程串成一条链，数量写在线上；活动清单版式没有输入 / 输出，标为 FLOW、放在输入一侧。

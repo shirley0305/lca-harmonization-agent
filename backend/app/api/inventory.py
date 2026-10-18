@@ -3,7 +3,10 @@
 POST /api/v1/datapoints/{id}/files：文件 → 抽取（matrix_extract）→ 存进数据库（inventory_import）。
 任何一步出错，整次导入一起撤销（不会留下半截数据）。
 同名文件再次导入 = 替换上一次的导入（已审核过的不让替换，返回 409）。
+GET /api/v1/datapoints/{id}/files：导入过哪些文件；DELETE …/files/{file_id}：删掉一次导入（规则同上）。
 """
+
+from datetime import UTC, datetime
 
 from fastapi import APIRouter, UploadFile
 from pydantic import BaseModel
@@ -12,9 +15,15 @@ from sqlalchemy import select
 from app.api import files
 from app.api.errors import api_error
 from app.db import SessionDep
-from app.inventory_import import ImportConflictError, ImportSummary, import_matrix
+from app.inventory_import import (
+    ImportConflictError,
+    ImportSummary,
+    delete_import,
+    import_matrix,
+    list_imports,
+)
 from app.matrix_extract import MatrixExtractError, extract_matrix
-from app.models import Activity, Datapoint
+from app.models import Activity, Datapoint, SourceFile
 from app.units import standardize
 
 router = APIRouter(prefix="/api/v1", tags=["inventory"])
@@ -33,6 +42,20 @@ class ImportResult(BaseModel):
     reference_flow: dict | None
     empty_rows: int
     warnings: list[str]
+
+
+class ImportedFile(BaseModel):
+    id: int
+    filename: str
+    layout: str | None  # iso_matrix / activity_list
+    sheet: str | None
+    uploaded_at: datetime
+    activities: int
+
+
+class DeletedImport(BaseModel):
+    source_file_id: int
+    activities_deleted: int
 
 
 class ActivityOut(BaseModel):
@@ -92,6 +115,58 @@ def upload_and_import(datapoint_id: int, file: UploadFile, session: SessionDep):
         session.rollback()  # 存到一半出错：全部撤销
         raise
     return ImportResult(**summary.__dict__)
+
+
+@router.get("/datapoints/{datapoint_id}/files", response_model=list[ImportedFile])
+def list_imported_files(datapoint_id: int, session: SessionDep):
+    """这个 datapoint 导入过的文件，按导入顺序，每个带活动条数。"""
+    dp = session.get(Datapoint, datapoint_id)
+    if dp is None:
+        return not_found(datapoint_id)
+    return [
+        ImportedFile(
+            id=f.id,
+            filename=f.filename,
+            layout=(f.profile or {}).get("layout"),
+            sheet=(f.profile or {}).get("sheet"),
+            # SQLite 存时间会丢掉时区标记，读出来是“不带时区”的 UTC 时间；补回 UTC，
+            # 浏览器才会换算成本地时间（否则新加坡显示会早 8 小时）
+            uploaded_at=f.uploaded_at
+            if f.uploaded_at.tzinfo
+            else f.uploaded_at.replace(tzinfo=UTC),
+            activities=n,
+        )
+        for f, n in list_imports(session, dp)
+    ]
+
+
+@router.delete(
+    "/datapoints/{datapoint_id}/files/{file_id}", response_model=DeletedImport
+)
+def delete_imported_file(datapoint_id: int, file_id: int, session: SessionDep):
+    """删掉一次导入：这个文件带进来的活动、过程链和没人用的过程。已审核过的拒绝（409）。"""
+    dp = session.get(Datapoint, datapoint_id)
+    if dp is None:
+        return not_found(datapoint_id)
+    source = session.get(SourceFile, file_id)
+    if (
+        source is None or source.datapoint_id != datapoint_id
+    ):  # 不属于这个 datapoint 也当作找不到
+        return api_error(
+            404,
+            "file_not_found",
+            f"File {file_id} was not imported into this datapoint.",
+        )
+    try:
+        deleted = delete_import(session, dp, source)
+        session.commit()
+    except ImportConflictError as e:
+        session.rollback()
+        return api_error(409, e.code, e.message)
+    except Exception:
+        session.rollback()
+        raise
+    return DeletedImport(source_file_id=file_id, activities_deleted=deleted)
 
 
 @router.get("/datapoints/{datapoint_id}/activities", response_model=list[ActivityOut])
