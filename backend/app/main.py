@@ -10,7 +10,16 @@ from fastapi import FastAPI
 from fastapi.exceptions import RequestValidationError
 
 from app.agent.runner import fail_interrupted_runs
-from app.api import files, goal_scope, inventory, mappings, process_map, projects, runs
+from app.api import (
+    factors,
+    files,
+    goal_scope,
+    inventory,
+    mappings,
+    process_map,
+    projects,
+    runs,
+)
 from app.api.errors import validation_error_handler
 from app.db import SessionLocal
 
@@ -34,6 +43,7 @@ app.include_router(inventory.router)
 app.include_router(process_map.router)
 app.include_router(runs.router)
 app.include_router(mappings.router)
+app.include_router(factors.router)
 
 # 请求格式不对（缺字段、类型错）时也返回统一的 {code, message}
 app.add_exception_handler(RequestValidationError, validation_error_handler)

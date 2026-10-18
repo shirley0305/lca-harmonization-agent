@@ -336,14 +336,81 @@ export interface Suggestion {
   factor: Factor
 }
 
+// 待审的行需要重点看的原因（后端 app/api/mappings.py）
+export type Attention = 'no_suggestion' | 'no_suitable_factor' | 'low_confidence' | 'unit_mismatch'
+
 export interface Mapping {
+  id: number
   activity_id: number
-  status: string // suggested / approved / rejected
+  status: 'suggested' | 'approved' | 'rejected' // 待审 / 已接受因子 / 已确认没有合适因子
   no_suitable_factor: boolean
   no_suggestion: boolean // 请求失败，重新运行会再试
+  changed_from_agent: boolean // 最终选择和 Agent 的第 1 名不同
+  reviewed_at: string | null
   chosen: Factor | null // 预填的第 1 名（或研究员改过的）
+  confidence: number | null // 预填因子的置信度（从因子库搜来的没有）
+  attention: Attention[] // 已审核的行只会有 unit_mismatch
   suggestions: Suggestion[] // 最近一次运行的 Top-3
+  unit: string | null // 活动的单位（标准化后的）
+  conversion: Conversion | null // 单位和因子不同时的换算；相同或缺换算时为 null
+  converted_quantity: number | null // 换算成因子单位后的数量；缺换算时为 null
 }
 
-export const listMappings = (datapointId: number) =>
-  requestJson<Mapping[]>(`/api/v1/datapoints/${datapointId}/mappings`)
+// 活动单位 → 因子单位：1 from_unit = factor to_unit
+export interface Conversion {
+  from_unit: string
+  to_unit: string
+  factor: number
+  source: string
+  automatic: boolean // true = 按单位定义（kWh → MJ）；false = 研究员填的
+}
+
+export type MappingSort = 'activity' | 'attention'
+
+export const listMappings = (datapointId: number, sort: MappingSort = 'activity') =>
+  requestJson<Mapping[]>(`/api/v1/datapoints/${datapointId}/mappings?sort=${sort}`)
+
+// ---- 审核（#9）----
+
+// accept 接受预填的 / choose 改选一个因子 / no_suitable 标“没有合适因子” / reopen 撤销审核
+export type ReviewAction = 'accept' | 'choose' | 'no_suitable' | 'reopen'
+
+export const reviewMapping = (mappingId: number, action: ReviewAction, factorId?: number) =>
+  requestJson<Mapping>(`/api/v1/mappings/${mappingId}`, {
+    method: 'PATCH',
+    body: JSON.stringify(factorId === undefined ? { action } : { action, factor_id: factorId }),
+  })
+
+export const setConversion = (mappingId: number, factor: number, source: string) =>
+  requestJson<Mapping>(`/api/v1/mappings/${mappingId}/conversion`, {
+    method: 'PUT',
+    body: JSON.stringify({ factor, source }),
+  })
+
+export const removeConversion = (mappingId: number) =>
+  requestJson<Mapping>(`/api/v1/mappings/${mappingId}/conversion`, { method: 'DELETE' })
+
+export const confirmMappings = (datapointId: number, mappingIds: number[]) =>
+  requestJson<{ confirmed: number; skipped: number[] }>(
+    `/api/v1/datapoints/${datapointId}/mappings/confirm`,
+    { method: 'POST', body: JSON.stringify({ mapping_ids: mappingIds }) },
+  )
+
+export const searchFactors = (q: string) =>
+  requestJson<Factor[]>(`/api/v1/factors?q=${encodeURIComponent(q)}`)
+
+export interface AuditEntry {
+  id: number
+  entity: string // ef_mapping / activity
+  entity_id: number
+  activity_id: number
+  activity: string
+  action: string // accept / choose / no_suitable / reopen / batch_accept / set_category
+  before: Record<string, unknown> | null
+  after: Record<string, unknown> | null
+  actor: string
+  at: string
+}
+
+export const getAuditLog = (datapointId: number) =>
+  requestJson<AuditEntry[]>(`/api/v1/datapoints/${datapointId}/audit-log`)

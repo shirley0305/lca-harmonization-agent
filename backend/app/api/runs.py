@@ -4,7 +4,7 @@ POST /api/v1/datapoints/{id}/runs        启动分类或因子匹配（{"kind": 
 GET  /api/v1/runs/{id}                   查一次运行的状态和进度（前端每秒问一次）
 GET  /api/v1/datapoints/{id}/runs/latest?kind=… 这个 datapoint 最近一次（某种）运行（刷新页面后接着显示进度）
 GET  /api/v1/categories                  合法的类别名
-PATCH /api/v1/activities/{id}            研究员手动改一条活动的类别
+PATCH /api/v1/activities/{id}            研究员手动改一条活动的类别（写审计日志）
 """
 
 from collections.abc import Callable
@@ -21,6 +21,7 @@ from app.agent.graph import UNCLASSIFIED
 from app.agent.llm import LLMClient, LLMError, llm_from_env
 from app.agent.runner import active_run, execute_run
 from app.api.errors import api_error
+from app.audit import record
 from app.db import SessionDep, SessionLocal
 from app.models import Activity, AgentRun, Datapoint, QualityFlag, RunStatus
 
@@ -157,6 +158,15 @@ def set_category(activity_id: int, body: CategoryIn, session: SessionDep):
     if body.category is not None and body.category not in CATEGORIES:
         return api_error(
             422, "unknown_category", f"'{body.category}' is not a category."
+        )
+    if activity.category != body.category:
+        record(
+            session,
+            "activity",
+            activity.id,
+            "set_category",
+            {"category": activity.category},
+            {"category": body.category},
         )
     activity.category = body.category
     if body.category is not None:
