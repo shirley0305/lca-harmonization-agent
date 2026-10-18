@@ -208,6 +208,25 @@ export const importMatrix = (datapointId: number, file: File) =>
 export const listActivities = (datapointId: number) =>
   requestJson<Activity[]>(`/api/v1/datapoints/${datapointId}/activities`)
 
+// 导入过的文件（一个文件 = 一次导入），可以整次删除
+export interface ImportedFile {
+  id: number
+  filename: string
+  layout: string | null // iso_matrix / activity_list
+  sheet: string | null
+  uploaded_at: string
+  activities: number
+}
+
+export const listImportedFiles = (datapointId: number) =>
+  requestJson<ImportedFile[]>(`/api/v1/datapoints/${datapointId}/files`)
+
+export const deleteImport = (datapointId: number, fileId: number) =>
+  requestJson<{ source_file_id: number; activities_deleted: number }>(
+    `/api/v1/datapoints/${datapointId}/files/${fileId}`,
+    { method: 'DELETE' },
+  )
+
 // ---- Process Map（M8）：GET /datapoints/{id}/process-map ----
 
 export interface MapStage {

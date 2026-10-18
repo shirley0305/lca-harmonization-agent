@@ -378,3 +378,72 @@ def test_too_large_file_is_413(client, monkeypatch):
     r = upload(client, dp)
     assert r.status_code == 413
     assert r.json()["code"] == "file_too_large"
+
+
+# ---- 删除某次导入 ----
+
+
+def test_imported_files_are_listed_with_activity_counts(client):
+    dp = new_datapoint(client)
+    upload(client, dp)
+    upload(client, dp, filename="matrix_v2.xlsx")
+    files = client.get(f"/api/v1/datapoints/{dp}/files").json()
+    assert [(f["filename"], f["activities"]) for f in files] == [
+        ("matrix.xlsx", 4),
+        ("matrix_v2.xlsx", 4),
+    ]
+    assert files[0]["layout"] == "iso_matrix"
+    # 时间带时区（UTC），浏览器才能换算成本地时间
+    assert files[0]["uploaded_at"].endswith(("Z", "+00:00"))
+
+
+def test_deleting_an_import_removes_only_that_file(client, engine):
+    dp = new_datapoint(client)
+    upload(client, dp)
+    second = upload(client, dp, filename="matrix_v2.xlsx").json()
+    r = client.delete(f"/api/v1/datapoints/{dp}/files/{second['source_file_id']}")
+    assert r.status_code == 200, r.text
+    assert r.json()["activities_deleted"] == 4
+    acts = client.get(f"/api/v1/datapoints/{dp}/activities").json()
+    assert len(acts) == 4
+    assert {a["source_file_id"] for a in acts} != {second["source_file_id"]}
+    with Session(engine) as s:
+        assert len(s.scalars(select(SourceFile)).all()) == 1
+        assert len(s.scalars(select(ProcessLink)).all()) == 2
+        # 过程还被第一个文件用着，不删
+        assert len(s.scalars(select(Process)).all()) == len(STAGES)
+
+
+def test_deleting_the_last_import_clears_processes_but_keeps_stages(client, engine):
+    dp = new_datapoint(client)
+    first = upload(client, dp).json()
+    client.delete(f"/api/v1/datapoints/{dp}/files/{first['source_file_id']}")
+    assert client.get(f"/api/v1/datapoints/{dp}/activities").json() == []
+    assert client.get(f"/api/v1/datapoints/{dp}/files").json() == []
+    with Session(engine) as s:
+        assert s.scalars(select(Process)).all() == []
+        # Goal & Scope 的阶段是研究员定的系统边界，不跟着删
+        assert len(s.scalars(select(LifeCycleStage)).all()) == len(STAGES)
+
+
+def test_a_reviewed_import_cannot_be_deleted(client, engine):
+    dp = new_datapoint(client)
+    first = upload(client, dp).json()
+    acts = client.get(f"/api/v1/datapoints/{dp}/activities").json()
+    with Session(engine) as s:
+        s.add(EfMapping(activity_id=acts[0]["id"]))
+        s.commit()
+    r = client.delete(f"/api/v1/datapoints/{dp}/files/{first['source_file_id']}")
+    assert r.status_code == 409
+    assert r.json()["code"] == "import_has_reviews"
+    assert len(client.get(f"/api/v1/datapoints/{dp}/activities").json()) == 4
+
+
+def test_deleting_a_file_of_another_datapoint_is_404(client):
+    dp1, dp2 = new_datapoint(client), new_datapoint(client)
+    first = upload(client, dp1).json()
+    r = client.delete(f"/api/v1/datapoints/{dp2}/files/{first['source_file_id']}")
+    assert r.status_code == 404
+    assert r.json()["code"] == "file_not_found"
+    assert len(client.get(f"/api/v1/datapoints/{dp1}/activities").json()) == 4
+    assert client.get("/api/v1/datapoints/999/files").status_code == 404

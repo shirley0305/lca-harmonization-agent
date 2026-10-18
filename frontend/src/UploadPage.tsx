@@ -1,14 +1,17 @@
 import { useEffect, useState } from 'react'
-import { Alert, Button, Select, Space, Spin, Table, Tabs, Tooltip, Typography, Upload } from 'antd'
+import { Alert, Button, Popconfirm, Select, Space, Spin, Table, Tabs, Tooltip, Typography, Upload } from 'antd'
 import type { TableColumnsType } from 'antd'
 import {
   ApiError,
+  deleteImport,
   importMatrix,
   listActivities,
+  listImportedFiles,
   previewFile,
   type Activity,
   type Datapoint,
   type FilePreview,
+  type ImportedFile,
   type ImportResult,
   type PreviewRow,
 } from './api'
@@ -84,6 +87,57 @@ function ImportSummary({ result }: { result: ImportResult }) {
   )
 }
 
+// 导入过的文件：每个一行，可以整次删除（导错了文件时用）。已审核过的后端会拒绝（409）
+function ImportedFiles({
+  files,
+  deletingId,
+  onDelete,
+}: {
+  files: ImportedFile[]
+  deletingId: number | null
+  onDelete: (f: ImportedFile) => void
+}) {
+  const columns: TableColumnsType<ImportedFile> = [
+    { title: 'File', dataIndex: 'filename', key: 'filename' },
+    { title: 'Sheet', dataIndex: 'sheet', key: 'sheet' },
+    { title: 'Activities', dataIndex: 'activities', key: 'activities', width: 100 },
+    {
+      title: 'Imported',
+      key: 'uploaded_at',
+      width: 170,
+      render: (_: unknown, f: ImportedFile) => new Date(f.uploaded_at).toLocaleString(),
+    },
+    {
+      title: '',
+      key: 'actions',
+      width: 90,
+      render: (_: unknown, f: ImportedFile) => (
+        // Popconfirm：先弹出确认，避免误点就删掉
+        <Popconfirm
+          title={`Delete this import of ${f.filename}?`}
+          description={`Its ${f.activities} activities will be removed.`}
+          okText="Yes, delete"
+          okButtonProps={{ danger: true }}
+          onConfirm={() => onDelete(f)}
+        >
+          <Button size="small" danger loading={deletingId === f.id} aria-label={`Delete ${f.filename}`}>
+            Delete
+          </Button>
+        </Popconfirm>
+      ),
+    },
+  ]
+  return (
+    <Table<ImportedFile>
+      size="small"
+      rowKey="id"
+      columns={columns}
+      dataSource={files}
+      pagination={false}
+    />
+  )
+}
+
 export default function UploadPage({ datapoint, onImported }: Props) {
   // 页面上会变的东西都放在 state 里：选中的文件、预览结果、是否在加载、错误信息
   const [file, setFile] = useState<File | null>(null)
@@ -93,19 +147,50 @@ export default function UploadPage({ datapoint, onImported }: Props) {
   const [importing, setImporting] = useState(false)
   const [result, setResult] = useState<ImportResult | null>(null)
   const [activities, setActivities] = useState<Activity[]>([])
+  const [files, setFiles] = useState<ImportedFile[]>([])
+  const [deletingId, setDeletingId] = useState<number | null>(null)
+  const [deleted, setDeleted] = useState<string | null>(null)
   const datapointId = datapoint?.id
 
-  // 打开页面 / 换 datapoint 时，读出已经导入的活动
+  // 打开页面 / 换 datapoint 时，读出已经导入的文件和活动
   useEffect(() => {
     if (datapointId === undefined) return
     let active = true
-    listActivities(datapointId)
-      .then((a) => active && setActivities(a))
+    Promise.all([listImportedFiles(datapointId), listActivities(datapointId)])
+      .then(([f, a]) => {
+        if (!active) return
+        setFiles(f)
+        setActivities(a)
+      })
       .catch((e) => active && setError(e instanceof ApiError ? e.message : 'Could not load activities.'))
     return () => {
       active = false
     }
   }, [datapointId])
+
+  async function reload(id: number) {
+    const [f, a] = await Promise.all([listImportedFiles(id), listActivities(id)])
+    setFiles(f)
+    setActivities(a)
+  }
+
+  async function removeImport(f: ImportedFile) {
+    if (datapointId === undefined) return
+    setDeletingId(f.id)
+    setError(null)
+    setDeleted(null)
+    try {
+      const r = await deleteImport(datapointId, f.id)
+      setDeleted(`Deleted the import of ${f.filename} (${r.activities_deleted} activities).`)
+      setResult(null) // 上面的导入摘要可能就是这个文件的，删了就不再显示
+      await reload(datapointId)
+      onImported?.()
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : 'Could not delete the import.')
+    } finally {
+      setDeletingId(null)
+    }
+  }
 
   async function runImport() {
     if (!file || datapointId === undefined) return
@@ -114,7 +199,8 @@ export default function UploadPage({ datapoint, onImported }: Props) {
     setResult(null)
     try {
       setResult(await importMatrix(datapointId, file))
-      setActivities(await listActivities(datapointId))
+      setDeleted(null)
+      await reload(datapointId)
       onImported?.()
     } catch (e) {
       setError(e instanceof ApiError ? e.message : 'Import failed.')
@@ -205,6 +291,17 @@ export default function UploadPage({ datapoint, onImported }: Props) {
             tableLayout="fixed"
             scroll={{ x: 56 + 140 * preview.n_cols, y: 480 }}
           />
+        </>
+      )}
+
+      {deleted && <Alert type="success" showIcon closable title={deleted} />}
+
+      {datapoint && files.length > 0 && (
+        <>
+          <Typography.Title level={5} style={{ marginBottom: 0 }}>
+            Imported files ({files.length})
+          </Typography.Title>
+          <ImportedFiles files={files} deletingId={deletingId} onDelete={removeImport} />
         </>
       )}
 
