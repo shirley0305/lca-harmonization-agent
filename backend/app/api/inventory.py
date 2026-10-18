@@ -68,6 +68,9 @@ class ActivityOut(BaseModel):
     std_quantity: float | None  # 标准化后的数量和单位（单位认不出时为空）
     std_unit: str | None
     flow_type: str | None
+    category: (
+        str | None
+    )  # Agent 分的类（或研究员改的），如 "Electricity (Office)"；还没分为空
     stage: str | None  # 文件里写的阶段
     stage_id: int | None  # 对应的 Goal & Scope 阶段（对应不上为空）
     process_id: int | None
@@ -196,6 +199,7 @@ def _activity_out(a: Activity) -> ActivityOut:
         std_quantity=std_quantity,
         std_unit=std_unit,
         flow_type=a.flow_type,
+        category=a.category,
         stage=a.stage,
         stage_id=a.stage_id,
         process_id=a.process_id,

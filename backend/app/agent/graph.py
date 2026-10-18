@@ -10,6 +10,7 @@ validate 之后的条件边：还有 pending 且没超过 MAX_ATTEMPTS → 回 c
 所以测试可以换成内存数据库和 FakeLLM。整次运行不 commit，由调用方决定。
 """
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import TypedDict
@@ -78,9 +79,12 @@ def prepare(state: State, config: RunnableConfig) -> dict:
 
 def classify(state: State, config: RunnableConfig) -> dict:
     llm = _llm(config)
+    on_progress = config["configurable"].get("on_progress")  # 可选：每批之后报告进度
     by_id = {i.id: i for i in state["items"]}
     asking = [by_id[i] for i in state["pending"]]
+    total = len(state["items"])
     raw, tokens, errors = [], state["tokens"], list(state["errors"])
+    first_try = state["attempts"] == 0
     for start in range(0, len(asking), BATCH_SIZE):
         batch = asking[start : start + BATCH_SIZE]
         try:
@@ -90,6 +94,8 @@ def classify(state: State, config: RunnableConfig) -> dict:
             answer, used = {}, 0
         raw.append(([i.id for i in batch], answer))
         tokens += used
+        if on_progress and first_try:  # 重试那一轮不再推进度条
+            on_progress(min(start + BATCH_SIZE, total), total)
     return {
         "raw": raw,
         "tokens": tokens,
@@ -176,11 +182,22 @@ class ClassificationRun:
 
 
 def run_classification(
-    session: Session, datapoint_id: int, llm: LLMClient
+    session: Session,
+    datapoint_id: int,
+    llm: LLMClient,
+    run: AgentRun | None = None,
+    on_progress: Callable[[int, int], None] | None = None,
 ) -> ClassificationRun:
-    """给一个 datapoint 的全部活动分类（重新运行会覆盖上一次的结果）。不 commit。"""
-    run = AgentRun(datapoint_id=datapoint_id, status=RunStatus.RUNNING, model=llm.model)
-    session.add(run)
+    """给一个 datapoint 的全部活动分类（重新运行会覆盖上一次的结果）。不 commit。
+
+    run：接口已经建好的运行记录（后台运行时）；不给就新建一条（脚本、测试）。
+    on_progress(已处理, 总数)：每批请求之后调用，后台运行用它更新进度。
+    """
+    if run is None:
+        run = AgentRun(datapoint_id=datapoint_id, kind="classify")
+        session.add(run)
+    run.status = RunStatus.RUNNING
+    run.model = llm.model
     session.flush()
     state = GRAPH.invoke(
         {
@@ -194,13 +211,18 @@ def run_classification(
             "tokens": 0,
             "errors": [],
         },
-        config={"configurable": {"session": session, "llm": llm}},
+        config={
+            "configurable": {"session": session, "llm": llm, "on_progress": on_progress}
+        },
     )
     members = state["members"]
     total = sum(len(m) for m in members.values())
     classified = sum(len(members[i]) for i in state["answers"])
     run.status = RunStatus.SUCCEEDED
     run.tokens = state["tokens"]
+    run.total = run.processed = len(state["items"])
+    if state["errors"]:  # 部分请求失败：运行算完成，但把原因留给研究员看
+        run.error = "; ".join(dict.fromkeys(state["errors"]))[:1000]
     run.finished_at = datetime.now(UTC)
     session.flush()
     return ClassificationRun(

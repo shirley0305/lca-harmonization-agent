@@ -197,6 +197,7 @@ export interface Activity {
   std_quantity: number | null // 标准化后的数量和单位（单位认不出时为 null）
   std_unit: string | null
   flow_type: string | null
+  category: string | null // Agent 分的类（或研究员改的），如 "Electricity (Office)"
   stage: string | null // 文件里写的阶段
   stage_id: number | null // 对应的 Goal & Scope 阶段；对应不上为 null
   process_id: number | null
@@ -271,3 +272,43 @@ export interface ProcessMap {
 
 export const getProcessMap = (datapointId: number) =>
   requestJson<ProcessMap>(`/api/v1/datapoints/${datapointId}/process-map`)
+
+// ---- Agent 运行（#7 分类）：启动后在后台跑，前端轮询进度 ----
+
+export type RunStatus = 'queued' | 'running' | 'succeeded' | 'failed'
+
+export interface AgentRun {
+  id: number
+  datapoint_id: number
+  kind: string
+  status: RunStatus
+  model: string | null
+  total: number
+  processed: number
+  tokens: number
+  error: string | null
+  started_at: string
+  finished_at: string | null
+}
+
+export const isActive = (run: AgentRun | null) =>
+  run !== null && (run.status === 'queued' || run.status === 'running')
+
+export const startClassification = (datapointId: number) =>
+  requestJson<AgentRun>(`/api/v1/datapoints/${datapointId}/runs`, {
+    method: 'POST',
+    body: JSON.stringify({ kind: 'classify' }),
+  })
+
+export const getRun = (runId: number) => requestJson<AgentRun>(`/api/v1/runs/${runId}`)
+
+export const getLatestRun = (datapointId: number) =>
+  requestJson<AgentRun | null>(`/api/v1/datapoints/${datapointId}/runs/latest`)
+
+export const listCategories = () => requestJson<string[]>('/api/v1/categories')
+
+export const setCategory = (activityId: number, category: string | null) =>
+  requestJson<{ id: number; category: string | null }>(`/api/v1/activities/${activityId}`, {
+    method: 'PATCH',
+    body: JSON.stringify({ category }),
+  })

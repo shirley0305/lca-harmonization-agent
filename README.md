@@ -144,6 +144,8 @@ uv run uvicorn app.main:app --reload --app-dir backend     # 启动后端（改�
 - `llm.py`：调用 LLM 的薄客户端（读 `.env` 的 LLM_BASE_URL / LLM_API_KEY / LLM_MODEL）和测试用的 `FakeLLM`；测试不联网
 - `scrub.py`：发给 LLM 前把 `data/private/company_names.txt` 里的公司名换成 `[company]`
 
+在网页上运行：Upload 页活动清单上方点 **Classify activities**。后端 `POST /api/v1/datapoints/{id}/runs`（`{"kind": "classify"}`）建一条 `agent_run` 立刻返回 202，流水线在后台跑（`app/agent/runner.py`，自己开数据库会话）；前端每秒 `GET /api/v1/runs/{id}` 显示进度，跑完刷新清单。同一个 datapoint 同时只能有一次运行（409 `run_in_progress`）；没配置 LLM 返回 503 `llm_not_configured`；出错的运行标为 failed 并记下原因，已写的分类全部撤销；服务器重启时没跑完的运行标为 failed。活动清单的 Category 列可以手动改（`GET /api/v1/categories`、`PATCH /api/v1/activities/{id}`），改了就去掉“分不出来”的标记。
+
 评估（答案 = 专家标的类别，只在本机）：
 ```bash
 uv run scripts/build_category_answers.py <Matrix 文件夹> data/private/category_answers.csv

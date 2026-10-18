@@ -111,12 +111,12 @@ describe('UploadPage import (#7)', () => {
     {
       id: 1, source_file_id: 1, source_row: 7, name: 'Laptop', quantity: 0.5, unit: 'unit',
       std_quantity: 0.5, std_unit: 'unit',
-      flow_type: 'input', stage: 'Operations', stage_id: 2, process_id: 2,
+      flow_type: 'input', category: 'Electricity (Office)', stage: 'Operations', stage_id: 2, process_id: 2,
     },
     {
       id: 2, source_file_id: 1, source_row: 9, name: 'Waste (laptop)', quantity: 1.2, unit: 'kg',
       std_quantity: 1.2, std_unit: 'kg',
-      flow_type: 'output', stage: 'Demobilisation', stage_id: null, process_id: 3,
+      flow_type: 'output', category: null, stage: 'Demobilisation', stage_id: null, process_id: 3,
     },
   ]
   const RESULT = {
@@ -307,5 +307,47 @@ describe('UploadPage import (#7)', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Yes, delete' }))
     expect(await screen.findByText(/already have factor decisions/)).toBeInTheDocument()
     expect(screen.getByText('Laptop')).toBeInTheDocument() // 什么都没删
+  })
+
+  it('shows each category and saves a change made by hand', async () => {
+    const calls = fakeBackend({
+      'GET /api/v1/datapoints/3/files': FILES,
+      'GET /api/v1/datapoints/3/activities': ACTIVITIES,
+      'GET /api/v1/datapoints/3/runs/latest': null,
+      'GET /api/v1/categories': ['Electricity (Office)', 'Waste (Office)', 'Waste (Service related)'],
+      'PATCH /api/v1/activities/2': () => ({ status: 200, body: { id: 2, category: 'Waste (Service related)' } }),
+    })
+    render(<UploadPage datapoint={DP} />)
+    expect(await screen.findByText('Electricity (Office)')).toBeInTheDocument()
+    expect(screen.getByText('Not classified')).toBeInTheDocument() // 还没分类的那条
+
+    fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Category of Waste (laptop)' }))
+    fireEvent.click(await screen.findByTitle('Waste (Service related)'))
+
+    await waitFor(() => expect(calls.some((c) => c.method === 'PATCH')).toBe(true))
+    const patch = calls.find((c) => c.method === 'PATCH')
+    expect(patch?.body).toEqual({ category: 'Waste (Service related)' })
+    expect(screen.queryByText('Not classified')).not.toBeInTheDocument()
+    // 保存成功要告诉研究员
+    expect(await screen.findByText('Saved: Waste (laptop) → Waste (Service related)')).toBeInTheDocument()
+  })
+
+  it('says when a category could not be saved and shows the saved value again', async () => {
+    fakeBackend({
+      'GET /api/v1/datapoints/3/files': FILES,
+      'GET /api/v1/datapoints/3/activities': ACTIVITIES,
+      'GET /api/v1/datapoints/3/runs/latest': null,
+      'GET /api/v1/categories': ['Electricity (Office)', 'Waste (Office)'],
+      'PATCH /api/v1/activities/2': () => ({
+        status: 422,
+        body: { code: 'unknown_category', message: "'Waste (Office)' is not a category." },
+      }),
+    })
+    render(<UploadPage datapoint={DP} />)
+    fireEvent.mouseDown(await screen.findByRole('combobox', { name: 'Category of Waste (laptop)' }))
+    fireEvent.click(await screen.findByTitle('Waste (Office)'))
+    expect(await screen.findByText("'Waste (Office)' is not a category.")).toBeInTheDocument()
+    // 重新读回后端的真实状态：这一条还是没分类
+    expect(await screen.findByText('Not classified')).toBeInTheDocument()
   })
 })

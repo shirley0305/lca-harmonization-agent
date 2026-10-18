@@ -1,13 +1,15 @@
 import { useEffect, useState } from 'react'
-import { Alert, Button, Popconfirm, Select, Space, Spin, Table, Tabs, Tooltip, Typography, Upload } from 'antd'
+import { Alert, Button, message, Popconfirm, Select, Space, Spin, Table, Tabs, Tooltip, Typography, Upload } from 'antd'
 import type { TableColumnsType } from 'antd'
 import {
   ApiError,
   deleteImport,
   importMatrix,
   listActivities,
+  listCategories,
   listImportedFiles,
   previewFile,
+  setCategory,
   type Activity,
   type Datapoint,
   type FilePreview,
@@ -16,6 +18,7 @@ import {
   type PreviewRow,
 } from './api'
 import ActivityTable from './ActivityTable'
+import ClassifyPanel from './ClassifyPanel'
 import ProcessMapView from './ProcessMapView'
 import { columnLetter, formatCell } from './format'
 
@@ -150,7 +153,33 @@ export default function UploadPage({ datapoint, onImported }: Props) {
   const [files, setFiles] = useState<ImportedFile[]>([])
   const [deletingId, setDeletingId] = useState<number | null>(null)
   const [deleted, setDeleted] = useState<string | null>(null)
+  const [categories, setCategories] = useState<string[]>([])
   const datapointId = datapoint?.id
+
+  // 类别清单（下拉框选项）：选了 datapoint 才需要，只读一次
+  const needCategories = datapointId !== undefined
+  useEffect(() => {
+    if (!needCategories) return
+    listCategories()
+      .then(setCategories)
+      .catch(() => {}) // 读不到就不显示 Category 列，不影响别的
+  }, [needCategories])
+
+  // 页面顶部的轻提示（几秒后自己消失），用来告诉研究员改动已经保存
+  const [toast, toastHolder] = message.useMessage()
+
+  // 研究员手动改类别：先改界面，保存成功给提示；失败给错误提示并重新读一次，回到真实状态
+  async function changeCategory(a: Activity, category: string | null) {
+    if (datapointId === undefined) return
+    setActivities((list) => list.map((x) => (x.id === a.id ? { ...x, category } : x)))
+    try {
+      await setCategory(a.id, category)
+      toast.success(`Saved: ${a.name} → ${category ?? 'no category'}`, 2)
+    } catch (e) {
+      toast.error(e instanceof ApiError ? e.message : 'Could not save the category.', 4)
+      await reload(datapointId)
+    }
+  }
 
   // 打开页面 / 换 datapoint 时，读出已经导入的文件和活动
   useEffect(() => {
@@ -224,6 +253,7 @@ export default function UploadPage({ datapoint, onImported }: Props) {
 
   return (
     <Space orientation="vertical" size="middle" style={{ width: '100%', marginTop: 24 }}>
+      {toastHolder}
       <Upload.Dragger
         accept=".xlsx,.csv"
         showUploadList={false}
@@ -310,11 +340,26 @@ export default function UploadPage({ datapoint, onImported }: Props) {
           <Typography.Title level={5} style={{ marginBottom: 0 }}>
             Activities in {datapoint.name} ({activities.length})
           </Typography.Title>
+          <ClassifyPanel
+            key={datapoint.id}
+            datapointId={datapoint.id}
+            onFinished={() => reload(datapoint.id)}
+          />
           <Tabs
             // destroyOnHidden：每次切到 Process map 都重新读一次（导入后会变）
             destroyOnHidden
             items={[
-              { key: 'table', label: 'Table', children: <ActivityTable activities={activities} /> },
+              {
+                key: 'table',
+                label: 'Table',
+                children: (
+                  <ActivityTable
+                    activities={activities}
+                    categories={categories.length > 0 ? categories : undefined}
+                    onCategoryChange={changeCategory}
+                  />
+                ),
+              },
               { key: 'map', label: 'Process map', children: <ProcessMapView datapointId={datapoint.id} /> },
             ]}
           />
