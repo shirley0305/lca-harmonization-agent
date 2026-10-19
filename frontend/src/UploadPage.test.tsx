@@ -75,9 +75,11 @@ describe('UploadPage', () => {
     fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Sheet' }))
     fireEvent.click(await screen.findByTitle('EF'))
 
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2))
-    const [url] = fetchMock.mock.calls[1] as unknown as [string]
-    expect(url).toBe('/api/v1/files/preview?sheet=EF')
+    // 每次预览后还会问一次“认不认得这张表”（/files/columns），这里只看预览请求
+    const previews = () =>
+      (fetchMock.mock.calls as unknown as [string][]).map(([u]) => u).filter((u) => u.includes('/preview'))
+    await waitFor(() => expect(previews()).toHaveLength(2))
+    expect(previews()[1]).toBe('/api/v1/files/preview?sheet=EF')
   })
 
   it('shows the message from the backend when the file is rejected', async () => {
@@ -227,6 +229,88 @@ describe('UploadPage import (#7)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Import activities into D1' }))
     expect(await screen.findByText(/Calculation sheet: quantities were read/)).toBeInTheDocument()
     expect(calls.some((c) => c.method === 'POST' && c.url === '/api/v1/datapoints/3/files?sheet=EF')).toBe(true)
+  })
+
+  it('asks to confirm the columns of an unknown table and imports with that mapping', async () => {
+    const CSV_PREVIEW: FilePreview = {
+      ...PREVIEW,
+      filename: 'acts.csv',
+      file_type: 'csv',
+      sheets: ['csv'],
+      sheet: 'csv',
+      rows: [
+        { row_number: 1, cells: ['Item', 'Qty', 'Notes'] },
+        { row_number: 2, cells: ['Electricity', 12, 'meter'] },
+      ],
+    }
+    const GUESS = {
+      sheet: 'csv',
+      layout: null,
+      header_row: 1,
+      columns: [
+        { index: 0, label: 'Item', role: 'name', confidence: 0.95, source: 'rule', needs_review: false },
+        { index: 1, label: 'Qty', role: 'quantity', confidence: 0.5, source: 'content', needs_review: true },
+        { index: 2, label: 'Notes', role: 'ignore', confidence: 0, source: 'none', needs_review: true },
+      ],
+      roles: {},
+      warnings: ['AI suggestions are off (no LLM configured).'],
+    }
+    const calls = fakeBackend({
+      'GET /api/v1/datapoints/3/files': FILES,
+      'GET /api/v1/datapoints/3/activities': ACTIVITIES,
+      'POST /api/v1/files/preview': CSV_PREVIEW,
+      'POST /api/v1/files/columns?sheet=csv': GUESS,
+      'POST /api/v1/datapoints/3/files?sheet=csv': () => ({
+        status: 201,
+        body: { ...RESULT, layout: 'mapped_table', links: 0, reference_flow: null, warnings: [] },
+      }),
+    })
+    render(<UploadPage datapoint={DP} />)
+    chooseFile('acts.csv')
+    expect(await screen.findByText('Confirm the columns')).toBeInTheDocument()
+    expect(screen.getAllByText('Check')).toHaveLength(2) // 拿不准的两列
+    expect(screen.getByText(/AI suggestions are off/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Import activities into D1' })).not.toBeInTheDocument()
+
+    // 把数量列改成 Unit → 没有数量列，不能导入
+    fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Meaning of column B' }))
+    fireEvent.click(await screen.findByTitle('Unit'))
+    expect(await screen.findByText(/Choose the column for: Quantity/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Import with these columns/ })).toBeDisabled()
+
+    // 改回 Quantity → 可以导入，映射随请求发出
+    fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Meaning of column B' }))
+    fireEvent.click(await screen.findByTitle('Quantity'))
+    fireEvent.click(screen.getByRole('button', { name: /Import with these columns into D1/ }))
+    expect(await screen.findByText("Imported 2 activities from 'Matrix ISO'.")).toBeInTheDocument()
+    const post = calls.find((c) => c.method === 'POST' && c.url === '/api/v1/datapoints/3/files?sheet=csv')
+    const form = post?.body as FormData
+    expect(JSON.parse(form.get('mapping') as string)).toEqual({
+      header_row: 1,
+      columns: { 0: 'name', 1: 'quantity', 2: 'ignore' },
+    })
+  })
+
+  it('asks again with the new header row', async () => {
+    const calls = fakeBackend({
+      'GET /api/v1/datapoints/3/files': FILES,
+      'GET /api/v1/datapoints/3/activities': ACTIVITIES,
+      'POST /api/v1/files/preview': PREVIEW,
+      'POST /api/v1/files/columns?sheet=Inventory': {
+        sheet: 'Inventory', layout: null, header_row: 1, roles: {}, warnings: [],
+        columns: [{ index: 0, label: 'Activity', role: 'name', confidence: 0.95, source: 'rule', needs_review: false }],
+      },
+      'POST /api/v1/files/columns?sheet=Inventory&header_row=2': {
+        sheet: 'Inventory', layout: null, header_row: 2, roles: {}, warnings: [], columns: [],
+      },
+    })
+    render(<UploadPage datapoint={DP} />)
+    chooseFile()
+    const input = await screen.findByRole('spinbutton', { name: 'Header row' })
+    fireEvent.change(input, { target: { value: '2' } })
+    await waitFor(() =>
+      expect(calls.some((c) => c.url === '/api/v1/files/columns?sheet=Inventory&header_row=2')).toBe(true),
+    )
   })
 
   it('shows activities imported earlier when the page opens', async () => {

@@ -127,6 +127,8 @@ class MatrixExtraction:
     )  # 有名字但所有阶段都是 0 的 flow
     warnings: list[str] = field(default_factory=list)
     layout: str = ISO_MATRIX
+    # 按列映射读的表（column_mapping）：研究员确认的 列号 → 含义，存进 source_file.profile
+    columns: dict[str, str] | None = None
 
 
 def extract_matrix(data: bytes, sheet: str | None = None) -> MatrixExtraction:

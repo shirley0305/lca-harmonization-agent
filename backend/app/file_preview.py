@@ -102,7 +102,25 @@ def preview_file(
     )
 
 
-def _read_xlsx(data: bytes, sheet: str | None, max_rows: int):
+def read_rows(
+    data: bytes, filename: str, sheet: str | None = None
+) -> tuple[str, list[list]]:
+    """读整张表（列映射导入用，#7 ①）：返回 (工作表名, 每行的值)。CSV 的工作表名是 “csv”。"""
+    suffix = PurePath(filename).suffix.lower()
+    if suffix not in SUPPORTED:
+        raise FilePreviewError(
+            "unsupported_file_type",
+            f"Unsupported file type '{suffix or filename}'. Upload .xlsx or .csv.",
+        )
+    if suffix == ".csv":
+        raw, _ = _read_csv(data, None)
+        chosen = "csv"
+    else:
+        _, chosen, raw, _ = _read_xlsx(data, sheet, None)
+    return chosen, [[_clean(v) for v in r] for _, r in raw]
+
+
+def _read_xlsx(data: bytes, sheet: str | None, max_rows: int | None):
     try:
         # read_only：边读边丢，不把整个文件装进内存（导师的 Matrix 每个约 33 MB）
         # data_only：公式单元格取 Excel 上次保存时算好的值，而不是公式文字
@@ -119,7 +137,7 @@ def _read_xlsx(data: bytes, sheet: str | None, max_rows: int):
         rows = []
         more = False
         for n, values in enumerate(wb[chosen].iter_rows(values_only=True), start=1):
-            if n > max_rows:
+            if max_rows is not None and n > max_rows:
                 more = True
                 break
             rows.append((n, list(values)))
@@ -128,7 +146,7 @@ def _read_xlsx(data: bytes, sheet: str | None, max_rows: int):
         wb.close()
 
 
-def _read_csv(data: bytes, max_rows: int):
+def _read_csv(data: bytes, max_rows: int | None):
     # Excel 存的 CSV 常带 BOM（utf-8-sig）；读不了再按 Windows 西文编码试
     for encoding in ("utf-8-sig", "cp1252"):
         try:
@@ -143,7 +161,7 @@ def _read_csv(data: bytes, max_rows: int):
     rows = []
     more = False
     for n, values in enumerate(csv.reader(io.StringIO(text)), start=1):
-        if n > max_rows:
+        if max_rows is not None and n > max_rows:
             more = True
             break
         rows.append((n, values))

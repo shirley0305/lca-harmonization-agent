@@ -96,7 +96,7 @@ uv run uvicorn app.main:app --reload --app-dir backend     # 启动后端（改�
 - 错误统一为 `{"code": ..., "message": ...}`，如 `unsupported_file_type`、`unreadable_file`、`sheet_not_found`、`file_too_large`
 - 需要 `python-multipart`（解析文件上传请求，已在依赖里）
 
-### 活动文件抽取（Issue #7、#10：三种版式）
+### 活动文件抽取（Issue #7、#10：三种版式 + 列映射）
 
 `app/matrix_extract.py` 的 `extract_matrix(文件内容)`：自动找名字以 “ISO” 结尾的工作表和表头行（第 1 列 “Matrix …”、第 2 列 “Unit”），读出：
 - **阶段**：“Primary Processes” 下、Conversion 之前的列（Conversion 是换算到功能单位用的，不算阶段）
@@ -116,6 +116,14 @@ uv run uvicorn app.main:app --reload --app-dir backend     # 启动后端（改�
 - 用 14 份清洁合同的计算表和同合同的专家 Matrix 核对：约 94% 的 flow 数量完全一致；其余主要是专家在 Matrix 里把几样零碎物品（拖把、扫帚、刷子）合并成了一条，或删掉了草稿行
 
 三种版式由表头自动判断，结果格式相同（`layout` 字段区分）。只“读出来”，不碰数据库。
+
+**其他任何表：表头识别 + 列映射**（#7 ①，FR-03，`app/column_mapping.py`）：不是上面三种版式的 Excel / CSV（别的公司交来的表，列名各不相同）。
+- `POST /api/v1/files/columns?sheet=&header_row=`（不保存）：专家版式能自动识别时只返回 `layout`；否则返回猜的表头行和每一列的含义（活动名 / 数量 / 单位 / 阶段 / 过程 / 输入输出 / 忽略）、把握程度、`needs_review`
+- 找表头行：前 30 行里能对上同义词的格子最多的那一行（Qty、Amount → 数量；UoM → 单位；Phase → 阶段；Item description → 活动名…）
+- 猜列：同义词规则 → 看内容（全是 input / output 的列就是方向列；叫“数量”却大多不是数字 → 要看一眼；没有数量列时把一列大多是数字的标为候选）→ 规则认不出的列问 LLM，**只发列标题**，不发数据；没配置 LLM 也能用（认不出的留给研究员）；同一个含义只给一列
+- 页面：认不出版式时，预览下面出现 **Confirm the columns**：可改表头行（改了按新行重新猜）、每列一个下拉框、拿不准的标 Check（橙色）、AI 猜的标 AI；活动名和数量都选了、没有重复才能导入
+- 导入：`POST /datapoints/{id}/files` 带表单字段 `mapping`（`{"header_row": 3, "columns": {"0": "name", …}}`）→ 一行一条活动；阶段、过程往下沿用（合并单元格）；“Total …” 行跳过；数量为 0 跳过；映射存进 `source_file.profile.columns`（可追溯）；`.xlsx` 和 `.csv` 都行。CSV 不带映射 → 422 `needs_mapping`
+- 用演示数据派生的 5 套表头变体测试（不同说法、打乱列顺序、上面加标题行）：每一列要么对应正确，要么标为要看一眼（FR-03 验收）
 
 **选哪张工作表**：导入时前端把预览里选着的工作表一起发过去（`?sheet=`）。它是活动表就读它；不是（如 EF 表）就照常自动找：先找名字以 “ISO” 结尾的表，没有就找计算表；文件里有几张计算表又没选时返回 422 `choose_sheet`，提示研究员在下拉框里选一张。
 

@@ -45,10 +45,11 @@ export class ApiError extends Error {
 }
 
 // 上传文件（multipart/form-data），出错时抛出 ApiError
-async function postFile<T>(url: string, file: File): Promise<T> {
+async function postFile<T>(url: string, file: File, fields?: Record<string, string>): Promise<T> {
   // FormData = 浏览器自带的“包裹”，fetch 会把它按 multipart/form-data 发出去
   const form = new FormData()
   form.append('file', file) // 字段名必须叫 file，和后端参数名一致
+  for (const [k, v] of Object.entries(fields ?? {})) form.append(k, v)
   let response: Response
   try {
     response = await fetch(url, { method: 'POST', body: form })
@@ -178,7 +179,7 @@ export interface ImportResult {
   source_file_id: number
   sheet: string
   // 技术矩阵 / 活动清单（专业服务）/ 问卷式计算表（一个合同一张表）
-  layout: 'iso_matrix' | 'activity_list' | 'calculation_sheet'
+  layout: 'iso_matrix' | 'activity_list' | 'calculation_sheet' | 'mapped_table'
   activities: number
   links: number
   stages: string[]
@@ -207,11 +208,51 @@ export interface Activity {
 }
 
 // sheet = 预览里选着的工作表：计算表一个合同一张，靠它选；不是活动表时后端自动找
-export const importMatrix = (datapointId: number, file: File, sheet?: string) =>
+// mapping = 研究员确认的列映射（#7 ①）：专家版式以外的表按它一行一条活动读
+export const importMatrix = (
+  datapointId: number,
+  file: File,
+  sheet?: string,
+  mapping?: ColumnMapping,
+) =>
   postFile<ImportResult>(
     `/api/v1/datapoints/${datapointId}/files${sheet ? `?sheet=${encodeURIComponent(sheet)}` : ''}`,
     file,
+    mapping ? { mapping: JSON.stringify(mapping) } : undefined,
   )
+
+// ---- 表头识别 + 列映射（#7 ①，FR-03）：POST /files/columns ----
+
+export interface ColumnGuess {
+  index: number // 0 起算的列号
+  label: string
+  role: string // name / quantity / unit / stage / process / flow_type / ignore
+  confidence: number
+  source: string // rule / content / llm / none
+  needs_review: boolean
+}
+
+export interface ColumnGuessResult {
+  sheet: string
+  layout: string | null // 专家三种版式之一 → 直接导入；null → 按列映射导入
+  header_row: number | null
+  columns: ColumnGuess[]
+  roles: Record<string, string> // 含义 → 说明
+  warnings: string[]
+}
+
+export interface ColumnMapping {
+  header_row: number
+  columns: Record<string, string> // 列号 → 含义
+}
+
+export function guessColumns(file: File, sheet?: string, headerRow?: number): Promise<ColumnGuessResult> {
+  const query = new URLSearchParams()
+  if (sheet) query.set('sheet', sheet)
+  if (headerRow) query.set('header_row', String(headerRow))
+  const q = query.toString()
+  return postFile<ColumnGuessResult>(`/api/v1/files/columns${q ? `?${q}` : ''}`, file)
+}
 
 export const listActivities = (datapointId: number) =>
   requestJson<Activity[]>(`/api/v1/datapoints/${datapointId}/activities`)

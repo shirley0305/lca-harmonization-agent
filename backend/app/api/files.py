@@ -8,9 +8,14 @@
 """
 
 from fastapi import APIRouter, UploadFile
+from pydantic import BaseModel
 
+from app.agent.llm import LLMError
 from app.api.errors import api_error
-from app.file_preview import FilePreview, FilePreviewError, preview_file
+from app.api.runs import LLMFactoryDep
+from app.column_mapping import ROLE_LABELS, guess_columns
+from app.file_preview import FilePreview, FilePreviewError, preview_file, read_rows
+from app.matrix_extract import MatrixExtractError, extract_matrix
 
 router = APIRouter(prefix="/api/v1/files", tags=["files"])
 
@@ -38,3 +43,81 @@ def preview_upload(file: UploadFile, sheet: str | None = None):
         return preview_file(data, file.filename or "", sheet=sheet)
     except FilePreviewError as e:
         return api_error(422, e.code, e.message)
+
+
+class ColumnOut(BaseModel):
+    index: int  # 0 起算的列号
+    label: str
+    role: str  # name / quantity / unit / stage / process / flow_type / ignore
+    confidence: float
+    source: str  # rule / content / llm / none
+    needs_review: bool
+
+
+class ColumnGuessOut(BaseModel):
+    sheet: str
+    # 专家三种固定版式之一（iso_matrix / activity_list / calculation_sheet）→ 不用映射，直接导入；
+    # 为空 → 要按列映射导入，看 columns
+    layout: str | None
+    header_row: int | None = None  # Excel 行号
+    columns: list[ColumnOut] = []
+    roles: dict[str, str] = ROLE_LABELS  # 含义 → 说明（页面下拉框用）
+    warnings: list[str] = []
+
+
+def _read_upload(file: UploadFile):
+    data = file.file.read(MAX_UPLOAD_BYTES + 1)
+    if len(data) > MAX_UPLOAD_BYTES:
+        limit_mb = MAX_UPLOAD_BYTES // (1024 * 1024)
+        return None, api_error(
+            413, "file_too_large", f"The file is larger than {limit_mb} MB."
+        )
+    return data, None
+
+
+@router.post("/columns", response_model=ColumnGuessOut)
+def guess_upload_columns(
+    file: UploadFile,
+    llm_factory: LLMFactoryDep,
+    sheet: str | None = None,
+    header_row: int | None = None,
+):
+    """猜一张表的表头行和每列的含义（#7 ①，FR-03）。不保存任何东西。
+
+    专家的三种版式能自动识别时只返回 layout；否则返回猜测的列映射，由研究员在页面上确认。
+    header_row（Excel 行号）可选：研究员改了表头行时带上，按它重新猜。
+    规则认不出的列问 LLM，只发列标题；没配置 LLM 时只用规则，认不出的留给研究员。
+    """
+    data, error = _read_upload(file)
+    if error:
+        return error
+    filename = file.filename or ""
+    if filename.lower().endswith(".xlsx") and header_row is None:
+        try:
+            m = extract_matrix(data, sheet=sheet)
+            return ColumnGuessOut(sheet=m.sheet, layout=m.layout)
+        except MatrixExtractError as e:
+            if e.code in ("choose_sheet", "unreadable_file", "sheet_not_found"):
+                return api_error(422, e.code, e.message)
+            # 不是专家版式：往下按列映射猜
+    try:
+        chosen, rows = read_rows(data, filename, sheet)
+    except FilePreviewError as e:
+        return api_error(422, e.code, e.message)
+    warnings = []
+    try:
+        llm = llm_factory()
+    except LLMError:
+        llm = None
+        warnings.append(
+            "AI suggestions are off (no LLM configured): unrecognised columns are left "
+            "for you to set."
+        )
+    guess = guess_columns(rows, header_row - 1 if header_row else None, llm=llm)
+    return ColumnGuessOut(
+        sheet=chosen,
+        layout=None,
+        header_row=guess.header_row,
+        columns=[ColumnOut(**c.__dict__) for c in guess.columns],
+        warnings=warnings + guess.warnings,
+    )
