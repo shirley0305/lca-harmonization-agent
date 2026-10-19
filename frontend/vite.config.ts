@@ -15,7 +15,5 @@ export default defineConfig({
   test: {
     environment: 'jsdom', // 在模拟的浏览器环境里跑测试
     setupFiles: './src/setupTests.ts',
-    // GitHub 的 CI 机器比本机慢几倍：最慢的测试本机约 1 秒，CI 上偶尔超过默认的 5 秒而失败（10/19 PR #48）
-    testTimeout: 15000,
   },
 })
