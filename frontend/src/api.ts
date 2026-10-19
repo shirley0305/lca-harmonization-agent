@@ -514,3 +514,38 @@ export const getInterpretation = (datapointId: number, category: string) =>
   requestJson<Interpretation>(
     `/api/v1/datapoints/${datapointId}/interpretation?category=${encodeURIComponent(category)}`,
   )
+
+// ---- 导出（M5，#12）：GET /api/v1/datapoints/{id}/export?format=xlsx|json&allow_open= ----
+
+export type ExportFormat = 'xlsx' | 'json'
+
+// 还有没审核的行时后端返回 409 unreviewed_rows，带条数（页面先问研究员是否仍要导出）
+export class UnreviewedRowsError extends ApiError {
+  unreviewed: number
+  constructor(message: string, unreviewed: number) {
+    super('unreviewed_rows', message)
+    this.unreviewed = unreviewed
+  }
+}
+
+export async function downloadExport(
+  datapointId: number,
+  format: ExportFormat,
+  allowOpen = false,
+): Promise<{ blob: Blob; filename: string }> {
+  const url = `/api/v1/datapoints/${datapointId}/export?format=${format}&allow_open=${allowOpen}`
+  let response: Response
+  try {
+    response = await fetch(url)
+  } catch {
+    throw new ApiError('network_error', 'Backend not reachable.')
+  }
+  if (!response.ok) {
+    const body = await response.json().catch(() => null)
+    if (body?.code === 'unreviewed_rows') throw new UnreviewedRowsError(body.message, body.unreviewed)
+    throw new ApiError(body?.code ?? 'http_error', body?.message ?? `Export failed (HTTP ${response.status}).`)
+  }
+  // 文件名取后端的 Content-Disposition（如 Pro_test_lca_export.xlsx）
+  const match = /filename="([^"]+)"/.exec(response.headers.get('Content-Disposition') ?? '')
+  return { blob: await response.blob(), filename: match?.[1] ?? `lca_export.${format}` }
+}

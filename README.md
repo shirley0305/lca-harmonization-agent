@@ -55,6 +55,8 @@ backend/app/lcia.py             LCIA 计算：数量 × 单位换算 × 因子�
 backend/app/api/results.py      结果接口：各指标总量、覆盖率、按阶段 / 过程分组
 backend/app/interpretation.py   结果解读：热点（阶段 × 类别）、贡献最大的 flow、完整性（见下文“结果解读”）
 backend/app/api/interpretation.py 解读接口
+backend/app/export.py           导出标准数据集：Excel + 同内容 JSON（见下文“导出”）
+backend/app/api/export.py       导出接口
 backend/app/db.py               数据库连接（默认 SQLite 文件 data/app.db，不进 Git）
 backend/app/models.py           数据库表（目前 20 张：ER 图的 18 张 + #7 加的 process、process_link）
 backend/app/api/projects.py     项目和 datapoint 接口（新建、列出）
@@ -211,6 +213,18 @@ LCA 第 ④ 步，显示在结果页总量下面：`GET /api/v1/datapoints/{id}/
 - **完整性**：每个指标的覆盖率；没算进结果的 flow 按原因列出（没匹配 / 未审核 / 没有合适因子 / 缺单位换算 / 没有数量 / 因子没有这个指标的值）。点 flow 名字跳过去处理：没匹配的去导入页跑匹配，其余去审核页并定位、高亮那一行
 - 只用已经算出来的值（`app/lcia.py`），不重新计算
 
+### 导出（Issue #12，M5）
+
+结果页右上角 **Export: Excel / JSON**：`GET /api/v1/datapoints/{id}/export?format=xlsx|json&allow_open=false`。每个 datapoint 一个 Excel，JSON 是同样的内容。
+
+- **Summary**：按 LCA 四步写的结果摘要——1 Goal and scope、2 Inventory overview（各阶段 flow 数、审核状态、因子来源）、3 各指标结果（每功能单位、总量、覆盖率）、4 热点（阶段 × Tier 1）和贡献最大的 flow、5 完整性（没算进去的 flow 和原因）、6 局限（线性模型、只算已接受的因子、SEFR / 文献只有 GWP、含 ecoinvent 时提醒许可、有未审核行时提醒）
+- **Activity Table**：每条 flow 的阶段、过程、类型、原始和标准化的数量 / 单位、类别（Tier 1 / 2）、来源文件和行号、审核状态
+- **LCIA**：选的因子（编号、名称、参考产品、数据库、地区、单位）、单位换算和来源、每个指标的因子值、每功能单位结果、没算进去的原因
+- **Audit Log**：每条 flow 的 Agent Top-3（因子、置信度、理由）、最终因子、是否改了 Agent 的选择、谁、什么时间（UTC）
+- **Change History**：审计日志的每一条改动（前 → 后、谁、什么时间）
+- **还有没审核的行**：返回 409 `unreviewed_rows`（带条数 `unreviewed`），页面先问“仍要导出吗”；确认后 `allow_open=true` 照样导出，这些行标 **NOT REVIEWED**（Excel 里浅黄色底）
+- 数值都来自 `app/lcia.py` 和 `app/interpretation.py`，导出不重新计算；Excel 里存完整数值，只是显示时最多 4 位小数
+
 ### 数据库
 
 开发阶段用 SQLite（一个文件 `data/app.db`，不用安装数据库服务）；部署时设置环境变量 `DATABASE_URL` 换成 PostgreSQL，代码不用改。
@@ -232,6 +246,7 @@ frontend/src/GoalScopePage.tsx  ① Goal & Scope 表单（阶段可增删、调�
 frontend/src/UploadPage.tsx     第 1 步上传页：拖入文件 → 原样预览（行号、A/B/C 列名、切换工作表、错误提示）
 frontend/src/ResultsPage.tsx    第 4 步结果页：指标切换、每功能单位总量、覆盖率、按阶段 / 过程分组的清单
 frontend/src/InterpretationPanel.tsx 结果页里的解读：热点表、贡献最大的 flow、完整性（点 flow 跳到审核页 / 导入页）
+frontend/src/ExportButtons.tsx  结果页右上角的导出按钮（Excel / JSON；有未审核的行先确认）
 frontend/src/format.ts          显示用的小函数（Excel 式列名、长小数 6 位有效数字、结果数值 4 位有效数字、缺值原因文字）
 frontend/src/api.ts             调用后端接口的函数
 frontend/src/*.test.tsx         前端测试（vitest）；testUtils.ts 是测试用的假后端
