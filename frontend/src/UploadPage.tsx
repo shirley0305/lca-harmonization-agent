@@ -4,6 +4,7 @@ import type { TableColumnsType } from 'antd'
 import {
   ApiError,
   deleteImport,
+  guessColumns,
   importMatrix,
   listActivities,
   listCategories,
@@ -12,6 +13,8 @@ import {
   previewFile,
   setCategory,
   type Activity,
+  type ColumnGuessResult,
+  type ColumnMapping,
   type Datapoint,
   type FilePreview,
   type ImportedFile,
@@ -21,6 +24,7 @@ import {
 } from './api'
 import ActivityTable from './ActivityTable'
 import AgentRunPanel from './AgentRunPanel'
+import ColumnMappingCard from './ColumnMappingCard'
 import ProcessMapView from './ProcessMapView'
 import { columnLetter, formatCell } from './format'
 
@@ -54,12 +58,13 @@ function ImportSummary({ result }: { result: ImportResult }) {
   const ref = result.reference_flow
   const isList = result.layout === 'activity_list'
   const isCalc = result.layout === 'calculation_sheet'
+  const isMapped = result.layout === 'mapped_table'
   return (
     <Alert
       type={result.warnings.length > 0 ? 'warning' : 'success'}
       showIcon
       title={
-        isList || (isCalc && result.links === 0)
+        isList || isMapped || (isCalc && result.links === 0)
           ? `Imported ${result.activities} activities from '${result.sheet}'.`
           : `Imported ${result.activities} activities and ${result.links} stage links from '${result.sheet}'.`
       }
@@ -163,6 +168,7 @@ export default function UploadPage({ datapoint, onImported }: Props) {
   // 页面上会变的东西都放在 state 里：选中的文件、预览结果、是否在加载、错误信息
   const [file, setFile] = useState<File | null>(null)
   const [preview, setPreview] = useState<FilePreview | null>(null)
+  const [guess, setGuess] = useState<ColumnGuessResult | null>(null) // 列映射的猜测（#7 ①）
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [importing, setImporting] = useState(false)
@@ -251,13 +257,13 @@ export default function UploadPage({ datapoint, onImported }: Props) {
     }
   }
 
-  async function runImport() {
+  async function runImport(mapping?: ColumnMapping) {
     if (!file || datapointId === undefined) return
     setImporting(true)
     setError(null)
     setResult(null)
     try {
-      setResult(await importMatrix(datapointId, file, preview?.sheet))
+      setResult(await importMatrix(datapointId, file, preview?.sheet, mapping))
       setDeleted(null)
       await reload(datapointId)
       onImported?.()
@@ -271,8 +277,11 @@ export default function UploadPage({ datapoint, onImported }: Props) {
   async function load(f: File, sheet?: string) {
     setLoading(true)
     setError(null)
+    setGuess(null)
     try {
-      setPreview(await previewFile(f, sheet))
+      const p = await previewFile(f, sheet)
+      setPreview(p)
+      loadGuess(f, p.sheet)
     } catch (e) {
       setPreview(null)
       setError(e instanceof ApiError ? e.message : 'Something went wrong.')
@@ -280,6 +289,21 @@ export default function UploadPage({ datapoint, onImported }: Props) {
       setLoading(false)
     }
   }
+
+  // 认不认得这张表（#7 ①）：专家版式 → 直接导入；否则给出列映射让研究员确认。
+  // 读不到（如旧后端）就当作认得，保持原来的导入按钮
+  async function loadGuess(f: File, sheet?: string, headerRow?: number) {
+    try {
+      const g = await guessColumns(f, sheet, headerRow)
+      setGuess(g && 'layout' in g ? g : null)
+    } catch (e) {
+      setGuess(null)
+      if (e instanceof ApiError && e.code === 'choose_sheet') setError(e.message)
+    }
+  }
+
+  // 认不出版式（列映射有结果、layout 为空）→ 显示列映射卡片，不显示普通导入按钮
+  const needsMapping = guess !== null && guess.layout === null
 
   return (
     <Space orientation="vertical" size="middle" style={{ width: '100%', marginTop: 24 }}>
@@ -318,7 +342,7 @@ export default function UploadPage({ datapoint, onImported }: Props) {
                 onChange={(s) => load(file, s)}
               />
             )}
-            {preview.file_type === 'xlsx' && (
+            {preview.file_type === 'xlsx' && !needsMapping && (
               <Tooltip
                 title={datapoint ? undefined : 'Choose a datapoint above first'}
               >
@@ -326,7 +350,7 @@ export default function UploadPage({ datapoint, onImported }: Props) {
                   type="primary"
                   disabled={!datapoint}
                   loading={importing}
-                  onClick={runImport}
+                  onClick={() => runImport()}
                 >
                   Import activities{datapoint ? ` into ${datapoint.name}` : ''}
                 </Button>
@@ -334,6 +358,17 @@ export default function UploadPage({ datapoint, onImported }: Props) {
             )}
           </Space>
           {result && <ImportSummary result={result} />}
+          {needsMapping && guess && (
+            <ColumnMappingCard
+              key={`${guess.sheet}-${guess.header_row}`}
+              guess={guess}
+              sample={firstValues(preview, guess.header_row)}
+              datapointName={datapoint?.name}
+              importing={importing}
+              onHeaderRowChange={(row) => loadGuess(file, preview.sheet, row)}
+              onImport={(mapping) => runImport(mapping)}
+            />
+          )}
           {(preview.truncated_rows || preview.truncated_cols) && (
             <Typography.Text type="secondary">
               Showing the first {preview.rows.length} rows
@@ -408,3 +443,13 @@ export default function UploadPage({ datapoint, onImported }: Props) {
     </Space>
   )
 }
+
+// 表头下面第一行数据的值（列号 → 文字），帮研究员认列
+function firstValues(preview: FilePreview, headerRow: number | null): Record<number, string> {
+  const row = preview.rows.find((r) => r.row_number === (headerRow ?? 0) + 1)
+  if (!row) return {}
+  return Object.fromEntries(
+    row.cells.map((v, i) => [i, v === null ? '' : formatCell(v)] as [number, string]),
+  )
+}
+

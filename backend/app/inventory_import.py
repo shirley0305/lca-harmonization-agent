@@ -178,6 +178,7 @@ def import_matrix(
             "sheet": extraction.sheet,
             "header_row": extraction.header_row,
             "reference_flow": reference,
+            "columns": extraction.columns,  # 列映射（只有按映射读的表才有）
         },
     )
     session.add(source)

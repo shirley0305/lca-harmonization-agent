@@ -350,9 +350,11 @@ def test_reimport_moves_reused_processes_to_the_current_stages(client, engine):
     [
         (b"not excel", "x.xlsx", 422, "unreadable_file"),
         (make_xlsx({"Inventory": [["a"]]}), "x.xlsx", 422, "not_a_matrix"),
-        (b"a,b\n1,2\n", "x.csv", 422, "unsupported_file_type"),
+        # CSV 没有固定版式：要先在页面上确认列映射（#7 ①）
+        (b"a,b\n1,2\n", "x.csv", 422, "needs_mapping"),
+        (b"%PDF", "x.pdf", 422, "needs_mapping"),
     ],
-    ids=["not-excel", "not-a-matrix", "csv"],
+    ids=["not-excel", "not-a-matrix", "csv", "pdf"],
 )
 def test_bad_files_give_a_clear_error_and_save_nothing(
     client, data, filename, status, code

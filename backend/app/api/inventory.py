@@ -6,15 +6,19 @@ POST /api/v1/datapoints/{id}/files：文件 → 抽取（matrix_extract）→ �
 GET /api/v1/datapoints/{id}/files：导入过哪些文件；DELETE …/files/{file_id}：删掉一次导入（规则同上）。
 """
 
+import json
 from datetime import UTC, datetime
+from typing import Annotated
 
-from fastapi import APIRouter, UploadFile
+from fastapi import APIRouter, Form, UploadFile
 from pydantic import BaseModel
 from sqlalchemy import select
 
 from app.api import files
 from app.api.errors import api_error
+from app.column_mapping import extract_mapped
 from app.db import SessionDep
+from app.file_preview import FilePreviewError, read_rows
 from app.inventory_import import (
     ImportConflictError,
     ImportSummary,
@@ -32,7 +36,8 @@ router = APIRouter(prefix="/api/v1", tags=["inventory"])
 class ImportResult(BaseModel):
     source_file_id: int
     sheet: str
-    layout: str  # iso_matrix（矩阵）/ activity_list（活动清单）/ calculation_sheet（计算表）
+    # iso_matrix（矩阵）/ activity_list（活动清单）/ calculation_sheet（计算表）/ mapped_table（按列映射）
+    layout: str
     activities: int
     links: int
     stages: list[str]
@@ -47,7 +52,7 @@ class ImportResult(BaseModel):
 class ImportedFile(BaseModel):
     id: int
     filename: str
-    layout: str | None  # iso_matrix / activity_list / calculation_sheet
+    layout: str | None  # iso_matrix / activity_list / calculation_sheet / mapped_table
     sheet: str | None
     uploaded_at: datetime
     activities: int
@@ -84,11 +89,18 @@ def not_found(datapoint_id: int):
     "/datapoints/{datapoint_id}/files", response_model=ImportResult, status_code=201
 )
 def upload_and_import(
-    datapoint_id: int, file: UploadFile, session: SessionDep, sheet: str | None = None
+    datapoint_id: int,
+    file: UploadFile,
+    session: SessionDep,
+    sheet: str | None = None,
+    mapping: Annotated[str | None, Form()] = None,
 ):
-    """上传一个活动文件（ISO 技术矩阵、活动清单、计算表三种版式），把活动、阶段、过程链存进这个 datapoint。
+    """上传一个活动文件，把活动、阶段、过程链存进这个 datapoint。
 
-    sheet：研究员在预览里选着的工作表（计算表一个合同一张表，要靠它选）；不是活动表时自动找。
+    不带 mapping：专家的三种版式自动识别（ISO 技术矩阵、活动清单、计算表），只收 .xlsx。
+    带 mapping（JSON：{"header_row": Excel 行号, "columns": {"列号": "含义"}}，研究员在页面上确认过的
+    列映射，#7 ①）：按映射一行一条活动读，.xlsx 和 .csv 都行。
+    sheet：研究员在预览里选着的工作表；不是活动表时自动找。
     """
     dp = session.get(Datapoint, datapoint_id)
     if dp is None:
@@ -101,16 +113,18 @@ def upload_and_import(
             413, "file_too_large", f"The file is larger than {limit_mb} MB."
         )
     filename = file.filename or "upload.xlsx"
-    if not filename.lower().endswith(".xlsx"):
-        return api_error(
-            422,
-            "unsupported_file_type",
-            "Only .xlsx matrices can be imported for now. Use preview for CSV files.",
-        )
-
     try:
-        extraction = extract_matrix(data, sheet=sheet)
-    except MatrixExtractError as e:
+        if mapping is not None:
+            extraction = _extract_with_mapping(data, filename, sheet, mapping)
+        elif not filename.lower().endswith(".xlsx"):
+            return api_error(
+                422,
+                "needs_mapping",
+                "This file is not one of the known layouts: confirm its columns first.",
+            )
+        else:
+            extraction = extract_matrix(data, sheet=sheet)
+    except (MatrixExtractError, FilePreviewError) as e:
         return api_error(422, e.code, e.message)
 
     try:
@@ -123,6 +137,21 @@ def upload_and_import(
         session.rollback()  # 存到一半出错：全部撤销
         raise
     return ImportResult(**summary.__dict__)
+
+
+def _extract_with_mapping(data: bytes, filename: str, sheet: str | None, mapping: str):
+    """研究员确认的列映射 → 按映射读整张表。格式不对 → 422 bad_mapping。"""
+    try:
+        body = json.loads(mapping)
+        header_row = int(body["header_row"])
+        columns = {int(k): str(v) for k, v in dict(body["columns"]).items()}
+    except (ValueError, KeyError, TypeError) as e:
+        raise MatrixExtractError(
+            "bad_mapping",
+            'mapping must be JSON like {"header_row": 3, "columns": {"0": "name"}}.',
+        ) from e
+    chosen, rows = read_rows(data, filename, sheet)
+    return extract_mapped(rows, header_row, columns, chosen)
 
 
 @router.get("/datapoints/{datapoint_id}/files", response_model=list[ImportedFile])
