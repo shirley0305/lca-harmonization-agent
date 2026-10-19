@@ -53,6 +53,8 @@ backend/app/api/inventory.py    导入 Matrix、读活动清单的接口
 backend/app/api/process_map.py  Process Map 接口（见下文“Process Map”）
 backend/app/lcia.py             LCIA 计算：数量 × 单位换算 × 因子值，÷ 参考流数量（见下文“结果计算”）
 backend/app/api/results.py      结果接口：各指标总量、覆盖率、按阶段 / 过程分组
+backend/app/interpretation.py   结果解读：热点（阶段 × 类别）、贡献最大的 flow、完整性（见下文“结果解读”）
+backend/app/api/interpretation.py 解读接口
 backend/app/db.py               数据库连接（默认 SQLite 文件 data/app.db，不进 Git）
 backend/app/models.py           数据库表（目前 20 张：ER 图的 18 张 + #7 加的 process、process_link）
 backend/app/api/projects.py     项目和 datapoint 接口（新建、列出）
@@ -200,6 +202,15 @@ uv run scripts/evaluate_matching.py                                # 全部 362 
 - 验证：`backend/tests/test_api_results.py` 用一个虚构的小数据集，注释里写出手算过程，系统结果和手算一致（要求 ≤ 0.1%，实际只有浮点误差）
 - 还没做：专业服务版式里 Organization Level 的全公司年总量按人日分摊到合同（后续做）
 
+### 结果解读（Issue #19，M6）
+
+LCA 第 ④ 步，显示在结果页总量下面：`GET /api/v1/datapoints/{id}/interpretation?category=gwp100&top=10`（category 不写时用 Goal & Scope 的第一个指标）。
+
+- **热点**：按 阶段 × 类别 汇总，Tier 1（Materials and equipment / Electricity / Waste / Transport）和 Tier 2（加上 Office / Service related / Employee Commute），和专家 Matrix 的 Hotspot categories sheet 同一个结构（行 = 类别，列 = 阶段）；没有类别的 flow 归到 Unclassified。各格加起来 = 总量（测试检查）；格子底色越深占比越大
+- **贡献最大的 flow**：按影响排序的前 N 条，带阶段、类别、占总量的比例
+- **完整性**：每个指标的覆盖率；没算进结果的 flow 按原因列出（没匹配 / 未审核 / 没有合适因子 / 缺单位换算 / 没有数量 / 因子没有这个指标的值）。点 flow 名字跳过去处理：没匹配的去导入页跑匹配，其余去审核页并定位、高亮那一行
+- 只用已经算出来的值（`app/lcia.py`），不重新计算
+
 ### 数据库
 
 开发阶段用 SQLite（一个文件 `data/app.db`，不用安装数据库服务）；部署时设置环境变量 `DATABASE_URL` 换成 PostgreSQL，代码不用改。
@@ -220,6 +231,7 @@ frontend/src/StudyBar.tsx       “当前研究”栏：选择或新建项目和
 frontend/src/GoalScopePage.tsx  ① Goal & Scope 表单（阶段可增删、调顺序；默认指标 GWP100 + CED + 用水）
 frontend/src/UploadPage.tsx     第 1 步上传页：拖入文件 → 原样预览（行号、A/B/C 列名、切换工作表、错误提示）
 frontend/src/ResultsPage.tsx    第 4 步结果页：指标切换、每功能单位总量、覆盖率、按阶段 / 过程分组的清单
+frontend/src/InterpretationPanel.tsx 结果页里的解读：热点表、贡献最大的 flow、完整性（点 flow 跳到审核页 / 导入页）
 frontend/src/format.ts          显示用的小函数（Excel 式列名、长小数 6 位有效数字、结果数值 4 位有效数字、缺值原因文字）
 frontend/src/api.ts             调用后端接口的函数
 frontend/src/*.test.tsx         前端测试（vitest）；testUtils.ts 是测试用的假后端

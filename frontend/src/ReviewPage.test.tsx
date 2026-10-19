@@ -155,6 +155,13 @@ describe('ReviewPage', () => {
     expect(screen.getByText('= 72 MJ')).toBeInTheDocument()
   })
 
+  it('highlights the activity opened from the results page', async () => {
+    backend()
+    render(<ReviewPage datapoint={DP} focusActivityId={2} />)
+    expect((await screen.findByText('Paper')).closest('tr')).toHaveClass('review-focus')
+    expect(screen.getByText('Electricity').closest('tr')).not.toHaveClass('review-focus')
+  })
+
   it('explains what to do when nothing has been matched yet', async () => {
     fakeBackend({
       'GET /api/v1/datapoints/3/activities': ACTIVITIES,

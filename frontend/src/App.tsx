@@ -30,6 +30,12 @@ function App() {
   const [datapoint, setDatapoint] = useState<Datapoint | null>(null)
   // 每次保存 Goal & Scope 加 1 → StudyBar 重新读列表，更新“已设置”标记
   const [refreshKey, setRefreshKey] = useState(0)
+  // 从结果页的完整性列表点一条 flow：跳到审核页（或导入页）并定位到它
+  const [focusActivity, setFocusActivity] = useState<number | null>(null)
+  const openFlow = useCallback((activityId: number, step: 'upload' | 'review') => {
+    setFocusActivity(activityId)
+    setCurrent(step === 'upload' ? 1 : 2)
+  }, [])
   // useCallback：保证传给 StudyBar 的函数不会每次重新创建（否则它的 useEffect 会反复触发）
   const handleSelect = useCallback((d: Datapoint | null) => setDatapoint(d), [])
 
@@ -47,7 +53,14 @@ function App() {
           </Typography.Text>
         </Header>
         <Content style={{ padding: 24, maxWidth: 1100, width: '100%', margin: '0 auto' }}>
-          <Steps current={current} onChange={setCurrent} items={STEPS} />
+          <Steps
+            current={current}
+            onChange={(step) => {
+              setFocusActivity(null)
+              setCurrent(step)
+            }}
+            items={STEPS}
+          />
           <Alert
             style={{ marginTop: 24 }}
             type={STATUS_TEXT[health].type}
@@ -75,8 +88,12 @@ function App() {
               onImported={() => setRefreshKey((k) => k + 1)}
             />
           )}
-          {current === 2 && <ReviewPage key={datapoint?.id ?? 'none'} datapoint={datapoint} />}
-          {current === 3 && <ResultsPage key={datapoint?.id ?? 'none'} datapoint={datapoint} />}
+          {current === 2 && (
+            <ReviewPage key={datapoint?.id ?? 'none'} datapoint={datapoint} focusActivityId={focusActivity} />
+          )}
+          {current === 3 && (
+            <ResultsPage key={datapoint?.id ?? 'none'} datapoint={datapoint} onOpenFlow={openFlow} />
+          )}
         </Content>
       </Layout>
     </ConfigProvider>

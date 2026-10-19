@@ -404,12 +404,20 @@ function AuditLog({ datapointId, version }: { datapointId: number; version: numb
 
 type Filter = 'attention' | 'open' | 'all'
 
-export default function ReviewPage({ datapoint }: { datapoint: Datapoint | null }) {
+interface Props {
+  datapoint: Datapoint | null
+  focusActivityId?: number | null // 从结果页跳过来：定位并高亮这条活动
+}
+
+const PAGE_SIZE = 50
+
+export default function ReviewPage({ datapoint, focusActivityId = null }: Props) {
   const [activities, setActivities] = useState<Map<number, Activity>>(new Map())
   const [mappings, setMappings] = useState<Mapping[] | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [filter, setFilter] = useState<Filter>('all')
   const [selected, setSelected] = useState<number[]>([])
+  const [page, setPage] = useState(1)
   const [editing, setEditing] = useState<Mapping | null>(null)
   const [busy, setBusy] = useState<number | null>(null) // 正在保存的行
   const [confirming, setConfirming] = useState(false)
@@ -431,12 +439,25 @@ export default function ReviewPage({ datapoint }: { datapoint: Datapoint | null 
         if (!active) return
         setActivities(r.activities)
         setMappings(r.rows)
+        // 从结果页跳过来：直接翻到这条活动所在的那一页（筛选是 All，顺序和 rows 一致）
+        const index = r.rows.findIndex((m) => m.activity_id === focusActivityId)
+        if (index >= 0) setPage(Math.floor(index / PAGE_SIZE) + 1)
       })
       .catch((e) => active && setError((e as Error).message))
     return () => {
       active = false
     }
-  }, [id, fetchAll])
+  }, [id, fetchAll, focusActivityId])
+
+  // 从结果页跳过来：滚动到这条活动（页码在读数据时已经翻好）
+  const focusMapping = mappings?.find((m) => m.activity_id === focusActivityId)
+  useEffect(() => {
+    if (!focusMapping) return
+    const timer = setTimeout(() => {
+      document.querySelector(`tr[data-row-key="${focusMapping.id}"]`)?.scrollIntoView?.({ block: 'center', behavior: 'smooth' })
+    }, 50)
+    return () => clearTimeout(timer)
+  }, [focusMapping])
 
   const counts = useMemo(() => {
     const rows = mappings ?? []
@@ -621,11 +642,17 @@ export default function ReviewPage({ datapoint }: { datapoint: Datapoint | null 
     <div style={{ marginTop: 24 }}>
       {toastHolder}
       {/* 需要注意的行：浅橙色底（td 自己有背景色，要设在 td 上才看得到） */}
-      <style>{'.review-attention > td { background: #fffaf0 !important; }'}</style>
+      <style>
+        {'.review-attention > td { background: #fffaf0 !important; }' +
+          '.review-focus > td { background: #eaf4ee !important; border-top: 2px solid #3a7d5c !important; border-bottom: 2px solid #3a7d5c !important; }'}
+      </style>
       <Space style={{ marginBottom: 12, justifyContent: 'space-between', width: '100%' }} wrap>
         <Segmented<Filter>
           value={filter}
-          onChange={setFilter}
+          onChange={(f) => {
+            setFilter(f)
+            setPage(1)
+          }}
           options={[
             { value: 'all', label: `All (${counts.all})` },
             { value: 'open', label: `To review (${counts.open})` },
@@ -642,7 +669,9 @@ export default function ReviewPage({ datapoint }: { datapoint: Datapoint | null 
         rowKey="id"
         columns={columns}
         dataSource={shown}
-        rowClassName={(m) => (m.attention.length > 0 ? 'review-attention' : '')}
+        rowClassName={(m) =>
+          m.id === focusMapping?.id ? 'review-focus' : m.attention.length > 0 ? 'review-attention' : ''
+        }
         rowSelection={{
           selectedRowKeys: selected,
           onChange: (keys) => setSelected(keys as number[]),
@@ -653,7 +682,7 @@ export default function ReviewPage({ datapoint }: { datapoint: Datapoint | null 
         }}
         tableLayout="fixed"
         scroll={{ x: 48 + columns.reduce((sum, c) => sum + (Number(c.width) || 0), 0) }}
-        pagination={{ pageSize: 50, hideOnSinglePage: true }}
+        pagination={{ pageSize: PAGE_SIZE, hideOnSinglePage: true, current: page, onChange: setPage }}
       />
       {/* 固定在页面底部：批量确认（线框图里的 Confirm selected） */}
       <div

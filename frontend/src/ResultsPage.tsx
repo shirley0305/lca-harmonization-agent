@@ -10,8 +10,10 @@ import {
   type Results,
 } from './api'
 import { formatNumber, MISSING_TEXT } from './format'
+import InterpretationPanel, { type FixStep } from './InterpretationPanel'
 
 // ③ 结果页（M4，#11）：选一个影响指标 → 每功能单位的总量、覆盖率、按 阶段 → 过程 → flow 分组的清单。
+// 总量下面是 ④ 解读（M6，#19）：热点、贡献最大的 flow、完整性（见 InterpretationPanel）。
 // 算不出的 flow 不当 0：显示原因，并在覆盖率里说明有几条没算进去。
 
 // 指标切换用的短名字（完整名字在下面的标题里）；其他指标用自己的名字
@@ -39,7 +41,12 @@ function missingSummary(missing: Partial<Record<MissingReason, number>>) {
     .join(', ')
 }
 
-export default function ResultsPage({ datapoint }: { datapoint: Datapoint | null }) {
+interface Props {
+  datapoint: Datapoint | null
+  onOpenFlow?: (activityId: number, step: FixStep) => void // 完整性列表里点一条 flow：跳到能处理它的页面
+}
+
+export default function ResultsPage({ datapoint, onOpenFlow }: Props) {
   const [results, setResults] = useState<Results | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [code, setCode] = useState<string | null>(null)
@@ -204,6 +211,19 @@ export default function ResultsPage({ datapoint }: { datapoint: Datapoint | null
       {results.warnings.map((w) => (
         <Alert key={w} style={{ marginBottom: 12 }} type="warning" showIcon title={w} />
       ))}
+
+      <InterpretationPanel
+        datapointId={results.datapoint_id}
+        category={category.code}
+        shortName={SHORT_NAMES[category.code] ?? category.name}
+        onOpenFlow={onOpenFlow}
+      />
+
+      <div style={{ margin: '28px 0 8px', paddingTop: 16, borderTop: '1px solid #e5e5e5' }}>
+        <Typography.Title level={5} style={{ margin: 0 }}>
+          Inventory by stage and process
+        </Typography.Title>
+      </div>
 
       <Table<Row>
         size="small"
