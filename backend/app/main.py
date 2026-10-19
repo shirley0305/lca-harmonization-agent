@@ -14,6 +14,7 @@ from app.api import (
     factors,
     files,
     goal_scope,
+    interpretation,
     inventory,
     mappings,
     process_map,
@@ -46,6 +47,7 @@ app.include_router(runs.router)
 app.include_router(mappings.router)
 app.include_router(factors.router)
 app.include_router(results.router)
+app.include_router(interpretation.router)
 
 # 请求格式不对（缺字段、类型错）时也返回统一的 {code, message}
 app.add_exception_handler(RequestValidationError, validation_error_handler)

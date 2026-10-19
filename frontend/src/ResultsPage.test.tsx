@@ -57,13 +57,24 @@ const RESULTS: Results = {
   warnings: ['matrix.xlsx: the file converts one service into 2500 functional units'],
 }
 
+// 解读面板（#19）另有测试；这里只给一个最小的回答，免得报错
+const emptyHotspot = { stages: ['Operations'], categories: [], cells: [] }
+const interpretation = (category: string) => ({
+  datapoint_id: 3, category, unit: '', total: 0, tier1: emptyHotspot, tier2: emptyHotspot,
+  top_contributors: [], missing: {}, coverage: [],
+})
+const INTERPRETATION = {
+  'GET /api/v1/datapoints/3/interpretation?category=gwp100': interpretation('gwp100'),
+  'GET /api/v1/datapoints/3/interpretation?category=ced_total': interpretation('ced_total'),
+}
+
 afterEach(() => {
   vi.unstubAllGlobals()
 })
 
 describe('ResultsPage', () => {
   it('shows the total per functional unit, coverage and why flows are not counted', async () => {
-    fakeBackend({ 'GET /api/v1/datapoints/3/results': RESULTS })
+    fakeBackend({ 'GET /api/v1/datapoints/3/results': RESULTS, ...INTERPRETATION })
     render(<ResultsPage datapoint={DP} />)
     expect(await screen.findByTestId('total-per-fu')).toHaveTextContent('0.004')
     expect(screen.getByText('kg CO2-eq per 1 m2 secured for one man-day')).toBeInTheDocument()
@@ -78,7 +89,7 @@ describe('ResultsPage', () => {
   })
 
   it('switches the impact category', async () => {
-    fakeBackend({ 'GET /api/v1/datapoints/3/results': RESULTS })
+    fakeBackend({ 'GET /api/v1/datapoints/3/results': RESULTS, ...INTERPRETATION })
     render(<ResultsPage datapoint={DP} />)
     await screen.findByTestId('total-per-fu')
     fireEvent.click(screen.getByText('CED'))

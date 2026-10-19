@@ -483,3 +483,34 @@ export interface Results {
 
 export const getResults = (datapointId: number) =>
   requestJson<Results>(`/api/v1/datapoints/${datapointId}/results`)
+
+// ---- 结果解读（M6，#19）：GET /api/v1/datapoints/{id}/interpretation ----
+
+export interface Hotspot {
+  stages: string[] // 列
+  categories: string[] // 行
+  cells: { stage: string; category: string; value: number }[] // 没列出的格子 = 0
+}
+
+export interface FlowRef {
+  activity_id: number
+  name: string
+  stage: string
+}
+
+export interface Interpretation {
+  datapoint_id: number
+  category: string
+  unit: string
+  total: number // 每功能单位
+  tier1: Hotspot
+  tier2: Hotspot
+  top_contributors: (FlowRef & { category: string | null; value: number; share: number })[]
+  missing: Partial<Record<MissingReason, FlowRef[]>>
+  coverage: { code: string; name: string; unit: string; coverage: CategoryResult['coverage'] }[]
+}
+
+export const getInterpretation = (datapointId: number, category: string) =>
+  requestJson<Interpretation>(
+    `/api/v1/datapoints/${datapointId}/interpretation?category=${encodeURIComponent(category)}`,
+  )

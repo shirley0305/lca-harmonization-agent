@@ -120,7 +120,9 @@ def build(engine, reference=REFERENCE, conversion_in_file=REFERENCE) -> int:
 
         row = 0
 
-        def activity(name, qty, unit, std_qty, std_unit, stage=ops, process=p_ops):
+        def activity(
+            name, qty, unit, std_qty, std_unit, stage=ops, process=p_ops, category=None
+        ):
             nonlocal row
             row += 1
             a = Activity(
@@ -136,6 +138,7 @@ def build(engine, reference=REFERENCE, conversion_in_file=REFERENCE) -> int:
                 stage_id=stage.id if stage else None,
                 process_id=process.id if process else None,
                 flow_type="input",
+                category=category,
             )
             s.add(a)
             s.flush()
@@ -152,16 +155,37 @@ def build(engine, reference=REFERENCE, conversion_in_file=REFERENCE) -> int:
                 )
             )
 
-        mapping(activity("Electricity", 1200, "kWh", 1200, "kWh"), grid)
+        # 类别（Tier 2）给 #19 热点测试用；Laptop 等算不出的不需要
+        svc_elec, office_elec = "Electricity (Service related)", "Electricity (Office)"
+        mapping(
+            activity("Electricity", 1200, "kWh", 1200, "kWh", category=svc_elec), grid
+        )
         litre_to_mj = UnitConversion(
             from_unit="l", to_unit="MJ", factor=38.6, source_or_assumption="Diesel LHV"
         )
         s.add(litre_to_mj)
         s.flush()
-        mapping(activity("Diesel", 50, "l", 50, "l"), diesel, conversion=litre_to_mj)
-        mapping(activity("Paper", 2000, "g", 2, "kg", prep, p_prep), paper)
-        mapping(activity("Water", 30, "m3", 30, "m3"), water)
-        mapping(activity("Cooling", 36, "MJ", 36, "MJ"), grid)  # 按单位定义自动换算
+        diesel_flow = activity(
+            "Diesel", 50, "l", 50, "l", category="Transport (Service related)"
+        )
+        mapping(diesel_flow, diesel, conversion=litre_to_mj)
+        paper_flow = activity(
+            "Paper",
+            2000,
+            "g",
+            2,
+            "kg",
+            prep,
+            p_prep,
+            "Materials and equipment (Office)",
+        )
+        mapping(paper_flow, paper)
+        water_flow = activity(
+            "Water", 30, "m3", 30, "m3", category="Materials and equipment (Office)"
+        )
+        mapping(water_flow, water)
+        cooling = activity("Cooling", 36, "MJ", 36, "MJ", category=office_elec)
+        mapping(cooling, grid)  # 按单位定义自动换算
         mapping(
             activity("Laptop", 3, "unit", 3, "unit"), paper, MappingStatus.SUGGESTED
         )
