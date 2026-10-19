@@ -177,7 +177,8 @@ export const saveGoalScope = (datapointId: number, input: GoalScopeInput) =>
 export interface ImportResult {
   source_file_id: number
   sheet: string
-  layout: 'iso_matrix' | 'activity_list' // 技术矩阵 / 活动清单（专业服务）
+  // 技术矩阵 / 活动清单（专业服务）/ 问卷式计算表（一个合同一张表）
+  layout: 'iso_matrix' | 'activity_list' | 'calculation_sheet'
   activities: number
   links: number
   stages: string[]
@@ -205,8 +206,12 @@ export interface Activity {
   process_id: number | null
 }
 
-export const importMatrix = (datapointId: number, file: File) =>
-  postFile<ImportResult>(`/api/v1/datapoints/${datapointId}/files`, file)
+// sheet = 预览里选着的工作表：计算表一个合同一张，靠它选；不是活动表时后端自动找
+export const importMatrix = (datapointId: number, file: File, sheet?: string) =>
+  postFile<ImportResult>(
+    `/api/v1/datapoints/${datapointId}/files${sheet ? `?sheet=${encodeURIComponent(sheet)}` : ''}`,
+    file,
+  )
 
 export const listActivities = (datapointId: number) =>
   requestJson<Activity[]>(`/api/v1/datapoints/${datapointId}/activities`)
@@ -215,7 +220,7 @@ export const listActivities = (datapointId: number) =>
 export interface ImportedFile {
   id: number
   filename: string
-  layout: string | null // iso_matrix / activity_list
+  layout: string | null // iso_matrix / activity_list / calculation_sheet
   sheet: string | null
   uploaded_at: string
   activities: number

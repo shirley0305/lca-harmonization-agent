@@ -80,3 +80,11 @@ def test_definition_factor_handles_factor_units_at_another_scale():
     assert definition_factor(None, "kg") is None
     # 只用标准写法（活动单位先标准化，再和因子单位比）
     assert all(a in STANDARD_UNITS and b in STANDARD_UNITS for a, b in DEFINITIONS)
+
+
+def test_calculation_sheet_spellings_are_recognised():
+    # 问卷式计算表（#10）的写法：和 Matrix 不完全一样
+    assert standardize(2, "metric ton-km ") == (2, "metric ton*km")
+    assert standardize(5, "pieces of gloves") == (5, "piece of glove")
+    assert standardize(3, "pieces of mask") == (3, "piece of mask")
+    assert standardize(1, "Bottles") == (None, None)  # 物品计数不猜，留给研究员

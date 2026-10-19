@@ -1,4 +1,7 @@
-"""演示数据集（data/demo/）要一直能被系统导入：抽取代码改了也不能把演示文件弄坏。"""
+"""演示数据集（data/demo/）要一直能被系统导入：抽取代码改了也不能把演示文件弄坏。
+
+两个文件：ISO 技术矩阵（demo_security_services.xlsx）和脱敏的问卷式计算表（demo_calculation_sheet.xlsx，#10）。
+"""
 
 from pathlib import Path
 
@@ -34,3 +37,46 @@ def test_demo_dataset_says_its_quantities_are_fictitious():
     finally:
         wb.close()
     assert "FICTITIOUS" in text and "DEMO DATASET" in text
+
+
+CALC_DEMO = DEMO.parent / "demo_calculation_sheet.xlsx"
+
+
+def test_de_identified_calculation_sheet_is_read_as_the_third_layout():
+    m = extract_matrix(CALC_DEMO.read_bytes())  # 只有一张计算表：不选也能找到
+    assert (m.sheet, m.layout) == ("Calculation (Demo)", "calculation_sheet")
+    assert len(m.stages) == 6 and len(m.links) == 4 and len(m.flows) == 173
+    assert m.reference_flow is None
+    names = {f.name for f in m.flows}
+    # 几个数量没有合计 → 每个一条（通勤按出行方式）；有 Total 的块只算一条
+    assert "Transportation (Employee Commute) - Public Bus Only" in names
+    # 底稿本身的结构问题照样报出来（只出现一次的中间流）
+    assert any("appears only once" in w for w in m.warnings)
+
+
+def test_calculation_sheet_demo_has_no_sources_remarks_or_expert_factors():
+    wb = load_workbook(CALC_DEMO, read_only=True)
+    try:
+        sheet = [list(r) for r in wb["Calculation (Demo)"].iter_rows(values_only=True)]
+        about = " ".join(
+            str(v)
+            for r in wb["About this file"].iter_rows(values_only=True)
+            for v in r
+            if v
+        )
+    finally:
+        wb.close()
+    header = [str(v or "").strip().lower() for v in sheet[2]]
+    dropped = [
+        header.index(h)
+        for h in (
+            "source of conversion factor",
+            "remarks/assumptions",
+            "check",
+            "ef selected",
+        )
+    ]
+    assert all(len(r) <= c or r[c] is None for r in sheet[3:] for c in dropped)
+    text = " ".join(str(v) for r in sheet for v in r if v is not None).lower()
+    assert "http" not in text
+    assert "FICTITIOUS" in about and "DEMO DATASET" in about

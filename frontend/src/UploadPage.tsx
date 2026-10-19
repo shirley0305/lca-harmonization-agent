@@ -53,12 +53,13 @@ interface Props {
 function ImportSummary({ result }: { result: ImportResult }) {
   const ref = result.reference_flow
   const isList = result.layout === 'activity_list'
+  const isCalc = result.layout === 'calculation_sheet'
   return (
     <Alert
       type={result.warnings.length > 0 ? 'warning' : 'success'}
       showIcon
       title={
-        isList
+        isList || (isCalc && result.links === 0)
           ? `Imported ${result.activities} activities from '${result.sheet}'.`
           : `Imported ${result.activities} activities and ${result.links} stage links from '${result.sheet}'.`
       }
@@ -67,6 +68,12 @@ function ImportSummary({ result }: { result: ImportResult }) {
           {result.replaced && <div>Replaced the previous import of this file.</div>}
           {isList && (
             <div>Activity list layout: the file has no stage links or reference flow.</div>
+          )}
+          {isCalc && (
+            <div>
+              Calculation sheet: quantities were read from the column &lsquo;Quantity (for input into LCA
+              Platform)&rsquo;. The sheet has no reference flow; set it in the goal and scope.
+            </div>
           )}
           <div>
             Stages: {result.stages.join(' → ')}
@@ -250,7 +257,7 @@ export default function UploadPage({ datapoint, onImported }: Props) {
     setError(null)
     setResult(null)
     try {
-      setResult(await importMatrix(datapointId, file))
+      setResult(await importMatrix(datapointId, file, preview?.sheet))
       setDeleted(null)
       await reload(datapointId)
       onImported?.()

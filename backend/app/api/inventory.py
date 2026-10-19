@@ -1,4 +1,4 @@
-"""清单接口（#7 第二部分）：上传 Matrix 并导入到 datapoint、读取活动清单。
+"""清单接口（#7 第二部分、#10）：上传活动文件（三种版式）并导入到 datapoint、读取活动清单。
 
 POST /api/v1/datapoints/{id}/files：文件 → 抽取（matrix_extract）→ 存进数据库（inventory_import）。
 任何一步出错，整次导入一起撤销（不会留下半截数据）。
@@ -32,7 +32,7 @@ router = APIRouter(prefix="/api/v1", tags=["inventory"])
 class ImportResult(BaseModel):
     source_file_id: int
     sheet: str
-    layout: str  # iso_matrix（矩阵）或 activity_list（活动清单）
+    layout: str  # iso_matrix（矩阵）/ activity_list（活动清单）/ calculation_sheet（计算表）
     activities: int
     links: int
     stages: list[str]
@@ -47,7 +47,7 @@ class ImportResult(BaseModel):
 class ImportedFile(BaseModel):
     id: int
     filename: str
-    layout: str | None  # iso_matrix / activity_list
+    layout: str | None  # iso_matrix / activity_list / calculation_sheet
     sheet: str | None
     uploaded_at: datetime
     activities: int
@@ -83,8 +83,13 @@ def not_found(datapoint_id: int):
 @router.post(
     "/datapoints/{datapoint_id}/files", response_model=ImportResult, status_code=201
 )
-def upload_and_import(datapoint_id: int, file: UploadFile, session: SessionDep):
-    """上传一个 Matrix（ISO 技术矩阵或活动清单两种版式），把活动、阶段、过程链存进这个 datapoint。"""
+def upload_and_import(
+    datapoint_id: int, file: UploadFile, session: SessionDep, sheet: str | None = None
+):
+    """上传一个活动文件（ISO 技术矩阵、活动清单、计算表三种版式），把活动、阶段、过程链存进这个 datapoint。
+
+    sheet：研究员在预览里选着的工作表（计算表一个合同一张表，要靠它选）；不是活动表时自动找。
+    """
     dp = session.get(Datapoint, datapoint_id)
     if dp is None:
         return not_found(datapoint_id)
@@ -104,7 +109,7 @@ def upload_and_import(datapoint_id: int, file: UploadFile, session: SessionDep):
         )
 
     try:
-        extraction = extract_matrix(data)
+        extraction = extract_matrix(data, sheet=sheet)
     except MatrixExtractError as e:
         return api_error(422, e.code, e.message)
 

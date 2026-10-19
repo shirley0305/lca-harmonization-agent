@@ -1,4 +1,6 @@
-"""从专家 Matrix 的 ISO 技术矩阵里抽取活动（#7，第一种版式：清洁 / 安保服务的 Matrix）。
+"""从活动文件里抽取活动（#7、#10）。三种版式：ISO 技术矩阵、活动清单、问卷式计算表。
+
+第一种版式：清洁 / 安保服务 Matrix 的 ISO 技术矩阵。
 
 ISO 工作表的样子（行 = flow，列 = 过程）：
 
@@ -28,6 +30,21 @@ ISO 工作表的样子（行 = flow，列 = 过程）：
 - 按表头文字找列，不写死列号；“Emission Factor Name” 是专家答案，不读
 - 读到 “Further Analysis” 停止
 
+第三种版式（问卷式计算表，如 “Cleaning - Calculation.xlsx”，一个合同一张表）：
+
+    行 12:  Life Cycle Stage | | Process | Activity Data | Input/Output/Intermediate | Conversion factor | Source |
+            Quantity (provided by company) | Units | Remarks | Check | Quantity (for input into LCA Platform) | Ref Unit | EF selected
+    行 13:  | Pre-engagement activities | Bidding | Laptop | Input | | 来源 | 1 | unit | …          ← 活动名所在行 = 一个“块”的开始
+    行 14:  |   |   |   |   | Lifespan of the equipment | 来源 | 5 | years | …                   ← 换算系数（带来源和假设）
+    行 17:  |   |   |   |   | Lifespan factor | Calculated | 0.0038 | % | … | | 0.0038 | unit   ← 算好的 flow 数量（L、M 列）
+    …       Cleaning service (tender awarded) | Intermediate | … | 1 | unit                         ← 阶段末尾 / 下一阶段开头各一次
+
+- MVP 只读表里已经算好的数量（“Quantity (for input into LCA Platform)” 列），不从问卷答案重新推算（00 决定，10/2）
+- 一个块里有几个数量时：有 “Total …” 行取最后一个 Total；只有一个就取它；几个又没有 Total →
+  每个各算一条 flow，名字 = 活动名 + 那一行的说明（如员工通勤按出行方式分成 11 条）
+- 中间流出现两次（上一阶段末尾、下一阶段开头）→ 一条链，连的是这两行所在的**过程**（这种表一个阶段里有几个过程）
+- 表头上方的公司信息、“EF selected”（专家答案）都不读；没有参考流（研究员在 Goal & Scope 里填）
+
 只做“读出来”：不改单位、不分类别、不匹配因子（这些是 #7 / #8 的后续步骤）。
 用 dataclass 而不是 pydantic：这一层不依赖 Web 框架，脚本也能直接用。
 """
@@ -42,7 +59,14 @@ from openpyxl.utils.exceptions import InvalidFileException
 FLOW_TYPES = {"input", "output", "intermediate"}
 END_MARKERS = ("scaling factor", "matrix b")  # 从这一行开始往下不是清单
 LIST_END = "further analysis"  # 第二种版式：汇总表从这里开始
-ISO_MATRIX, ACTIVITY_LIST = "iso_matrix", "activity_list"  # 两种版式
+CALC_QUANTITY = "quantity (for input into lca platform)"  # 第三种版式特有的表头
+# 三种版式
+ISO_MATRIX, ACTIVITY_LIST, CALCULATION_SHEET = (
+    "iso_matrix",
+    "activity_list",
+    "calculation_sheet",
+)
+HEADER_SEARCH_ROWS = 30  # 表头只在前几十行里找
 
 
 class MatrixExtractError(ValueError):
@@ -76,6 +100,9 @@ class StageLink:
     from_stage: str
     to_stage: str
     amount: float
+    # 计算表一个阶段里有几个过程：链连的是这两个过程；矩阵版式一个阶段 = 一个过程，为空
+    from_process: str | None = None
+    to_process: str | None = None
 
 
 @dataclass
@@ -103,9 +130,10 @@ class MatrixExtraction:
 
 
 def extract_matrix(data: bytes, sheet: str | None = None) -> MatrixExtraction:
-    """读出 Matrix 文件里 ISO 表的活动、阶段链和参考流。
+    """读出文件里活动表的活动、阶段链和参考流（三种版式自动识别）。
 
-    sheet 为 None 时自动找名字以 “ISO” 结尾的工作表。
+    sheet = 研究员在预览里选着的工作表：它是活动表就读它；不是（如 EF 表）就照常自动找。
+    自动找：名字以 “ISO” 结尾的表；没有的话找计算表（一个文件里有几张时要研究员选一张）。
     """
     try:
         wb = load_workbook(io.BytesIO(data), read_only=True, data_only=True)
@@ -114,14 +142,62 @@ def extract_matrix(data: bytes, sheet: str | None = None) -> MatrixExtraction:
             "unreadable_file", "The file could not be read as an Excel workbook."
         ) from e
     try:
-        name = sheet or _find_iso_sheet(wb.sheetnames)
-        if name not in wb.sheetnames:
-            raise MatrixExtractError("sheet_not_found", f"Sheet '{name}' not found.")
-        # 只需要表头左边几十列和清单区域：ISO 表有 280 列，后面是每个 flow 自己的一列
-        rows = [list(r) for r in wb[name].iter_rows(values_only=True)]
+        if sheet is not None and sheet not in wb.sheetnames:
+            raise MatrixExtractError("sheet_not_found", f"Sheet '{sheet}' not found.")
+        if sheet is not None:
+            rows = _rows(wb, sheet)
+            try:
+                return _parse(sheet, rows)
+            except MatrixExtractError:
+                pass  # 选着的不是活动表：照常自动找
+        try:
+            name = _find_activity_sheet(wb)
+        except MatrixExtractError as e:
+            if sheet is not None:  # 先说清楚选着的那张为什么不行
+                e.message = f"'{sheet}' is not an activity sheet. {e.message}"
+                e.args = (e.message,)
+            raise
+        return _parse(name, _rows(wb, name))
     finally:
         wb.close()
-    return _parse(name, rows)
+
+
+def _rows(wb, name: str) -> list[list]:
+    return [list(r) for r in wb[name].iter_rows(values_only=True)]
+
+
+def _find_activity_sheet(wb) -> str:
+    try:
+        return _find_iso_sheet(wb.sheetnames)
+    except MatrixExtractError:
+        pass
+    # 没有 ISO 表：找计算表（只看每张表的前几十行）
+    calc = [
+        name
+        for name in wb.sheetnames
+        if _find_calc_header(
+            [
+                list(r)
+                for r in wb[name].iter_rows(
+                    max_row=HEADER_SEARCH_ROWS, values_only=True
+                )
+            ]
+        )
+        is not None
+    ]
+    if len(calc) == 1:
+        return calc[0]
+    if len(calc) > 1:
+        raise MatrixExtractError(
+            "choose_sheet",
+            f"This workbook has {len(calc)} calculation sheets (one per contract). "
+            "Choose one in the sheet list, then import again.",
+        )
+    raise MatrixExtractError(
+        "not_a_matrix",
+        "No activity sheet found. Expected a sheet whose name ends with 'ISO', "
+        "or a calculation sheet with a 'Quantity (for input into LCA Platform)' column.",
+    )
 
 
 def _find_iso_sheet(names: list[str]) -> str:
@@ -140,6 +216,11 @@ def _text(value) -> str:
 
 
 def _parse(sheet: str, rows: list[list]) -> MatrixExtraction:
+    calc_header = _find_calc_header(
+        rows
+    )  # 先认计算表：它的表头里也有 Life Cycle Stage / Activity Data
+    if calc_header is not None:
+        return _parse_calculation_sheet(sheet, rows, calc_header)
     list_header = _find_list_header(rows)
     if list_header is not None:
         return _parse_activity_list(sheet, rows, list_header)
@@ -380,3 +461,192 @@ def _cell(row: list, col: int | None):
 
 def _is_number(value) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+# ---------- 第三种版式：问卷式计算表 ----------
+
+
+def _find_calc_header(rows: list[list]) -> int | None:
+    """表头行：同一行里有 “Life Cycle Stage”、“Activity Data” 和 “Quantity (for input into LCA Platform)”。"""
+    for idx, row in enumerate(rows[:HEADER_SEARCH_ROWS]):
+        labels = {_text(v).lower() for v in row}
+        if {"life cycle stage", "activity data", CALC_QUANTITY} <= labels:
+            return idx
+    return None
+
+
+@dataclass
+class _Block:
+    """计算表的一个块：从写着活动名的那一行开始，到下一个活动名之前。"""
+
+    row: int
+    name: str
+    io: str
+    stage: str
+    process: str
+    # 块里每个算好的数量：(Excel 行号, 那一行的说明, 数量, 单位)
+    quantities: list[tuple[int, str, float, str]] = field(default_factory=list)
+
+
+def _parse_calculation_sheet(
+    sheet: str, rows: list[list], header_idx: int
+) -> MatrixExtraction:
+    labels = [_text(v).lower() for v in rows[header_idx]]
+
+    def col(predicate) -> int | None:
+        return next((i for i, label in enumerate(labels) if predicate(label)), None)
+
+    c_stage = labels.index("life cycle stage")
+    c_name = labels.index("activity data")
+    c_process = col(lambda v: v == "process")
+    c_io = col(lambda v: v.startswith("input/output"))
+    c_label = col(lambda v: v == "conversion factor")
+    c_quantity = labels.index(CALC_QUANTITY)
+    c_unit = col(lambda v: v.startswith("ref unit"))
+    # “Life Cycle Stage” 那一列放阶段编号（1、2…），阶段名在它右边；那一列里的文字不当阶段名
+    # （真实文件里出现过误敲的 “un”，会变成一个假阶段）
+    end = c_process if c_process is not None else c_name
+    stage_cols = range(c_stage + 1, end) if end - c_stage > 1 else range(c_stage, end)
+    number_col = c_stage if end - c_stage > 1 else None
+
+    result = MatrixExtraction(
+        sheet=sheet, header_row=header_idx + 1, stages=[], layout=CALCULATION_SHEET
+    )
+    blocks: list[_Block] = []
+    current: _Block | None = None
+    stage = process = ""
+    for idx in range(header_idx + 1, len(rows)):
+        row = rows[idx]
+        new_stage = next(
+            (
+                _text(_cell(row, c))
+                for c in stage_cols
+                if _text(_cell(row, c)) and not _is_number(_cell(row, c))
+            ),
+            "",
+        )
+        if new_stage:  # 合并单元格：只有每组第一行有值，往下沿用
+            stage = new_stage
+            if stage not in result.stages:
+                result.stages.append(stage)
+        stray = _cell(row, number_col)
+        if _text(stray) and not _is_number(stray):
+            result.warnings.append(
+                f"Row {idx + 1}: unexpected text '{_text(stray)}' in the stage number "
+                "column was ignored."
+            )
+        if _text(_cell(row, c_process)):
+            process = _text(_cell(row, c_process))
+        name = _text(_cell(row, c_name))
+        io_text = _text(_cell(row, c_io)).lower()
+        if name and stage:
+            current = _Block(idx + 1, name, io_text, stage, process or stage)
+            blocks.append(current)
+        if current is None:
+            continue
+        if io_text and not current.io:
+            current.io = io_text
+        quantity = _cell(row, c_quantity)
+        if _is_number(quantity):
+            current.quantities.append(
+                (
+                    idx + 1,
+                    _text(_cell(row, c_label)),
+                    float(quantity),
+                    _text(_cell(row, c_unit)),
+                )
+            )
+
+    first_seen: dict[str, _Block] = {}  # 中间流第一次出现的块（上一阶段末尾）
+    for block in blocks:
+        if block.io.startswith("intermediate"):
+            _link_calculation_blocks(result, first_seen, block)
+            continue
+        if not block.quantities:
+            continue  # 说明行（如 “List of all equipment procured”），没有算好的数量
+        flow_type = next(
+            (t for t in ("input", "output") if block.io.startswith(t)), None
+        )
+        if block.name.startswith("("):
+            result.warnings.append(
+                f"Row {block.row} ({block.name}): the name in brackets looks like a draft "
+                "note; check whether it belongs in the inventory."
+            )
+        for excel_row, name, value, unit in _pick_quantities(block):
+            if not value:
+                result.empty_rows.append(excel_row)
+                continue
+            if value < 0:
+                result.warnings.append(
+                    f"Row {excel_row} ({name}): negative quantity ({value})."
+                )
+            result.flows.append(
+                ExtractedFlow(
+                    source_row=excel_row,
+                    name=name,
+                    unit=unit,
+                    flow_type=flow_type,
+                    stage=block.stage,
+                    quantity=abs(value),
+                    raw_value=value,
+                    process=block.process,
+                )
+            )
+    if not result.stages:
+        raise MatrixExtractError(
+            "no_stages", "No life cycle stages found in the calculation sheet."
+        )
+    for block in first_seen.values():  # 只出现一次的中间流：最后一个阶段的产出是正常的
+        if block.stage != result.stages[-1]:
+            result.warnings.append(
+                f"Row {block.row} ({block.name}): this intermediate flow appears only once, "
+                f"so '{block.stage}' is not linked to the next stage."
+            )
+    return result
+
+
+def _pick_quantities(block: _Block) -> list[tuple[int, str, float, str]]:
+    """块里哪些数量是 flow：(行号, flow 名字, 数量, 单位)。"""
+    totals = [q for q in block.quantities if q[1].lower().startswith("total")]
+    if totals:  # 前面几行是零件，Total 行才是这个 flow
+        row, _, value, unit = totals[-1]
+        return [(row, block.name, value, unit)]
+    if len(block.quantities) == 1:
+        row, _, value, unit = block.quantities[0]
+        return [(row, block.name, value, unit)]
+    # 几个数量又没有合计：每个各是一条 flow（如通勤按出行方式分开）
+    return [
+        (
+            row,
+            f"{block.name} - {label}" if label else f"{block.name} (row {row})",
+            value,
+            unit,
+        )
+        for row, label, value, unit in block.quantities
+    ]
+
+
+def _link_calculation_blocks(
+    result: MatrixExtraction, first_seen: dict[str, _Block], block: _Block
+) -> None:
+    """同一个中间流第二次出现在另一个阶段 → 一条链（上一次所在的过程 → 这一次所在的过程）。"""
+    key = block.name.lower()
+    earlier = first_seen.get(key)
+    if earlier is None or earlier.stage == block.stage:
+        first_seen[key] = block
+        return
+    amount = block.quantities[-1][2] if block.quantities else 1.0
+    unit = block.quantities[-1][3] if block.quantities else ""
+    result.links.append(
+        StageLink(
+            source_row=block.row,
+            flow_name=block.name,
+            unit=unit,
+            from_stage=earlier.stage,
+            to_stage=block.stage,
+            amount=amount,
+            from_process=earlier.process,
+            to_process=block.process,
+        )
+    )
+    del first_seen[key]

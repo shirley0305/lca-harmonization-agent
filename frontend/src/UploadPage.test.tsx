@@ -152,7 +152,7 @@ describe('UploadPage import (#7)', () => {
         body: imported ? ACTIVITIES : [],
       }),
       'POST /api/v1/files/preview': PREVIEW,
-      'POST /api/v1/datapoints/3/files': () => {
+      'POST /api/v1/datapoints/3/files?sheet=Inventory': () => {
         imported = true
         return { status: 201, body: RESULT }
       },
@@ -170,7 +170,7 @@ describe('UploadPage import (#7)', () => {
     expect(await screen.findByText('Activities in D1 (2)')).toBeInTheDocument()
     expect(screen.getByText('Waste (laptop)')).toBeInTheDocument()
     expect(onImported).toHaveBeenCalledOnce()
-    const post = calls.find((c) => c.method === 'POST' && c.url === '/api/v1/datapoints/3/files')
+    const post = calls.find((c) => c.method === 'POST' && c.url === '/api/v1/datapoints/3/files?sheet=Inventory')
     expect(post?.body).toBeInstanceOf(FormData)
   })
 
@@ -179,7 +179,7 @@ describe('UploadPage import (#7)', () => {
       'GET /api/v1/datapoints/3/files': FILES,
       'GET /api/v1/datapoints/3/activities': ACTIVITIES,
       'POST /api/v1/files/preview': PREVIEW,
-      'POST /api/v1/datapoints/3/files': () => ({ status: 201, body: { ...RESULT, replaced: true } }),
+      'POST /api/v1/datapoints/3/files?sheet=Inventory': () => ({ status: 201, body: { ...RESULT, replaced: true } }),
     })
     render(<UploadPage datapoint={DP} />)
     chooseFile()
@@ -193,7 +193,7 @@ describe('UploadPage import (#7)', () => {
       'GET /api/v1/datapoints/3/files': FILES,
       'GET /api/v1/datapoints/3/activities': ACTIVITIES,
       'POST /api/v1/files/preview': PREVIEW,
-      'POST /api/v1/datapoints/3/files': () => ({
+      'POST /api/v1/datapoints/3/files?sheet=Inventory': () => ({
         status: 201,
         body: { ...RESULT, layout: 'activity_list', links: 0, reference_flow: null, warnings: [] },
       }),
@@ -204,6 +204,29 @@ describe('UploadPage import (#7)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Import activities into D1' }))
     expect(await screen.findByText("Imported 2 activities from 'Matrix ISO'.")).toBeInTheDocument()
     expect(screen.getByText(/Activity list layout/)).toBeInTheDocument()
+  })
+
+  it('imports the sheet chosen in the preview and describes a calculation sheet', async () => {
+    const calls = fakeBackend({
+      'GET /api/v1/datapoints/3/files': FILES,
+      'GET /api/v1/datapoints/3/activities': ACTIVITIES,
+      'POST /api/v1/files/preview': PREVIEW,
+      'POST /api/v1/files/preview?sheet=EF': { ...PREVIEW, sheet: 'EF' },
+      'POST /api/v1/datapoints/3/files?sheet=EF': () => ({
+        status: 201,
+        body: { ...RESULT, sheet: 'EF', layout: 'calculation_sheet', reference_flow: null, warnings: [] },
+      }),
+    })
+    render(<UploadPage datapoint={DP} />)
+    chooseFile()
+    await screen.findByText('Electricity')
+    fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Sheet' }))
+    fireEvent.click(await screen.findByTitle('EF'))
+    await waitFor(() => expect(calls.some((c) => c.url === '/api/v1/files/preview?sheet=EF')).toBe(true))
+    await screen.findByText('Electricity')
+    fireEvent.click(screen.getByRole('button', { name: 'Import activities into D1' }))
+    expect(await screen.findByText(/Calculation sheet: quantities were read/)).toBeInTheDocument()
+    expect(calls.some((c) => c.method === 'POST' && c.url === '/api/v1/datapoints/3/files?sheet=EF')).toBe(true)
   })
 
   it('shows activities imported earlier when the page opens', async () => {
@@ -260,7 +283,7 @@ describe('UploadPage import (#7)', () => {
       'GET /api/v1/datapoints/3/files': FILES,
       'GET /api/v1/datapoints/3/activities': [],
       'POST /api/v1/files/preview': PREVIEW,
-      'POST /api/v1/datapoints/3/files': () => ({
+      'POST /api/v1/datapoints/3/files?sheet=Inventory': () => ({
         status: 422,
         body: { code: 'not_a_matrix', message: 'No ISO sheet found.' },
       }),
