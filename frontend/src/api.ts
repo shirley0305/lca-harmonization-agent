@@ -155,6 +155,8 @@ export interface GoalScope extends Omit<
   reference_amount: number | null
   reference_unit: string | null
   complete: boolean
+  // 导入的 Matrix 里的换算系数（Conversion 列）：1 单位最终服务 = conversion_factor 个功能单位
+  file_reference: { filename: string; flow_name: string | null; conversion_factor: number } | null
 }
 
 export const listImpactCategories = () =>
@@ -414,3 +416,70 @@ export interface AuditEntry {
 
 export const getAuditLog = (datapointId: number) =>
   requestJson<AuditEntry[]>(`/api/v1/datapoints/${datapointId}/audit-log`)
+
+// ---- 结果（M4，#11）：GET /api/v1/datapoints/{id}/results ----
+
+// 一条 flow 算不出结果的原因（和后端 app/lcia.py 一致）
+export type MissingReason =
+  | 'not_matched'
+  | 'not_reviewed'
+  | 'no_suitable_factor'
+  | 'no_quantity'
+  | 'unit_mismatch'
+  | 'no_value'
+
+export interface CategoryResult {
+  code: string
+  method: string
+  name: string
+  unit: string
+  total: number // 整个参考流的总量
+  per_fu: number // 每功能单位
+  coverage: {
+    flows: number
+    with_value: number
+    share: number // 0–1
+    missing: Partial<Record<MissingReason, number>>
+  }
+}
+
+export interface ResultFlow {
+  activity_id: number
+  name: string
+  flow_type: string | null
+  category: string | null
+  quantity: number | null
+  unit: string | null
+  factor: { id: number; code: string; name: string; unit: string; source: string } | null
+  conversion_factor: number | null
+  converted_quantity: number | null
+  impacts: Record<string, number | null> // 指标代码 → 每功能单位
+  missing: Record<string, MissingReason>
+}
+
+export interface ResultProcess {
+  id: number | null
+  name: string
+  totals: Record<string, number>
+  flows: ResultFlow[]
+}
+
+export interface ResultStage {
+  id: number | null
+  name: string
+  totals: Record<string, number>
+  processes: ResultProcess[]
+}
+
+export interface Results {
+  datapoint_id: number
+  functional_unit: string | null
+  reference_amount: number
+  reference_unit: string | null
+  categories: CategoryResult[]
+  stages: ResultStage[]
+  warnings: string[]
+}
+
+export const getResults = (datapointId: number) =>
+  requestJson<Results>(`/api/v1/datapoints/${datapointId}/results`)

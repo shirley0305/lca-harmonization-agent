@@ -3,6 +3,7 @@ import { Alert, ConfigProvider, Empty, Layout, Steps, Typography } from 'antd'
 import { fetchHealth, type Datapoint, type HealthStatus } from './api'
 import GoalScopePage from './GoalScopePage'
 import StudyBar from './StudyBar'
+import ResultsPage from './ResultsPage'
 import ReviewPage from './ReviewPage'
 import UploadPage from './UploadPage'
 
@@ -75,11 +76,7 @@ function App() {
             />
           )}
           {current === 2 && <ReviewPage key={datapoint?.id ?? 'none'} datapoint={datapoint} />}
-          {current > 2 && (
-            <Typography.Paragraph type="secondary" style={{ marginTop: 24 }}>
-              {STEPS[current].title} page — coming soon.
-            </Typography.Paragraph>
-          )}
+          {current === 3 && <ResultsPage key={datapoint?.id ?? 'none'} datapoint={datapoint} />}
         </Content>
       </Layout>
     </ConfigProvider>

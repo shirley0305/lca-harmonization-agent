@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Alert, Button, Form, Input, InputNumber, Select, Space, Spin, Typography } from 'antd'
 import {
   ApiError,
+  type GoalScope,
   getGoalScope,
   listImpactCategories,
   saveGoalScope,
@@ -10,8 +11,10 @@ import {
 } from './api'
 
 // LCA 第 ① 步 Goal & Scope（M0，FR-25）：研究目的、功能单位和参考流、系统边界（阶段）、
-// 截断规则、时间 / 地域、要报告的影响指标。功能单位、参考流、阶段、指标必填——
+// 截断规则、时间 / 地域、要报告的影响指标。功能单位、参考流、指标必填——
 // 没有它们后面算不出“每功能单位”的结果（ADVISE 没设功能单位就没有结果，见 Project 文档 02）。
+// 阶段可以先空着：第 ② 步导入 Matrix 时自动采用文件里的阶段，之后回到这里可以改（10/19）。
+// 导入过带 Conversion 列的 Matrix 时，参考流数量下面提示文件里的换算系数，一键填入。
 
 // 还没选过指标时的默认值：GWP100（专家口径）+ CED + 用水（见 00“功能范围”M4）
 const DEFAULT_CATEGORIES = ['gwp100', 'ced_total', 'recipe_h_water_use']
@@ -33,6 +36,7 @@ export default function GoalScopePage({ datapointId, onSaved }: Props) {
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [savedAt, setSavedAt] = useState<string | null>(null)
+  const [fileRef, setFileRef] = useState<GoalScope['file_reference']>(null)
 
   // 读指标列表和这个 datapoint 已保存的内容，填进表单
   useEffect(() => {
@@ -41,13 +45,14 @@ export default function GoalScopePage({ datapointId, onSaved }: Props) {
       .then(([cats, gs]) => {
         if (!active) return
         setCategories(cats)
+        setFileRef(gs.file_reference)
         const available = new Set(cats.map((c) => c.code))
         form.setFieldsValue({
           goal: gs.goal,
           functional_unit: gs.functional_unit ?? '',
           reference_amount: gs.reference_amount ?? undefined,
           reference_unit: gs.reference_unit ?? '',
-          stages: gs.stages.length > 0 ? gs.stages.map((name) => ({ name })) : [{ name: '' }],
+          stages: gs.stages.map((name) => ({ name })),
           cut_off_rule: gs.cut_off_rule,
           time_period: gs.time_period,
           geography: gs.geography,
@@ -124,21 +129,25 @@ export default function GoalScopePage({ datapointId, onSaved }: Props) {
           <Input style={{ width: 200 }} placeholder="e.g. m2*man-day" />
         </Form.Item>
       </Space>
+      {fileRef && (
+        <Typography.Paragraph type="secondary" style={{ marginTop: -8 }}>
+          {fileRef.filename}: one {fileRef.flow_name ?? 'reference flow'} ={' '}
+          {fileRef.conversion_factor.toLocaleString('en')} functional units.{' '}
+          <Button
+            size="small"
+            onClick={() => form.setFieldValue('reference_amount', fileRef.conversion_factor)}
+          >
+            Use this amount
+          </Button>
+        </Typography.Paragraph>
+      )}
 
       <Typography.Title level={5}>System boundary</Typography.Title>
       <Typography.Paragraph type="secondary">
-        Life cycle stages in order. Activities are classified into these stages later.
+        Life cycle stages in order. Leave this empty if you will import a Matrix in the next step: its
+        stages are used, and you can edit them here afterwards.
       </Typography.Paragraph>
-      <Form.List
-        name="stages"
-        rules={[
-          {
-            validator: async (_, stages: { name?: string }[]) => {
-              if (!stages || stages.length === 0) throw new Error('Add at least one stage')
-            },
-          },
-        ]}
-      >
+      <Form.List name="stages">
         {(fields, { add, remove, move }, { errors }) => (
           <>
             {fields.map((field, index) => (
@@ -163,7 +172,7 @@ export default function GoalScopePage({ datapointId, onSaved }: Props) {
                 >
                   Down
                 </Button>
-                <Button size="small" disabled={fields.length === 1} onClick={() => remove(field.name)}>
+                <Button size="small" onClick={() => remove(field.name)}>
                   Remove
                 </Button>
               </Space>

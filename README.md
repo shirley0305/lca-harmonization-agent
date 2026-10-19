@@ -51,6 +51,8 @@ backend/app/units.py            单位标准化：统一成因子库的写法，
 backend/app/inventory_import.py 把抽取结果存进 datapoint：活动、过程、过程链（见下文“Matrix 导入到 datapoint”）
 backend/app/api/inventory.py    导入 Matrix、读活动清单的接口
 backend/app/api/process_map.py  Process Map 接口（见下文“Process Map”）
+backend/app/lcia.py             LCIA 计算：数量 × 单位换算 × 因子值，÷ 参考流数量（见下文“结果计算”）
+backend/app/api/results.py      结果接口：各指标总量、覆盖率、按阶段 / 过程分组
 backend/app/db.py               数据库连接（默认 SQLite 文件 data/app.db，不进 Git）
 backend/app/models.py           数据库表（目前 20 张：ER 图的 18 张 + #7 加的 process、process_link）
 backend/app/api/projects.py     项目和 datapoint 接口（新建、列出）
@@ -79,7 +81,7 @@ uv run uvicorn app.main:app --reload --app-dir backend     # 启动后端（改�
 
 - `GET/POST /api/v1/projects`、`GET/POST /api/v1/projects/{id}/datapoints`：新建和列出项目、datapoint（一个 datapoint = 一份 LCA，如一个合同）
 - `GET /api/v1/impact-categories`：因子库能报告的影响指标
-- `GET/PUT /api/v1/datapoints/{id}/goal-scope`：读取 / 保存研究定义——目的、功能单位、参考流（数量 > 0 + 单位）、系统边界（有顺序的生命周期阶段）、截断规则、时间、地域、影响指标。功能单位、参考流、至少 1 个阶段、至少 1 个指标必填（缺了后面算不出每功能单位的结果），阶段名不能重复
+- `GET/PUT /api/v1/datapoints/{id}/goal-scope`：读取 / 保存研究定义——目的、功能单位、参考流（数量 > 0 + 单位）、系统边界（有顺序的生命周期阶段）、截断规则、时间、地域、影响指标。功能单位、参考流、至少 1 个指标必填（缺了后面算不出每功能单位的结果）。阶段可以先空着：第 ② 步导入 Matrix 时自动采用文件里的阶段，之后回来可以改；填了的阶段名不能重复。导入过带 Conversion 列的 Matrix 时，返回 `file_reference`（文件里 1 单位最终服务 = 多少功能单位），页面在参考流数量下提示并可一键填入
 - 所有错误（包括请求格式错误）都返回 `{"code": ..., "message": ...}`
 
 ### 上传文件预览（Issue #6）
@@ -185,6 +187,19 @@ uv run scripts/evaluate_matching.py                                # 全部 362 
 
 接口：`PATCH /api/v1/mappings/{id}`（`{"action": "accept" | "choose" | "no_suitable" | "reopen", "factor_id"}`）、`POST /api/v1/datapoints/{id}/mappings/confirm`、`GET /api/v1/factors?q=`、`GET /api/v1/datapoints/{id}/audit-log`、`GET /api/v1/datapoints/{id}/mappings?sort=attention`、`PUT / DELETE /api/v1/mappings/{id}/conversion`（`{"factor", "source"}`）。改动和它的审计日志在同一个数据库事务里保存，不会出现“改了却没记录”。
 
+### 结果计算（Issue #11，M4）
+
+网页第 4 步 **Results**：`GET /api/v1/datapoints/{id}/results`，请求时现算（不存结果表，改了审核马上生效）。
+
+- **公式**：每条 flow 的影响 = 数量 × 单位换算 × 因子值，对 Goal & Scope 选的每个指标都算；总量 ÷ 参考流数量 = 每功能单位。全部是确定性代码（`app/lcia.py`），不用 LLM
+- **只算已接受（Approved）的映射**。算不出的 flow 绝不当 0：每条写明原因——没匹配、未审核、没有合适因子、没有数量、缺单位换算、因子在这个指标下没有值（SEFR / 文献因子只有 GWP）；每个指标显示覆盖率（有值的 flow 占比）和各原因的条数
+- 所有 flow 按正数相加（导入时数量已取绝对值）；中间流在 `process_link` 里，不是活动，不会重复计算
+- 页面：指标切换（GWP100 / CED / Water use 等短名字；指标多于 4 个时改为下拉框）、每功能单位总量（大字）、参考流总量、覆盖率；清单按 阶段 → 过程 → flow 分组，每组有小计和占比
+- 文件里的换算系数（Matrix 的 Conversion 列）和 Goal & Scope 的参考流数量不一致时显示警告（不阻止计算）
+- Goal & Scope 没填参考流数量或没选指标：409 `goal_scope_incomplete`
+- 验证：`backend/tests/test_api_results.py` 用一个虚构的小数据集，注释里写出手算过程，系统结果和手算一致（要求 ≤ 0.1%，实际只有浮点误差）
+- 还没做：专业服务版式里 Organization Level 的全公司年总量按人日分摊到合同（后续做）
+
 ### 数据库
 
 开发阶段用 SQLite（一个文件 `data/app.db`，不用安装数据库服务）；部署时设置环境变量 `DATABASE_URL` 换成 PostgreSQL，代码不用改。
@@ -204,7 +219,8 @@ frontend/src/App.tsx            页面框架：顶栏 + Goal & Scope / 上传 / 
 frontend/src/StudyBar.tsx       “当前研究”栏：选择或新建项目和 datapoint
 frontend/src/GoalScopePage.tsx  ① Goal & Scope 表单（阶段可增删、调顺序；默认指标 GWP100 + CED + 用水）
 frontend/src/UploadPage.tsx     第 1 步上传页：拖入文件 → 原样预览（行号、A/B/C 列名、切换工作表、错误提示）
-frontend/src/format.ts          预览表格用的小函数（Excel 式列名、长小数显示 6 位有效数字）
+frontend/src/ResultsPage.tsx    第 4 步结果页：指标切换、每功能单位总量、覆盖率、按阶段 / 过程分组的清单
+frontend/src/format.ts          显示用的小函数（Excel 式列名、长小数 6 位有效数字、结果数值 4 位有效数字、缺值原因文字）
 frontend/src/api.ts             调用后端接口的函数
 frontend/src/*.test.tsx         前端测试（vitest）；testUtils.ts 是测试用的假后端
 frontend/vite.config.ts         开发服务器：/api 开头的请求转给本机后端（8000）
