@@ -66,6 +66,17 @@ def test_conversions_by_definition_work_both_ways_and_never_cross_quantities():
     assert definition_factor("kg", "metric ton") == pytest.approx(0.001)
     assert definition_factor("l", "MJ") is None  # 要热值，不是定义
     assert definition_factor("m3", "kg") is None  # 要密度
+
+
+def test_definition_factor_handles_factor_units_at_another_scale():
+    # 活动导入时 Wh → kWh，但有的文献因子按 Wh 给值（10/19 端到端核对发现）
+    assert definition_factor("kWh", "Wh") == pytest.approx(1000)
+    assert definition_factor("Wh", "kWh") == pytest.approx(0.001)
+    assert definition_factor("kg", "g") == pytest.approx(1000)
+    assert definition_factor("MWh", "MJ") == pytest.approx(
+        3600
+    )  # 先到 kWh，再按定义到 MJ
+    assert definition_factor("Wh", "kg") is None  # 不同的量，仍然不能猜
     assert definition_factor(None, "kg") is None
     # 只用标准写法（活动单位先标准化，再和因子单位比）
     assert all(a in STANDARD_UNITS and b in STANDARD_UNITS for a, b in DEFINITIONS)

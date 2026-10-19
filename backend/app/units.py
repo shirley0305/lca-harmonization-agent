@@ -154,15 +154,31 @@ DEFINITIONS: dict[tuple[str, str], float] = {
 }
 
 
-def definition_factor(from_unit: str | None, to_unit: str) -> float | None:
-    """两个单位之间按定义的换算系数（1 from = ? to）；不是同一种量、或没收录，返回 None。"""
-    if from_unit is None:
-        return None
+def _defined(from_unit: str, to_unit: str) -> float | None:
     if (from_unit, to_unit) in DEFINITIONS:
         return DEFINITIONS[(from_unit, to_unit)]
     if (to_unit, from_unit) in DEFINITIONS:
         return 1 / DEFINITIONS[(to_unit, from_unit)]
     return None
+
+
+def definition_factor(from_unit: str | None, to_unit: str) -> float | None:
+    """两个单位之间按定义的换算系数（1 from = ? to）；不是同一种量、或没收录，返回 None。
+
+    因子的单位不一定是标准写法（有的文献因子按 Wh、g 给值）：两边都先换成标准单位
+    （1 Wh = 0.001 kWh），所以 kWh → Wh = 1000 也能自动算（10/19 端到端核对发现）。
+    """
+    if from_unit is None:
+        return None
+    direct = _defined(from_unit, to_unit)
+    if direct is not None:
+        return direct
+    a, b = standardize_unit(from_unit), standardize_unit(to_unit)
+    if a is None or b is None:
+        return None
+    # 1 from = a.factor 个 a.unit；1 to = b.factor 个 b.unit
+    between = 1.0 if a.unit == b.unit else _defined(a.unit, b.unit)
+    return None if between is None else a.factor * between / b.factor
 
 
 def definition_source(from_unit: str, to_unit: str, factor: float) -> str:
