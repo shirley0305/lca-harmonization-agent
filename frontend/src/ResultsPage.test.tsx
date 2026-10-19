@@ -1,0 +1,104 @@
+import { fireEvent, render, screen } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import ResultsPage from './ResultsPage'
+import type { ResultFlow, Results } from './api'
+import { fakeBackend } from './testUtils'
+
+const DP = { id: 3, project_id: 1, name: 'D1', goal_scope_complete: true }
+
+const flow = (id: number, name: string, gwp: number | null, ced: number | null, extra: Partial<ResultFlow> = {}): ResultFlow => ({
+  activity_id: id,
+  name,
+  flow_type: 'input',
+  category: null,
+  quantity: 10,
+  unit: 'kWh',
+  factor: { id: 1, code: 'F1', name: 'Grid electricity', unit: 'kWh', source: 'SEFR' },
+  conversion_factor: 1,
+  converted_quantity: 10,
+  impacts: { gwp100: gwp, ced_total: ced },
+  missing: {},
+  ...extra,
+})
+
+const RESULTS: Results = {
+  datapoint_id: 3,
+  functional_unit: '1 m2 secured for one man-day',
+  reference_amount: 1000,
+  reference_unit: 'm2*man-day',
+  categories: [
+    {
+      code: 'gwp100', method: 'IPCC 2021', name: 'GWP100', unit: 'kg CO2-eq', total: 4, per_fu: 0.004,
+      coverage: { flows: 2, with_value: 1, share: 0.5, missing: { not_reviewed: 1 } },
+    },
+    {
+      code: 'ced_total', method: 'CED', name: 'total', unit: 'MJ-eq', total: 98, per_fu: 0.098,
+      coverage: { flows: 2, with_value: 1, share: 0.5, missing: { not_reviewed: 1 } },
+    },
+  ],
+  stages: [
+    {
+      id: 1,
+      name: 'Operations',
+      totals: { gwp100: 0.004, ced_total: 0.098 },
+      processes: [
+        {
+          id: 1,
+          name: 'Ops',
+          totals: { gwp100: 0.004, ced_total: 0.098 },
+          flows: [
+            flow(1, 'Electricity', 0.004, 0.098),
+            flow(2, 'Laptop', null, null, { missing: { gwp100: 'not_reviewed', ced_total: 'not_reviewed' } }),
+          ],
+        },
+      ],
+    },
+  ],
+  warnings: ['matrix.xlsx: the file converts one service into 2500 functional units'],
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+})
+
+describe('ResultsPage', () => {
+  it('shows the total per functional unit, coverage and why flows are not counted', async () => {
+    fakeBackend({ 'GET /api/v1/datapoints/3/results': RESULTS })
+    render(<ResultsPage datapoint={DP} />)
+    expect(await screen.findByTestId('total-per-fu')).toHaveTextContent('0.004')
+    expect(screen.getByText('kg CO2-eq per 1 m2 secured for one man-day')).toBeInTheDocument()
+    expect(screen.getByText(/Coverage: 1 of 2 flows \(50%\)/)).toBeInTheDocument()
+    expect(screen.getByText('1 of 2 flows are not counted in this total')).toBeInTheDocument()
+    expect(screen.getByText('Not counted: not reviewed')).toBeInTheDocument()
+    expect(screen.getByText(/converts one service into 2500/)).toBeInTheDocument()
+    // 分组：阶段 → 过程 → flow
+    expect(screen.getByText('Operations')).toBeInTheDocument()
+    expect(screen.getByText('Ops')).toBeInTheDocument()
+    expect(screen.getByText('Electricity')).toBeInTheDocument()
+  })
+
+  it('switches the impact category', async () => {
+    fakeBackend({ 'GET /api/v1/datapoints/3/results': RESULTS })
+    render(<ResultsPage datapoint={DP} />)
+    await screen.findByTestId('total-per-fu')
+    fireEvent.click(screen.getByText('CED'))
+    expect(screen.getByTestId('total-per-fu')).toHaveTextContent('0.098')
+    expect(screen.getByText('MJ-eq per 1 m2 secured for one man-day')).toBeInTheDocument()
+  })
+
+  it('says what to do when the goal and scope is not complete', async () => {
+    fakeBackend({
+      'GET /api/v1/datapoints/3/results': () => ({
+        status: 409,
+        body: { code: 'goal_scope_incomplete', message: 'Set the functional unit first.' },
+      }),
+    })
+    render(<ResultsPage datapoint={DP} />)
+    expect(await screen.findByText('Set the functional unit first.')).toBeInTheDocument()
+  })
+
+  it('asks for a datapoint when none is chosen', () => {
+    render(<ResultsPage datapoint={null} />)
+    expect(screen.getByText('Choose a datapoint above to see its results.')).toBeInTheDocument()
+  })
+})

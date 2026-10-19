@@ -7,7 +7,7 @@ from sqlalchemy.pool import StaticPool
 
 from app.db import Base, get_session, make_engine
 from app.main import app
-from app.models import ImpactCategory, LifeCycleStage
+from app.models import ImpactCategory, LifeCycleStage, SourceFile, SourceKind
 
 CATEGORIES = [
     ("gwp100", "IPCC 2021", "climate change: GWP100", "kg CO2-eq"),
@@ -178,7 +178,6 @@ def test_optional_text_left_blank_is_saved_as_empty(client):
         ({"functional_unit": "   "}, "invalid_input", "functional_unit"),
         ({"reference_amount": 0}, "invalid_input", "reference_amount"),
         ({"reference_unit": ""}, "invalid_input", "reference_unit"),
-        ({"stages": []}, "invalid_input", "stages"),
         ({"stages": ["Operations", " "]}, "invalid_input", "stages"),
         ({"stages": ["Operations", "operations"]}, "invalid_input", "stages"),
         ({"impact_categories": []}, "invalid_input", "impact_categories"),
@@ -189,7 +188,6 @@ def test_optional_text_left_blank_is_saved_as_empty(client):
         "blank-functional-unit",
         "zero-reference-amount",
         "no-reference-unit",
-        "no-stages",
         "blank-stage",
         "duplicate-stage",
         "no-impact-category",
@@ -212,3 +210,48 @@ def test_goal_scope_of_unknown_datapoint_is_404(client):
     r = client.put("/api/v1/datapoints/999/goal-scope", json=GOOD)
     assert r.status_code == 404
     assert r.json()["code"] == "datapoint_not_found"
+
+
+def test_stages_can_be_left_empty_until_a_file_is_imported(client):
+    """系统边界可以先空着：第 ② 步导入 Matrix 时采用文件里的阶段（见 test_api_inventory）。"""
+    dp = new_datapoint(client)
+    r = client.put(f"/api/v1/datapoints/{dp}/goal-scope", json={**GOOD, "stages": []})
+    assert r.status_code == 200
+    body = r.json()
+    assert body["stages"] == [] and body["functional_unit"] == GOOD["functional_unit"]
+    assert body["complete"] is False  # 还没有系统边界
+    no_field = {k: v for k, v in GOOD.items() if k != "stages"}
+    assert (
+        client.put(f"/api/v1/datapoints/{dp}/goal-scope", json=no_field).status_code
+        == 200
+    )
+
+
+def test_the_conversion_factor_of_an_imported_file_is_offered(client):
+    dp = new_datapoint(client)
+    assert (
+        client.get(f"/api/v1/datapoints/{dp}/goal-scope").json()["file_reference"]
+        is None
+    )
+    session = next(app.dependency_overrides[get_session]())
+    session.add(
+        SourceFile(
+            datapoint_id=dp,
+            filename="matrix.xlsx",
+            kind=SourceKind.MATRIX,
+            profile={
+                "reference_flow": {
+                    "name": "Security service",
+                    "unit": "unit",
+                    "conversion_factor": 2500.0,
+                }
+            },
+        )
+    )
+    session.commit()
+    ref = client.get(f"/api/v1/datapoints/{dp}/goal-scope").json()["file_reference"]
+    assert ref == {
+        "filename": "matrix.xlsx",
+        "flow_name": "Security service",
+        "conversion_factor": 2500.0,
+    }

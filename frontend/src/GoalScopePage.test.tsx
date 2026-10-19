@@ -22,6 +22,7 @@ const EMPTY = {
   geography: null,
   impact_categories: [],
   complete: false,
+  file_reference: null,
 }
 
 const SAVED = {
@@ -74,7 +75,6 @@ describe('GoalScopePage', () => {
     fireEvent.click(await screen.findByRole('button', { name: /Save goal and scope/ }))
     expect(await screen.findByText('Functional unit is required')).toBeInTheDocument()
     expect(screen.getByText('Reference flow amount is required')).toBeInTheDocument()
-    expect(screen.getByText('Stage name is required')).toBeInTheDocument()
     expect(calls.some((c) => c.method === 'PUT')).toBe(false)
   })
 
@@ -87,6 +87,7 @@ describe('GoalScopePage', () => {
     type('Functional unit', '1 m2 secured for one man-day')
     type('Reference flow amount', '1000')
     type('Unit', 'm2*man-day')
+    fireEvent.click(screen.getByRole('button', { name: 'Add stage' }))
     type('Stage 1', 'Pre-engagement')
     fireEvent.click(screen.getByRole('button', { name: 'Add stage' }))
     type('Stage 2', 'Operations')
@@ -102,6 +103,32 @@ describe('GoalScopePage', () => {
       impact_categories: ['gwp100', 'ced_total', 'recipe_h_water_use'],
     })
     expect(await screen.findByText(/Saved at/)).toBeInTheDocument()
+  })
+
+  it('saves without stages so they can come from the imported file', async () => {
+    const calls = backend(EMPTY)
+    render(<GoalScopePage datapointId={1} />)
+    await screen.findByRole('button', { name: /Save goal and scope/ })
+    type('Functional unit', '1 contract')
+    type('Reference flow amount', '1')
+    type('Unit', 'contract')
+    fireEvent.click(screen.getByRole('button', { name: /Save goal and scope/ }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true))
+    expect(calls.find((c) => c.method === 'PUT')?.body).toMatchObject({ stages: [] })
+  })
+
+  it('offers the conversion factor from the imported file as the reference amount', async () => {
+    const calls = backend({
+      ...SAVED,
+      reference_amount: 1000,
+      file_reference: { filename: 'matrix.xlsx', flow_name: 'Security service', conversion_factor: 2500 },
+    })
+    render(<GoalScopePage datapointId={1} />)
+    expect(await screen.findByText(/matrix.xlsx: one Security service = 2,500 functional units/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Use this amount' }))
+    fireEvent.click(screen.getByRole('button', { name: /Save goal and scope/ }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true))
+    expect(calls.find((c) => c.method === 'PUT')?.body).toMatchObject({ reference_amount: 2500 })
   })
 
   it('shows the message from the backend when saving is refused', async () => {

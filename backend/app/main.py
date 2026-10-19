@@ -18,6 +18,7 @@ from app.api import (
     mappings,
     process_map,
     projects,
+    results,
     runs,
 )
 from app.api.errors import validation_error_handler
@@ -44,6 +45,7 @@ app.include_router(process_map.router)
 app.include_router(runs.router)
 app.include_router(mappings.router)
 app.include_router(factors.router)
+app.include_router(results.router)
 
 # 请求格式不对（缺字段、类型错）时也返回统一的 {code, message}
 app.add_exception_handler(RequestValidationError, validation_error_handler)

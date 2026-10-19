@@ -2,8 +2,10 @@
 
 保存时检查（这些不填，后面的步骤就算不出结果——ADVISE 没设功能单位就没有结果，见 02）：
 - 功能单位、参考流数量（> 0）和单位必填
-- 系统边界至少 1 个阶段，名字不能重复、不能为空
 - 至少选 1 个影响指标，而且必须是因子库里有的指标
+- 阶段（系统边界）可以先空着（10/19）：第 ② 步导入 Matrix 时自动采用文件里的阶段，之后可以回来改；
+  填了的阶段名字不能重复、不能为空。没有阶段时 complete 仍是 False
+- 读取时如果导入过的文件里有换算系数（Matrix 的 Conversion 列），一起返回，页面提示可以直接用作参考流数量
 """
 
 from fastapi import APIRouter
@@ -14,7 +16,14 @@ from sqlalchemy.orm import Session
 from app.api.errors import api_error
 from app.db import SessionDep
 from app.inventory_import import relink_unassigned
-from app.models import Activity, Datapoint, ImpactCategory, LifeCycleStage, Process
+from app.models import (
+    Activity,
+    Datapoint,
+    ImpactCategory,
+    LifeCycleStage,
+    Process,
+    SourceFile,
+)
 
 router = APIRouter(prefix="/api/v1", tags=["goal and scope"])
 
@@ -36,11 +45,20 @@ class GoalScopeIn(BaseModel):
     functional_unit: str = Field(min_length=1, max_length=200)
     reference_amount: float = Field(gt=0)  # 必须大于 0：所有结果都要除以它
     reference_unit: str = Field(min_length=1, max_length=50)
-    stages: list[str] = Field(min_length=1)  # 按顺序
+    # 按顺序；可以先空着，导入 Matrix 时采用文件里的阶段
+    stages: list[str] = Field(default_factory=list)
     cut_off_rule: str | None = None
     time_period: str | None = Field(default=None, max_length=100)
     geography: str | None = Field(default=None, max_length=100)
     impact_categories: list[str] = Field(min_length=1)  # 指标代码，如 "gwp100"
+
+
+class FileReference(BaseModel):
+    """导入的 Matrix 里的参考流：1 单位最终服务 = conversion_factor 个功能单位。"""
+
+    filename: str
+    flow_name: str | None
+    conversion_factor: float
 
 
 class GoalScopeOut(BaseModel):
@@ -58,9 +76,28 @@ class GoalScopeOut(BaseModel):
     geography: str | None
     impact_categories: list[str]
     complete: bool
+    # 最近导入的文件里的换算系数（没有导入过、或文件没有 Conversion 列时为空）
+    file_reference: FileReference | None = None
 
 
-def to_out(dp: Datapoint) -> GoalScopeOut:
+def file_reference(session: Session, dp: Datapoint) -> FileReference | None:
+    files = session.scalars(
+        select(SourceFile)
+        .where(SourceFile.datapoint_id == dp.id)
+        .order_by(SourceFile.id.desc())
+    )
+    for f in files:
+        ref = (f.profile or {}).get("reference_flow") or {}
+        if ref.get("conversion_factor"):
+            return FileReference(
+                filename=f.filename,
+                flow_name=ref.get("name"),
+                conversion_factor=ref["conversion_factor"],
+            )
+    return None
+
+
+def to_out(session: Session, dp: Datapoint) -> GoalScopeOut:
     stages = [s.name for s in dp.stages]
     codes = [c.code for c in dp.impact_categories]
     return GoalScopeOut(
@@ -82,6 +119,7 @@ def to_out(dp: Datapoint) -> GoalScopeOut:
             and stages
             and codes
         ),
+        file_reference=file_reference(session, dp),
     )
 
 
@@ -141,7 +179,7 @@ def get_goal_scope(datapoint_id: int, session: SessionDep):
     dp = session.get(Datapoint, datapoint_id)
     if dp is None:
         return not_found(datapoint_id)
-    return to_out(dp)
+    return to_out(session, dp)
 
 
 @router.put("/datapoints/{datapoint_id}/goal-scope", response_model=GoalScopeOut)
@@ -192,4 +230,4 @@ def put_goal_scope(datapoint_id: int, body: GoalScopeIn, session: SessionDep):
 
     session.commit()
     session.refresh(dp)
-    return to_out(dp)
+    return to_out(session, dp)
