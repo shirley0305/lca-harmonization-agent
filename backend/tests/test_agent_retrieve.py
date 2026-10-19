@@ -8,6 +8,7 @@ from app.agent import retrieve
 from app.agent.retrieve import (
     Candidate,
     FactorIndex,
+    clean_query,
     factor_index,
     tokens,
     with_synonyms,
@@ -68,6 +69,39 @@ def test_llm_queries_bring_in_factors_the_name_alone_misses():
     )
     with_query = index.search("Uniform", "unit", extra_queries=["polyester textile"])
     assert "polyester fibre production, finished" in names(with_query)
+
+
+def test_local_factors_are_found_by_their_reference_product():
+    """文献因子的名称是论文标题，靠 reference_product 说明它代表什么。"""
+    study = Candidate(
+        9, "L009", "ICE EF + Upstream (synthetic study)", "pax-km", "SG",
+        "Literature / expert-derived", "transport, passenger car, petrol",
+    )  # fmt: skip
+    index = FactorIndex([*FACTORS, study])
+    assert "ICE EF + Upstream (synthetic study)" in names(
+        index.search("Business travel by car", "person*km")
+    )
+
+
+def test_cleaning_chemicals_point_to_cleaning_consumables():
+    consumables = eco(9, "cleaning consumables, without water, in 13.6% solution state")
+    index = FactorIndex([*FACTORS, consumables])
+    assert consumables.name in names(index.search("Bleach", "kg"))
+
+
+def test_llm_queries_lose_generic_words_unless_about_waste():
+    assert clean_query("polypropylene production, per kg") == "polypropylene"
+    assert (
+        clean_query("waste treatment, incineration") == "waste treatment incineration"
+    )
+
+
+def test_llm_queries_get_their_own_share_of_the_candidates():
+    """原活动名搜到很多条时，LLM 关键词带来的候选也不能被挤掉。"""
+    many = [eco(100 + i, f"laptop computer variant {i}") for i in range(40)]
+    index = FactorIndex([*FACTORS, *many])
+    found = index.search("laptop computer", "unit", extra_queries=["polyester fibre"])
+    assert "polyester fibre production, finished" in names(found)
 
 
 def test_results_are_unique_and_limited():

@@ -115,3 +115,20 @@ def test_public_import_refuses_a_database_with_ecoinvent(session):
 def test_unknown_sources_value_is_rejected(session):
     with pytest.raises(ValueError):
         import_factors(session, **FILES, sources="everything")
+
+
+def test_literature_reference_products_fill_only_empty_ones(session):
+    """文献因子的名称常是论文标题，导入时可以从另一份 CSV 补上 reference_product（检索要用）；已有的不覆盖。"""
+    import_factors(
+        session,
+        **FILES,
+        reference_products_csv=DATA / "literature_reference_products_sample.csv",
+    )
+    products = dict(
+        session.execute(
+            select(EmissionFactor.code, EmissionFactor.reference_product)
+        ).all()
+    )
+    assert products["L001"] == "electricity, grid (synthetic)"
+    assert products["E00001"] == "electricity (synthetic)"
+    assert products["S0001"] is None

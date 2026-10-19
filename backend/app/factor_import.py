@@ -4,6 +4,9 @@
   factors.csv            每个因子一行；value 列 = GWP100（kg CO2-eq，专家口径）
   impact_categories.csv  其他影响指标的清单（CED、ReCiPe midpoint）
   factor_impacts.csv     ecoinvent 因子在其他指标下的值（长表）
+  literature_reference_products.csv  （可选）文献因子的 reference_product：factor_id, reference_product。
+                         ecoinvent 每条都有 reference_product，文献因子的名称却常是论文标题（如 "ICE Car EF + Upstream"），
+                         补上它代表什么产品，检索才找得到（见 app/agent/retrieve.py）。只补 factors.csv 里空着的
 
 来源开关（--sources 或环境变量 FACTOR_SOURCES）：
   full    ecoinvent + SEFR + 文献：本机开发、评估、给 SIMTech 内部看
@@ -107,6 +110,7 @@ def import_factors(
     categories_csv: Path | None = None,
     impacts_csv: Path | None = None,
     sources: str = "full",
+    reference_products_csv: Path | None = None,
 ) -> ImportReport:
     if sources not in ("full", "public"):
         raise ValueError("sources must be 'full' or 'public'")
@@ -133,6 +137,14 @@ def import_factors(
     }
 
     # 2. 来源和因子
+    extra_products = (
+        {
+            r["factor_id"]: r["reference_product"]
+            for r in read_csv(reference_products_csv)
+        }
+        if reference_products_csv is not None
+        else {}
+    )
     source_ids: dict[SourceGroup, int] = {}
     factor_rows, gwp_values = [], {}
     for row in read_csv(factors_csv):
@@ -147,7 +159,9 @@ def import_factors(
                 "code": row["factor_id"],
                 "factor_source_id": source_ids[group],
                 "name": row["name"],
-                "reference_product": row.get("reference_product") or None,
+                "reference_product": row.get("reference_product")
+                or extra_products.get(row["factor_id"])
+                or None,
                 "unit": row["unit"],
                 "geography": row.get("geography") or None,
                 "year": year_of(row["source"]),
@@ -286,6 +300,7 @@ def main(argv: list[str] | None = None) -> None:
             optional("impact_categories.csv"),
             optional("factor_impacts.csv"),
             sources=args.sources,
+            reference_products_csv=optional("literature_reference_products.csv"),
         )
     print(f"sources={args.sources}: {report}")
 

@@ -5,6 +5,7 @@ import json
 import pytest
 
 from app.agent.match import (
+    MAX_QUERIES,
     MatchItem,
     Ranking,
     expand_prompt,
@@ -42,7 +43,7 @@ def test_parse_expansions_keeps_valid_queries_only():
         ]
     }
     got = parse_expansions(answer, ITEMS)
-    assert got == {1: ["polyester textile", "q0", "q1", "q2", "q3"]}
+    assert got == {1: ["polyester textile", *[f"q{i}" for i in range(MAX_QUERIES - 1)]]}
     assert parse_expansions({"results": "oops"}, ITEMS) == {}
 
 
