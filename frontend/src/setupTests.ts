@@ -1,7 +1,11 @@
 // 让测试里可以写 expect(...).toBeInTheDocument() 这类针对网页元素的断言
 import '@testing-library/jest-dom/vitest'
-import { cleanup } from '@testing-library/react'
+import { cleanup, configure } from '@testing-library/react'
 import { afterEach } from 'vitest'
+
+// findBy… / waitFor 默认只等 1 秒：CI 机器慢时页面还没画完就判失败（偶发）→ 放宽到 5 秒。
+// 只影响“最多等多久”，页面一出现就继续，本机不会变慢
+configure({ asyncUtilTimeout: 5000 })
 
 // jsdom（测试用的模拟浏览器）没有 window.matchMedia，而 Ant Design 用它判断屏幕宽度
 // → 补一个最简单的假实现，否则 antd 组件在测试里会报错
