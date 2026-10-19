@@ -1,11 +1,7 @@
 // 让测试里可以写 expect(...).toBeInTheDocument() 这类针对网页元素的断言
 import '@testing-library/jest-dom/vitest'
-import { cleanup, configure } from '@testing-library/react'
-import { afterEach } from 'vitest'
-
-// findBy… / waitFor 默认只等 1 秒：CI 机器慢时页面还没画完就判失败（偶发）→ 放宽到 5 秒。
-// 只影响“最多等多久”，页面一出现就继续，本机不会变慢
-configure({ asyncUtilTimeout: 5000 })
+import { cleanup } from '@testing-library/react'
+import { afterAll, afterEach } from 'vitest'
 
 // jsdom（测试用的模拟浏览器）没有 window.matchMedia，而 Ant Design 用它判断屏幕宽度
 // → 补一个最简单的假实现，否则 antd 组件在测试里会报错
@@ -39,3 +35,8 @@ window.getComputedStyle = (element: Element) => originalGetComputedStyle(element
 // 每个测试结束后清掉渲染出来的页面（vitest 没开 globals 时 Testing Library 不会自动清理，
 // 否则上一个测试的页面还留着，同一个按钮会找到两个）
 afterEach(() => cleanup())
+
+// 每个测试文件结束前多等 50 毫秒：antd 有些组件（表单的错误提示等）在卸载时还留着几毫秒后才执行的定时器。
+// 如果测试文件刚好在这时结束，模拟浏览器已经拆掉，定时器里的 React 更新找不到 window，
+// 报 “ReferenceError: window is not defined”——所有测试都通过了，CI 仍判失败（10/19 PR #48、main 上 CI #63，偶发）
+afterAll(() => new Promise((resolve) => setTimeout(resolve, 50)))
