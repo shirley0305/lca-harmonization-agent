@@ -10,6 +10,7 @@ import {
   type Results,
 } from './api'
 import { formatNumber, MISSING_TEXT } from './format'
+import ExportButtons from './ExportButtons'
 import InterpretationPanel, { type FixStep } from './InterpretationPanel'
 
 // ③ 结果页（M4，#11）：选一个影响指标 → 每功能单位的总量、覆盖率、按 阶段 → 过程 → flow 分组的清单。
@@ -158,29 +159,35 @@ export default function ResultsPage({ datapoint, onOpenFlow }: Props) {
 
   return (
     <div style={{ marginTop: 24 }}>
-      {results.categories.length > 1 && results.categories.length <= MAX_TABS && (
-        <Segmented
-          value={category.code}
-          onChange={(v) => setCode(String(v))}
-          options={results.categories.map((c) => ({
-            value: c.code,
-            label: SHORT_NAMES[c.code] ?? c.name,
-            title: `${c.method} — ${c.name} (${c.unit})`,
-          }))}
-        />
-      )}
-      {results.categories.length > MAX_TABS && (
-        <Select
-          aria-label="Impact category"
-          value={category.code}
-          onChange={setCode}
-          style={{ width: '100%', maxWidth: 480 }}
-          options={results.categories.map((c) => ({
-            value: c.code,
-            label: `${SHORT_NAMES[c.code] ?? c.name} (${c.unit})`,
-          }))}
-        />
-      )}
+      {/* 一行：左边切换指标，右边导出 */}
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+        <div>
+          {results.categories.length > 1 && results.categories.length <= MAX_TABS && (
+            <Segmented
+              value={category.code}
+              onChange={(v) => setCode(String(v))}
+              options={results.categories.map((c) => ({
+                value: c.code,
+                label: SHORT_NAMES[c.code] ?? c.name,
+                title: `${c.method} — ${c.name} (${c.unit})`,
+              }))}
+            />
+          )}
+          {results.categories.length > MAX_TABS && (
+            <Select
+              aria-label="Impact category"
+              value={category.code}
+              onChange={setCode}
+              style={{ width: 360, maxWidth: '100%' }}
+              options={results.categories.map((c) => ({
+                value: c.code,
+                label: `${SHORT_NAMES[c.code] ?? c.name} (${c.unit})`,
+              }))}
+            />
+          )}
+        </div>
+        <ExportButtons datapointId={results.datapoint_id} />
+      </div>
 
       <div style={{ margin: '24px 0', borderBottom: '1px solid #e5e5e5', paddingBottom: 16 }}>
         <Typography.Text type="secondary">

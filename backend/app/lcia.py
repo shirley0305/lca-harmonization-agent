@@ -50,6 +50,8 @@ class FlowImpact:
     # 指标代码 → 这条 flow 的影响（每功能单位）；算不出时为 None，原因在 missing
     impacts: dict[str, float | None] = field(default_factory=dict)
     missing: dict[str, str] = field(default_factory=dict)  # 指标代码 → 原因
+    # 指标代码 → 选中因子在这个指标下的值（每 1 因子单位）；没有因子或没有值时为 None（导出用）
+    factor_values: dict[str, float | None] = field(default_factory=dict)
 
 
 @dataclass
@@ -167,6 +169,7 @@ def calculate(session: Session, dp: Datapoint) -> LciaResult:
         blocker = _blocker(m, quantity, conversion is not None)
         for code in codes:
             value = values.get((factor.id, code)) if factor else None
+            flow.factor_values[code] = value
             reason = blocker or (NO_VALUE if value is None else None)
             if reason:
                 flow.impacts[code] = None
