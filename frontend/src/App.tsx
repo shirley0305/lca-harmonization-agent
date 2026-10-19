@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Alert, ConfigProvider, Empty, Layout, Steps, Typography } from 'antd'
-import { fetchHealth, type Datapoint, type HealthStatus } from './api'
+import { Alert, ConfigProvider, Empty, Layout, Segmented, Space, Steps, Typography } from 'antd'
+import { fetchHealth, type DashboardRow, type Datapoint, type HealthStatus } from './api'
+import DashboardPage from './DashboardPage'
 import GoalScopePage from './GoalScopePage'
 import StudyBar from './StudyBar'
 import ResultsPage from './ResultsPage'
@@ -24,8 +25,13 @@ const STATUS_TEXT: Record<HealthStatus, { type: 'info' | 'success' | 'error'; te
 }
 
 function App() {
-  // state：当前在第几步、后端状态。state 一变，界面自动重新显示
+  // state：看总览还是做某一份研究、当前在第几步、后端状态。state 一变，界面自动重新显示
+  const [view, setView] = useState<'dashboard' | 'study'>('study')
   const [current, setCurrent] = useState(0)
+  // Dashboard 点 Open：让 StudyBar 选中那个 datapoint（再切到它的下一步，见 openFromDashboard）
+  const [openRequest, setOpenRequest] = useState<{ projectId: number; datapointId: number; key: number } | null>(
+    null,
+  )
   const [health, setHealth] = useState<HealthStatus>('checking')
   const [datapoint, setDatapoint] = useState<Datapoint | null>(null)
   // 每次保存 Goal & Scope 加 1 → StudyBar 重新读列表，更新“已设置”标记
@@ -35,6 +41,12 @@ function App() {
   const openFlow = useCallback((activityId: number, step: 'upload' | 'review') => {
     setFocusActivity(activityId)
     setCurrent(step === 'upload' ? 1 : 2)
+  }, [])
+  const openFromDashboard = useCallback((row: DashboardRow, step: number) => {
+    setOpenRequest({ projectId: row.project_id, datapointId: row.datapoint_id, key: Date.now() })
+    setFocusActivity(null)
+    setCurrent(step)
+    setView('study')
   }, [])
   // useCallback：保证传给 StudyBar 的函数不会每次重新创建（否则它的 useEffect 会反复触发）
   const handleSelect = useCallback((d: Datapoint | null) => setDatapoint(d), [])
@@ -48,11 +60,24 @@ function App() {
     <ConfigProvider theme={{ token: { borderRadius: 2, colorPrimary: '#3a7d5c' } }}>
       <Layout style={{ minHeight: '100vh' }}>
         <Header style={{ background: '#fff', borderBottom: '1px solid #e5e5e5' }}>
-          <Typography.Text strong style={{ fontSize: 16 }}>
-            AI-Assisted LCA Platform
-          </Typography.Text>
+          <Space size="large">
+            <Typography.Text strong style={{ fontSize: 16 }}>
+              AI-Assisted LCA Platform
+            </Typography.Text>
+            <Segmented
+              aria-label="View"
+              value={view}
+              onChange={(v) => setView(v as 'dashboard' | 'study')}
+              options={[
+                { value: 'dashboard', label: 'Dashboard' },
+                { value: 'study', label: 'Study' },
+              ]}
+            />
+          </Space>
         </Header>
         <Content style={{ padding: 24, maxWidth: 1100, width: '100%', margin: '0 auto' }}>
+          {view === 'dashboard' && <DashboardPage onOpen={openFromDashboard} />}
+          <div style={{ display: view === 'study' ? undefined : 'none' }}>
           <Steps
             current={current}
             onChange={(step) => {
@@ -67,7 +92,7 @@ function App() {
             title={STATUS_TEXT[health].text}
             showIcon
           />
-          <StudyBar onSelect={handleSelect} refreshKey={refreshKey} />
+          <StudyBar onSelect={handleSelect} refreshKey={refreshKey} request={openRequest} />
           {current === 0 &&
             (datapoint ? (
               <GoalScopePage
@@ -94,6 +119,7 @@ function App() {
           {current === 3 && (
             <ResultsPage key={datapoint?.id ?? 'none'} datapoint={datapoint} onOpenFlow={openFlow} />
           )}
+          </div>
         </Content>
       </Layout>
     </ConfigProvider>

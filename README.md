@@ -243,6 +243,13 @@ LCA 第 ④ 步，显示在结果页总量下面：`GET /api/v1/datapoints/{id}/
 - **还有没审核的行**：返回 409 `unreviewed_rows`（带条数 `unreviewed`），页面先问“仍要导出吗”；确认后 `allow_open=true` 照样导出，这些行标 **NOT REVIEWED**（Excel 里浅黄色底）
 - 数值都来自 `app/lcia.py` 和 `app/interpretation.py`，导出不重新计算；Excel 里存完整数值，只是显示时最多 4 位小数
 
+### Dashboard（M7，FR-32）
+
+页面顶部切到 **Dashboard**：每个 datapoint 一行——① Goal & Scope 是否设置、② 活动条数和导入的文件数、③ 已审核的比例（已审核 / 待审 / 还没匹配）、④ 主要结果（GWP100 的每功能单位值和覆盖率；Goal & Scope 没选 GWP100 时用第一个指标），以及下一步该做什么；点 **Open** 选中这个 datapoint 并打开那一步。
+
+- `GET /api/v1/dashboard`（`app/api/dashboard.py`）：数字不另算——结果直接调用结果页用的 `lcia.calculate`，审核计数和审核页同一个定义（approved / rejected = 已审核，suggested = 待审），Goal & Scope 和 StudyBar 的“已设置”同一个判断 → FR-32 验收“和各页面上的一致”由构造保证，测试逐项对照
+- 一条 flow 都没算进去时不显示 0（那不是排放为 0，是还没有结果）
+
 ### 端到端核对（Issue #20，NFR-15）
 
 用专家**自己选的因子**把真实合同走一遍系统（抽取 → 导入 → 已接受的映射 → M4 计算 → M6 解读），和专家 Matrix 的结果比。因子用专家的，差异就只来自系统的抽取、单位换算、计算和汇总，不混入 Agent 选因子的误差（那个由 `evaluate_matching.py` 评估）。
