@@ -4,7 +4,10 @@
 - 候选池：ecoinvent 同名的多个地区版本只留一个代表（SG > RoW > GLO），SEFR 和文献因子全留
 - BM25：经典的关键词相关度。一个词在这条因子名里出现、在所有因子名里又少见 → 得分高
   （类比统计里的 TF-IDF 加权）
-- 原活动名（加少量同义词）各取满额；每个 LLM 检索关键词再各补几条；合并去重，最多 40 个
+- 本地因子的检索文本 = 名称 + reference_product：文献因子的名称常是论文标题（如 "ICE Car EF + Upstream"），
+  靠 reference_product 补上它代表什么产品（导入时从 literature_reference_products.csv 读）
+- 原活动名（加少量同义词）取 8 + 12 条；每个 LLM 检索关键词再各补 4 + 8 条；合并去重，最多 40 个。
+  10/19 评估：LLM 关键词比原活动名更常带来专家的答案，所以给它们留出名额（以前原活动名先占 35 个，关键词只剩 5 个）
 
 为什么先检索、再让 LLM 挑：因子库 2.5 万条，不可能都发给 LLM；检索把范围缩到几十条。
 代价是：专家的答案如果没被检索进来，LLM 就不可能选对（PoC：召回率是 Top-3 准确率的上限）。
@@ -48,7 +51,22 @@ SYNONYMS = {
     "flight": "aircraft",
     "travel": "transport",
     "water": "tap water potable",
+    # 清洁用化学品：ecoinvent 有专门的 "cleaning consumables" 数据集，专家也用它代表这一类
+    "detergent": "cleaning consumables",
+    "soap": "cleaning consumables",
+    "handsoap": "cleaning consumables",
+    "bleach": "cleaning consumables",
+    "wax": "cleaning consumables",
+    "sanitizer": "cleaning consumables",
+    "sanitiser": "cleaning consumables",
+    "disinfectant": "cleaning consumables",
 }
+
+# LLM 关键词里常带的泛泛之词：几乎每条因子名都可能有，只会把检索拉偏，去掉
+QUERY_NOISE = {
+    "per", "kilogram", "kg", "tonne", "kilometre", "km", "person", "manufacturing",
+    "use", "operation", "waste", "treatment", "singapore",
+}  # fmt: skip
 
 
 def tokens(text: str) -> list[str]:
@@ -60,6 +78,14 @@ def tokens(text: str) -> list[str]:
             t[:-1] if len(t) > 3 and t.endswith("s") else t
         )  # 极简词干：去掉复数 s
     return out
+
+
+def clean_query(query: str) -> str:
+    """LLM 关键词去掉泛泛之词；关键词本身就是讲废弃物的（如 "waste incineration"）时保留 waste / treatment。"""
+    words = tokens(query)
+    keep_waste = any(w in ("incineration", "landfill", "recycling") for w in words)
+    noise = QUERY_NOISE - {"waste", "treatment"} if keep_waste else QUERY_NOISE
+    return " ".join(w for w in words if w not in noise)
 
 
 def with_synonyms(query: str) -> str:
@@ -100,6 +126,7 @@ class Candidate:
     unit: str
     geography: str | None
     source: str  # ecoinvent / SEFR / Literature / expert-derived
+    reference_product: str | None = None
 
 
 class FactorIndex:
@@ -115,23 +142,28 @@ class FactorIndex:
                 self.local.append(f)
         self.eco = [min(fs, key=_geo_rank) for fs in by_name.values()]
         self._bm_eco = BM25([f.name for f in self.eco])
-        self._bm_local = BM25([f.name for f in self.local])
+        self._bm_local = BM25(
+            [f"{f.name} {f.reference_product or ''}" for f in self.local]
+        )
 
     def search(
         self,
         activity: str,
         unit: str | None = None,
         extra_queries: list[str] | tuple[str, ...] = (),
-        k_local: int = 15,
-        k_eco: int = 20,
+        k_local: int = 8,
+        k_eco: int = 12,
+        q_local: int = 4,
+        q_eco: int = 8,
         limit: int = MAX_CANDIDATES,
     ) -> list[Candidate]:
         base = with_synonyms(f"{activity} {unit or ''}")
         found = [self.local[i] for i in self._bm_local.top(base, k_local)]
         found += [self.eco[i] for i in self._bm_eco.top(base, k_eco)]
         for q in extra_queries:  # LLM 生成的检索关键词，每个再补几条
-            found += [self.local[i] for i in self._bm_local.top(q, 3)]
-            found += [self.eco[i] for i in self._bm_eco.top(q, 6)]
+            q = clean_query(q)
+            found += [self.local[i] for i in self._bm_local.top(q, q_local)]
+            found += [self.eco[i] for i in self._bm_eco.top(q, q_eco)]
         seen: set[int] = set()
         out = []
         for f in found:
@@ -154,6 +186,7 @@ def load_candidates(session: Session) -> list[Candidate]:
             EmissionFactor.unit,
             EmissionFactor.geography,
             FactorSource.name,
+            EmissionFactor.reference_product,
         )
         .join(FactorSource)
         .order_by(EmissionFactor.id)

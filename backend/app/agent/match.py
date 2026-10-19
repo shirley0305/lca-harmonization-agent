@@ -4,7 +4,9 @@
 
 - 查询扩展：把日常说法“翻译”成因子库的说法（Uniform → polyester textile），一次问 EXPAND_BATCH 条
 - 排序：一次问一条活动；候选编成 C01、C02…，LLM 只能回这些编号，回了不存在的编号一律丢掉
-  排序 prompt 沿用 PoC（基线可比），只加了“没有合适因子就返回空列表”这条（Issue #8 ③）
+  排序 prompt 沿用 PoC，加了“没有合适因子就返回空列表”（Issue #8 ③）；
+  10/19 又加了“可以用相近的代用品 / 主要材料”（专家常这样选，例如拖把杆按不锈钢算）
+- 查询扩展 10/19 改版：除了活动本身，还要主要材料、代用产品、货运车型（漏检分析：漏掉的多数是这三类）
 """
 
 import json
@@ -14,13 +16,21 @@ from dataclasses import dataclass, field
 from app.agent.retrieve import Candidate
 
 EXPAND_BATCH = 20
-MAX_QUERIES = 5
+MAX_QUERIES = 6
 TOP_N = 3
 
 EXPAND_PROMPT = """You help search an emission-factor database (ecoinvent, Singapore SEFR, LCA literature).
 For each activity below from a Singapore services company (cleaning, security or professional services),
-give up to 5 short search phrases in database naming style: the product or material it is made of,
-the process, transport mode, energy carrier or waste treatment. English only.
+give up to 6 short search phrases in database naming style. English only. Cover:
+- the product, service, fuel, energy carrier, transport mode or waste treatment itself;
+- for a physical item measured by mass (kg), the main material it is made of, named as the raw material
+  (for example "polypropylene, granulate", "steel, chromium steel 18/8", "textile, nonwoven polyester");
+- for a machine or device that may have no dataset of its own, a common similar product LCA practitioners
+  use as a proxy (for example "vacuum cleaner" for a floor-care machine, "consumer electronics, mobile device"
+  for a handheld gadget);
+- for freight in tonne-km, the road vehicle class (for example "transport, freight, light commercial vehicle");
+  for trips in person-km, the passenger mode.
+Do not pad phrases with generic words such as production, per kg or waste treatment unless the activity is about waste.
 Reply with JSON only: {"results": [{"id": <id>, "queries": ["...", "..."]}]}. Include every id."""
 
 RANK_PROMPT = """You are an LCA (life cycle assessment) expert helping a researcher \
@@ -31,7 +41,9 @@ Rules:
 - Prefer Singapore-specific factors (SEFR or literature, geo=SG) when they fit; otherwise use the best ecoinvent match.
 - Consider technology, geography and unit. Set unit_conversion_needed=true if units differ.
 - confidence is 0-1.
-- If no candidate describes this activity, return an empty list with no_suitable_factor=true and say why.
+- When no candidate is the item itself, a close proxy is acceptable, as LCA practitioners do: a similar product, \
+or for an item measured by mass the material it is mainly made of. Say in the reason that it is a proxy.
+- If no candidate describes this activity even as a proxy, return an empty list with no_suitable_factor=true and say why.
 - Reply with JSON only: {"candidates":[{"rank":1,"id":"C01","reason":"...","confidence":0.9,"unit_conversion_needed":false}],"no_suitable_factor":false,"reason":""}"""
 
 

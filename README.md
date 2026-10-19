@@ -183,8 +183,8 @@ uv run scripts/evaluate_classification.py               # 全部；逐条结果�
 
 `backend/app/agent/` 里 PoC 第二步的正式版：为每条活动从因子库推荐 Top-3 因子（附理由和置信度），研究员审核。
 
-- `retrieve.py`：BM25 检索（搬自 PoC，算法不变）。候选从数据库读、遵守因子库的来源开关；ecoinvent 同名只留一个地区代表（SG > RoW > GLO）；每条最多 40 个候选
-- `match.py`：两次 LLM 判断的 prompt 和检查——查询扩展（日常说法 → 因子库说法，每次 20 条）；排序（候选编成 C01…，只能回这些编号，编造的一律丢掉；没有合适因子时如实说明）
+- `retrieve.py`：BM25 检索（搬自 PoC）。候选从数据库读、遵守因子库的来源开关；ecoinvent 同名只留一个地区代表（SG > RoW > GLO）；每条最多 40 个候选：原活动名 8 + 12 条，每个 LLM 关键词再补 4 + 8 条（去掉 "per kg" 这类泛泛之词）。本地因子按“名称 + reference_product”检索（文献因子的名称常是论文标题）；清洁化学品指向 "cleaning consumables"
+- `match.py`：两次 LLM 判断的 prompt 和检查——查询扩展（每次 20 条，每条最多 6 个关键词：活动本身、按重量计的物品的主要材料、没有专门数据集的设备的代用产品、货运车型）；排序（候选编成 C01…，只能回这些编号，编造的一律丢掉；可以选相近的代用品并注明；连代用品都没有时如实说明）
 - `match_graph.py`：prepare → expand → retrieve → rank（同时发 4 个请求）→ validate →（不合法的重试一次）→ save。结果存 `ef_mapping`（预填第 1 名，状态 suggested）和 `mapping_suggestion`（Top-3，每次运行都保留）；请求失败的加 `no_suggestion` 标记，重新运行会再试；**已审核过的活动不动**
 
 在网页上运行：Upload 页活动清单上方点 **Match emission factors**（和分类共用同一套后台运行和进度条：`POST /api/v1/datapoints/{id}/runs`，`{"kind": "match"}`；`GET .../runs/latest?kind=match`）。结果用 `GET /api/v1/datapoints/{id}/mappings` 读（每条活动的预填因子、最近一次运行的 Top-3 和理由、是否“没有合适因子 / 没给出建议”），活动清单的 **Suggested factor** 列显示第 1 名和置信度，悬停看 Top-3。逐条确认 / 改选在审核页（#9）。跑过之后如果还有没结果的活动（请求失败的、后来新导入的），按钮旁会出现 “Match N without suggestions” / “Classify N unclassified”：只处理这些（`{"scope": "missing"}`），已有结果的不动、不再花 token；“Match again / Classify again” 是全部重跑。
@@ -192,10 +192,14 @@ uv run scripts/evaluate_classification.py               # 全部；逐条结果�
 评估（答案 = 专家在 Matrix 里选的因子，只在本机；在内存数据库里跑，不改动 `data/app.db`；LLM 回答缓存在 `outputs/match_llm_cache.json`）：
 ```bash
 uv run scripts/evaluate_matching.py --retrieval-only               # 只测 BM25 召回率（不调用 LLM）
+uv run scripts/evaluate_matching.py --retrieval-only --expand      # 带系统的 LLM 查询扩展的召回率（只调扩展，有缓存就不调）
 uv run scripts/evaluate_matching.py --subset sample --show-misses  # 样例合同 31 条
 uv run scripts/evaluate_matching.py                                # 全部 362 条；逐条结果在 outputs/matching_eval.csv
 ```
 只报严格命中率（ecoinvent 按名称、SEFR / 文献按同义组）；请求失败的不算答错（单独计数，超过 5% 会警告）。
+
+结果（全部 362 条，DeepSeek）：10/18 检索召回 72%、Top-1 52%、Top-3 65% → 10/19 改进检索后召回 90%、Top-1 54%、Top-3 76%。
+注意：查询扩展 prompt 里的例子参考了专家在这批 Matrix 里的选择，在同一批数据上测会偏乐观；要用新的专家文件再验证。
 
 ### 审核页（Issue #9）
 
@@ -371,6 +375,7 @@ uv run scripts/build_factor_impacts.py <Matrix 文件夹> data/private   # ecoin
 - `company_names.txt`：客户公司名单，用于把活动名里的公司名替换成 `[company]`
 - `factor_aliases.csv`：同义因子组（评估时同组算对）
 - `sample_source.txt`：`--subset sample` 用的样例合同关键字
+- `literature_reference_products.csv`（可选）：文献因子代表什么产品（factor_id, reference_product），导入因子库时补进 reference_product，检索要用
 
 ## 导入因子库（Issue #3）
 
@@ -385,6 +390,7 @@ uv run scripts/import_factors.py --sources public     # 公开版：只有 SEFR 
 - 来源开关也可以用环境变量 `FACTOR_SOURCES=full|public`；命令行参数优先
 - ecoinvent 是商业许可数据，只在本机使用；已经导入过 ecoinvent 的数据库不能再按公开版导入（公开部署请用新的空数据库）
 - 重复运行是安全的：按因子编号更新，不会产生重复，已有因子的 id 不变
+- 有 `literature_reference_products.csv` 时，空着的 reference_product 用它补上（改了这份文件要重新导入）
 - 影响指标：所有因子都有 GWP100（专家口径）；ecoinvent 因子另有 CED 和 ReCiPe 2016 midpoint (H) 17 个类别；没有数值的不存（不当作 0）
 
 ## 演示数据（Week 7）

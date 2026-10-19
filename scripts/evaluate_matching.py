@@ -2,6 +2,7 @@
 
 用法（本机；需要已导入因子库的 data/app.db，以及 data/private/ 下的干净数据集）：
   uv run scripts/evaluate_matching.py --retrieval-only                  # 只测 BM25 检索召回率，不调用 LLM
+  uv run scripts/evaluate_matching.py --retrieval-only --expand         # 检索召回率，带系统的 LLM 查询扩展（只调扩展，约 19 次；有缓存就不调）
   uv run scripts/evaluate_matching.py --subset sample                   # 样例合同：完整流水线（会调用 LLM）
   uv run scripts/evaluate_matching.py                                   # 全部 362 个活动
   加 --show-misses 列出没检索到 / 没选对的活动；加 --fresh 不用缓存重新问 LLM
@@ -27,8 +28,9 @@ sys.path.insert(0, str(ROOT / "backend"))
 from sqlalchemy import insert, select  # noqa: E402
 from sqlalchemy.orm import Session  # noqa: E402
 
+from app.agent import match, match_graph  # noqa: E402
 from app.agent.llm import LLMClient, llm_from_env  # noqa: E402
-from app.agent import match_graph  # noqa: E402
+from app.agent.match import MatchItem, expand_prompt, parse_expansions  # noqa: E402
 from app.agent.match_graph import run_matching  # noqa: E402
 from app.agent.retrieve import factor_index  # noqa: E402
 from app.agent.scrub import scrub  # noqa: E402
@@ -94,6 +96,34 @@ def copy_factor_library(target: Session) -> None:
     target.commit()
 
 
+def system_expansions(acts: list[dict]) -> dict[str, list[str]]:
+    """和 run_matching 的 prepare + expand 一样分组、分批地问 LLM，返回 活动编号 → 检索关键词。
+
+    分组方式和完整流水线一致（同名、同标准单位、同方向合并），所以两边共用同一份 LLM 缓存。
+    """
+    llm = CachingLLM(llm_from_env(), OUT / "match_llm_cache.json")
+    items: list[MatchItem] = []
+    item_of: dict[str, int] = {}
+    seen: dict[tuple, int] = {}
+    for a in acts:
+        _, std_unit = standardize(1.0, a["unit"])
+        name, unit = scrub(a["activity"]), std_unit or a["unit"]
+        key = (name.lower(), unit, a["io"] or None)
+        if key not in seen:
+            seen[key] = len(items) + 1
+            items.append(MatchItem(seen[key], name, unit, a["io"] or None))
+        item_of[a["activity_id"]] = seen[key]
+    by_item: dict[int, list[str]] = {}
+    try:
+        for start in range(0, len(items), match_graph.EXPAND_BATCH):
+            batch = items[start : start + match_graph.EXPAND_BATCH]
+            answer, _ = llm.complete_json(match.EXPAND_PROMPT, expand_prompt(batch))
+            by_item.update(parse_expansions(answer, batch))
+    finally:
+        llm.save()
+    return {aid: by_item.get(i, []) for aid, i in item_of.items()}
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument(
@@ -116,6 +146,11 @@ def main() -> None:
         "--poc-expansions",
         action="store_true",
         help="和 --retrieval-only 一起用：检索时用 PoC 缓存的 LLM 关键词（outputs/expansions.json），不调用 LLM",
+    )
+    ap.add_argument(
+        "--expand",
+        action="store_true",
+        help="和 --retrieval-only 一起用：检索时带上系统的 LLM 查询扩展（和完整流水线同一份缓存）",
     )
     args = ap.parse_args()
     if args.expand_batch:
@@ -168,13 +203,22 @@ def main() -> None:
         expansions = {}
         if args.poc_expansions:
             expansions = json.loads((OUT / "expansions.json").read_text("utf-8"))
+        elif args.expand:
+            expansions = system_expansions(acts)
         hits = []
         for a in acts:
             queries = expansions.get(a["activity_id"], ())
-            found = index.search(scrub(a["activity"]), a["unit"], queries)
+            _, std_unit = standardize(1.0, a["unit"])  # 和系统一样用标准单位检索
+            found = index.search(scrub(a["activity"]), std_unit or a["unit"], queries)
             if truth[a["activity_id"]] & {identity(c.code) for c in found}:
                 hits.append(a)
-        label = "BM25 + PoC's cached LLM queries" if args.poc_expansions else "BM25"
+        label = (
+            "BM25 + PoC's cached LLM queries"
+            if args.poc_expansions
+            else "BM25 + system LLM queries"
+            if args.expand
+            else "BM25"
+        )
         print(
             f"{n} activities; {label} retrieval recall: {len(hits)}/{n} = {len(hits) / n:.0%}"
         )
