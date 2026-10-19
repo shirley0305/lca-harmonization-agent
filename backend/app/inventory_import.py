@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
-from app.matrix_extract import ISO_MATRIX, MatrixExtraction
+from app.matrix_extract import CALCULATION_SHEET, ISO_MATRIX, MatrixExtraction
 from app.models import (
     Activity,
     Datapoint,
@@ -168,7 +168,11 @@ def import_matrix(
     source = SourceFile(
         datapoint_id=dp.id,
         filename=filename,
-        kind=SourceKind.MATRIX,
+        kind=(
+            SourceKind.QUESTIONNAIRE
+            if extraction.layout == CALCULATION_SHEET
+            else SourceKind.MATRIX
+        ),
         profile={
             "layout": extraction.layout,
             "sheet": extraction.sheet,
@@ -197,6 +201,13 @@ def import_matrix(
             wanted.setdefault(name.lower(), (name, name))
     for flow in extraction.flows:
         wanted.setdefault(flow.process.lower(), (flow.process, flow.stage))
+    for link in extraction.links:  # 计算表：链两端的过程（可能没有活动）也要有
+        for name, stage_name in (
+            (link.from_process, link.from_stage),
+            (link.to_process, link.to_stage),
+        ):
+            if name:
+                wanted.setdefault(name.lower(), (name, stage_name))
     processes = {
         p.name.lower(): p
         for p in session.scalars(select(Process).where(Process.datapoint_id == dp.id))
@@ -257,8 +268,10 @@ def import_matrix(
             ProcessLink(
                 datapoint_id=dp.id,
                 source_file_id=source.id,
-                from_process_id=processes[link.from_stage.lower()].id,
-                to_process_id=processes[link.to_stage.lower()].id,
+                from_process_id=processes[
+                    (link.from_process or link.from_stage).lower()
+                ].id,
+                to_process_id=processes[(link.to_process or link.to_stage).lower()].id,
                 flow_name=link.flow_name,
                 amount=link.amount,
                 unit=link.unit,

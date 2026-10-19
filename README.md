@@ -46,7 +46,7 @@ uv run poc/recommend_ef.py             # 4. 跑全部
 backend/app/main.py             后端入口：健康检查接口，并挂上 app/api/ 下的各组接口
 backend/app/api/files.py        上传文件预览接口（见下文“上传文件预览”）
 backend/app/file_preview.py     读 Excel / CSV 的前 50 行（不依赖网络和数据库，测试直接调用）
-backend/app/matrix_extract.py   从专家 Matrix 抽取活动、阶段链和参考流（技术矩阵 / 活动清单两种版式，见下文“Matrix 抽取”）
+backend/app/matrix_extract.py   从活动文件抽取活动、阶段链和参考流（技术矩阵 / 活动清单 / 计算表三种版式，见下文“活动文件抽取”）
 backend/app/units.py            单位标准化：统一成因子库的写法，只换算量级（见下文“单位标准化”）
 backend/app/inventory_import.py 把抽取结果存进 datapoint：活动、过程、过程链（见下文“Matrix 导入到 datapoint”）
 backend/app/api/inventory.py    导入 Matrix、读活动清单的接口
@@ -96,7 +96,7 @@ uv run uvicorn app.main:app --reload --app-dir backend     # 启动后端（改�
 - 错误统一为 `{"code": ..., "message": ...}`，如 `unsupported_file_type`、`unreadable_file`、`sheet_not_found`、`file_too_large`
 - 需要 `python-multipart`（解析文件上传请求，已在依赖里）
 
-### Matrix 抽取（Issue #7：两种版式）
+### 活动文件抽取（Issue #7、#10：三种版式）
 
 `app/matrix_extract.py` 的 `extract_matrix(文件内容)`：自动找名字以 “ISO” 结尾的工作表和表头行（第 1 列 “Matrix …”、第 2 列 “Unit”），读出：
 - **阶段**：“Primary Processes” 下、Conversion 之前的列（Conversion 是换算到功能单位用的，不算阶段）
@@ -105,16 +105,26 @@ uv run uvicorn app.main:app --reload --app-dir backend     # 启动后端（改�
 - **参考流**：FU 列为 1 的 flow，以及它在 Conversion 列的换算系数
 - 跳过全零行、“Spare” 占位行和 “Scaling Factor” 以下的内容；符号和类型不一致（输入是正数等）时给出警告，不静默改掉
 
-**第二种版式：活动清单**（专业服务的 Matrix，工作表名如 “XX C1 (ISO)”）：表头一行有 “Life Cycle Stage”“Activity Data”，一行 = 一条活动（数量是 Amount 列）。阶段和过程只写在每组第一行（合并单元格），往下沿用；过程名取 Process 列；没有中间流和 FU 行，所以没有阶段链和参考流，也没有输入 / 输出列；按表头文字找列，“Emission Factor Name” 是专家答案，不读；读到 “Further Analysis” 停止。两种版式由表头自动判断，结果格式相同（`layout` 字段区分）。
+**第二种版式：活动清单**（专业服务的 Matrix，工作表名如 “XX C1 (ISO)”）：表头一行有 “Life Cycle Stage”“Activity Data”，一行 = 一条活动（数量是 Amount 列）。阶段和过程只写在每组第一行（合并单元格），往下沿用；过程名取 Process 列；没有中间流和 FU 行，所以没有阶段链和参考流，也没有输入 / 输出列；按表头文字找列，“Emission Factor Name” 是专家答案，不读；读到 “Further Analysis” 停止。
 
-只“读出来”，不碰数据库。
+**第三种版式：问卷式计算表**（Issue #10，如清洁服务的 “Cleaning - Calculation.xlsx”，一个合同一张表）：表头一行有 “Life Cycle Stage”“Activity Data” 和 **“Quantity (for input into LCA Platform)”**（靠这一列和活动清单区分）。每个活动占一“块”：写着活动名的那一行开始，下面几行是换算系数（带来源和假设），算好的 flow 数量在 “Quantity (for input into LCA Platform)” 列、单位在 “Ref Unit to match EF” 列。
+- 只读表里已经算好的数量，不从问卷答案重新推算（MVP 决定；推算放 Should）
+- 一个块里有几个数量：有 “Total …” 行取最后一个 Total（前面是零件）；只有一个就取它；几个又没有 Total → 每个各算一条 flow，名字 = 活动名 + 那一行的说明（如员工通勤按出行方式分成多条）；数量为 0 的跳过
+- 阶段名在 “Life Cycle Stage” 右边一列（那一列放编号 1、2…，里面出现文字给警告、不当阶段）；过程取 Process 列，一个阶段里可以有几个过程
+- 中间流在上一阶段末尾、下一阶段开头各出现一次 → 一条链，连的是这两行所在的**过程**；只出现一次、又不在最后一个阶段时给警告
+- 名字以括号开头的（如 “(leave this here first) …”，专家的草稿备注）照样读，但给警告；表头上方的公司信息、“EF selected”（专家答案）都不读；没有参考流，研究员在 Goal & Scope 里填
+- 用 14 份清洁合同的计算表和同合同的专家 Matrix 核对：约 94% 的 flow 数量完全一致；其余主要是专家在 Matrix 里把几样零碎物品（拖把、扫帚、刷子）合并成了一条，或删掉了草稿行
+
+三种版式由表头自动判断，结果格式相同（`layout` 字段区分）。只“读出来”，不碰数据库。
+
+**选哪张工作表**：导入时前端把预览里选着的工作表一起发过去（`?sheet=`）。它是活动表就读它；不是（如 EF 表）就照常自动找：先找名字以 “ISO” 结尾的表，没有就找计算表；文件里有几张计算表又没选时返回 422 `choose_sheet`，提示研究员在下拉框里选一张。
 
 ### Matrix 导入到 datapoint（Issue #7，第二部分）
 
-`POST /api/v1/datapoints/{id}/files`（上传 .xlsx）：抽取 → 存进这个 datapoint（`app/inventory_import.py`），一次导入要么全部成功、要么全部撤销。
+`POST /api/v1/datapoints/{id}/files?sheet=`（上传 .xlsx，`sheet` 可选）：抽取 → 存进这个 datapoint（`app/inventory_import.py`），一次导入要么全部成功、要么全部撤销。
 - 存一条 `source_file`（记下工作表、表头行、参考流），每个活动一行 `activity`（带 Excel 行号，可追溯）
 - **阶段**：datapoint 的 Goal & Scope 还没填阶段 → 直接采用文件里的阶段；已经填了 → 按名字对应（不分大小写），对应不上的活动照样存，阶段留空，并给出警告（不改研究员定的系统边界）
-- **过程与过程链**：ISO 表里一个阶段 = 一个 `process`；中间流存成 `process_link`（Process Map 用它画阶段之间的链）
+- **过程与过程链**：ISO 表里一个阶段 = 一个 `process`；活动清单和计算表用文件的 Process 列；中间流存成 `process_link`（Process Map 用它画阶段之间的链）。计算表的 `source_file.kind` 记为 questionnaire
 - 在 Goal & Scope 里改阶段：名字没变的阶段保留原来的 id；删掉的阶段，挂在上面的活动先解开（阶段留空）再删除
 - 同一个 datapoint 再次导入**同名文件** = 替换上一次的导入（旧的活动和过程链删掉、按新文件重存，返回 `replaced: true`）；上一次的活动已经审核过时拒绝替换（409 `import_has_reviews`），换个文件名上传即可
 
@@ -130,7 +140,7 @@ uv run uvicorn app.main:app --reload --app-dir backend     # 启动后端（改�
 - **点图例里的阶段（或点一个过程）**：这个阶段的过程和相连的流高亮，其余变暗，镜头平滑移到这个阶段；再点一次或点空白处取消
 - 搜索（不匹配的变淡）、鼠标指向节点时高亮它和相连的节点、浮动的阶段图例和统计、全屏、**导出 PNG**（`html-to-image`，按全部节点的范围出图）、回到起始视图、缩放；打开时对准第一个过程
 - **流的因子状态**（#18）：平时流按类型上色（输入绿、输出蓝，同 ADVISE）；图例里 “Colour flows by” 有 **Type / Status** 两个等宽选项，两种都在下面列出颜色的含义和条数：Type = 输入 / 输出 / 中间流；Status = 绿 已审核、橙 待审、灰 没有合适因子、灰色虚线 还没匹配；中间流不需要因子，变淡。悬停文字里也写着状态
-- 用 React Flow（`@xyflow/react`）画；只读，编辑仍在活动清单里做。ADVISE 里一个阶段可以有几个过程（研究员手工加的，Matrix 文件里没有）；本系统从文件生成时一个阶段一个过程
+- 用 React Flow（`@xyflow/react`）画；只读，编辑仍在活动清单里做。ADVISE 里一个阶段可以有几个过程（研究员手工加的，Matrix 文件里没有）；本系统从 ISO 矩阵生成时一个阶段一个过程，计算表按它的 Process 列可以有几个
 
 ### 单位标准化（Issue #7）
 
@@ -139,7 +149,7 @@ uv run uvicorn app.main:app --reload --app-dir backend     # 启动后端（改�
 - 只换算量级：Wh → kWh（× 0.001）、g → kg、MWh → kWh；不跨量纲（kWh 不转 MJ），那要看匹配到的因子用什么单位（#8）
 - 金额（USD、SGD）和次数（scan）也是合法单位：文献里有按金额、按次数的因子
 - 认不出的单位不猜：标准单位留空，导入摘要给警告，活动清单标橙色
-- 用 24 个专家 Matrix 的 1,530 条活动核对：19 种写法全部认出
+- 用 24 个专家 Matrix 的 1,530 条活动核对：19 种写法全部认出；计算表另有 metric ton-km、pieces of mask / gloves 也已收录，其余按物品计数的写法（Year、Can、Bottles、Set…）不猜，留给研究员
 
 类别分类在 #7 后续步骤做。
 
@@ -370,6 +380,11 @@ uv run scripts/import_factors.py --sources public     # 公开版：只有 SEFR 
 - **所有数量都是虚构的**：原值乘 0.5–1.5 的随机系数再取 3 位有效数字；不带任何因子和因子数值；文件里的 “About this file” 表写明了这些
 - 重新生成（底稿在本机资料文件夹，不进仓库）：`uv run scripts/make_demo_dataset.py "<底稿>.xlsx"`；脚本会用系统自己的抽取代码读回来，核对结构和底稿一致
 - `backend/tests/test_demo_dataset.py` 保证以后改抽取代码时演示文件仍能干净地导入
+
+`data/demo/demo_calculation_sheet.xlsx`（#10）：**脱敏的问卷式计算表**，第三种输入版式的测试和演示用（173 条活动、6 个阶段、4 条链）。
+- 底稿是计算表里的文献型合同（来源是招标文件，不是真实客户）：保留表头、阶段、过程、活动名、输入 / 输出 / 中间流、块的结构和单位
+- **所有数量都是虚构的**（同上的随机系数；中间流的 1 是结构，不变）；说明列只保留带算好数量的行（系统靠它们认 Total、给多条 flow 起名），公司名换成 [company]，其余行写 “Conversion factor”；不带公司 / 合同信息、来源链接、备注和专家选的因子
+- 重新生成：`uv run scripts/make_demo_calculation_sheet.py "<计算表>.xlsx" --sheet <表名>`；脚本读回来核对结构和底稿一致、数量全部换掉、没有公司名
 
 ## 数据安全规则
 

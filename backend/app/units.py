@@ -49,6 +49,8 @@ STANDARD_UNITS = (
     "USD",
     "SGD",
     "scan",
+    "piece of mask",  # 专家的文献因子（口罩、手套按只计）
+    "piece of glove",
 )
 
 # 其他写法 → 标准写法（键不分大小写，见 _key）
@@ -87,6 +89,7 @@ _ALIASES: dict[str, StdUnit] = {
     "tonne*km": StdUnit("metric ton*km"),
     "tonne-km": StdUnit("metric ton*km"),
     "ton*km": StdUnit("metric ton*km"),
+    "metric ton-km": StdUnit("metric ton*km"),  # 计算表的写法（#10）
     # 时间
     "h": StdUnit("hour"),
     "hr": StdUnit("hour"),
@@ -103,6 +106,10 @@ _ALIASES: dict[str, StdUnit] = {
     "no.": StdUnit("unit"),
     "nos": StdUnit("unit"),
     "scans": StdUnit("scan"),
+    "pieces of mask": StdUnit("piece of mask"),
+    "pieces of masks": StdUnit("piece of mask"),
+    "pieces of glove": StdUnit("piece of glove"),
+    "pieces of gloves": StdUnit("piece of glove"),
     # 面积
     "m^2": StdUnit("m2"),
     "m²": StdUnit("m2"),
