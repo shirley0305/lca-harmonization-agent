@@ -186,7 +186,7 @@ uv run scripts/evaluate_matching.py                                # 全部 362 
 - **Accept**：接受预填的因子（Agent 说没有合适因子时按钮是 **Confirm none**）；**Undo** 撤销，回到待审
 - **Change**：换 Top-3 里的另一个、搜索因子库（每个词都要出现在因子名里，也可以输编号；所有地区版本都列出），或标“没有合适因子”
 - 勾选多行 → 底部 **Confirm selected** 一起接受（已审核的、没有建议的跳过）
-- **单位换算**（Unit 列，FR-07）：活动和因子单位相同直接用；同一种量（kWh ↔ MJ、kg ↔ metric ton、l ↔ m3、m ↔ km、m2 ↔ ha）按单位定义自动换算；不同的量（升柴油 → MJ 要热值、m3 水 → kg 要密度）不能猜，点 **Add conversion** 填“1 l = ? MJ”和来源 / 假设（必填）。缺换算的行一直标橙色（已审核的也是），因为算不出结果
+- **单位换算**（Unit 列，FR-07）：活动和因子单位相同直接用；同一种量（kWh ↔ MJ、kg ↔ metric ton、l ↔ m3、m ↔ km、m2 ↔ ha；因子按 Wh、g 等非标准写法给值时也一样）按单位定义自动换算；不同的量（升柴油 → MJ 要热值、m3 水 → kg 要密度）不能猜，点 **Add conversion** 填“1 l = ? MJ”和来源 / 假设（必填）。缺换算的行一直标橙色（已审核的也是），因为算不出结果
 - 页面底部 **Audit log**：每个决定（和类别的手动修改）一条记录：前后的因子、当时 Agent 的 Top-3、谁、什么时间。登录功能做好之前，“谁”都记为 researcher
 
 接口：`PATCH /api/v1/mappings/{id}`（`{"action": "accept" | "choose" | "no_suitable" | "reopen", "factor_id"}`）、`POST /api/v1/datapoints/{id}/mappings/confirm`、`GET /api/v1/factors?q=`、`GET /api/v1/datapoints/{id}/audit-log`、`GET /api/v1/datapoints/{id}/mappings?sort=attention`、`PUT / DELETE /api/v1/mappings/{id}/conversion`（`{"factor", "source"}`）。改动和它的审计日志在同一个数据库事务里保存，不会出现“改了却没记录”。
@@ -224,6 +224,22 @@ LCA 第 ④ 步，显示在结果页总量下面：`GET /api/v1/datapoints/{id}/
 - **Change History**：审计日志的每一条改动（前 → 后、谁、什么时间）
 - **还有没审核的行**：返回 409 `unreviewed_rows`（带条数 `unreviewed`），页面先问“仍要导出吗”；确认后 `allow_open=true` 照样导出，这些行标 **NOT REVIEWED**（Excel 里浅黄色底）
 - 数值都来自 `app/lcia.py` 和 `app/interpretation.py`，导出不重新计算；Excel 里存完整数值，只是显示时最多 4 位小数
+
+### 端到端核对（Issue #20，NFR-15）
+
+用专家**自己选的因子**把真实合同走一遍系统（抽取 → 导入 → 已接受的映射 → M4 计算 → M6 解读），和专家 Matrix 的结果比。因子用专家的，差异就只来自系统的抽取、单位换算、计算和汇总，不混入 Agent 选因子的误差（那个由 `evaluate_matching.py` 评估）。
+
+```bash
+uv run scripts/evaluate_end_to_end.py                       # 资料/导师Matrix全集 里所有 Matrix
+uv run scripts/evaluate_end_to_end.py "<某个 Matrix>.xlsx"   # 只跑一个
+uv run scripts/evaluate_end_to_end.py --categories system   # 类别用系统的 LLM 分类（默认用专家标的类别）
+```
+
+- 比三层：每功能单位 GWP 总量 vs 专家的矩阵结果（ISO 表 “Matrix G = B*s” 的 GWP100 行之和，目标 1% 以内）；阶段 × Tier 1 / Tier 2 vs Hotspot sheet；每条 flow 每个阶段 vs Hotspot sheet 的逐条表
+- 每条超过 1% 的差异写明最可能的原因：没导入、专家没给因子、因子不在库里、数量不同、因子库的值和专家用的不同、单位换算、文件里符号写反（专家矩阵减掉、系统按正数算），找不到原因的标 unexplained
+- 专家数据只在本地：只读 `资料/` 里的原始文件，报告写到 `data/private/e2e/`（`end_to_end_report.md` + 逐条 `end_to_end_flows.csv`，不进 Git），临时数据库跑完即删，不碰 `data/app.db`
+- 没有 Hotspot sheet 的专业服务 Matrix（活动清单版式、按人日分摊）和专家结果为 0 的文件跳过并写明原因
+- 测试（`backend/tests/test_end_to_end_check.py`）用现场生成的虚构小 Matrix 检查一致、因子值不同、符号写反三种情况
 
 ### 数据库
 
