@@ -9,7 +9,7 @@ import {
   type ResultFlow,
   type Results,
 } from './api'
-import { formatNumber, MISSING_TEXT } from './format'
+import { formatNumber, MISSING_TEXT, SHORT_NAMES } from './format'
 import ExportButtons from './ExportButtons'
 import InterpretationPanel, { type FixStep } from './InterpretationPanel'
 
@@ -17,12 +17,6 @@ import InterpretationPanel, { type FixStep } from './InterpretationPanel'
 // 总量下面是 ④ 解读（M6，#19）：热点、贡献最大的 flow、完整性（见 InterpretationPanel）。
 // 算不出的 flow 不当 0：显示原因，并在覆盖率里说明有几条没算进去。
 
-// 指标切换用的短名字（完整名字在下面的标题里）；其他指标用自己的名字
-const SHORT_NAMES: Record<string, string> = {
-  gwp100: 'GWP100',
-  ced_total: 'CED',
-  recipe_h_water_use: 'Water use',
-}
 // 指标多于这个数时改用下拉框，避免一排按钮超出页面
 const MAX_TABS = 4
 

@@ -595,3 +595,34 @@ export async function downloadExport(
   const match = /filename="([^"]+)"/.exec(response.headers.get('Content-Disposition') ?? '')
   return { blob: await response.blob(), filename: match?.[1] ?? `lca_export.${format}` }
 }
+
+// ---- Dashboard（M7，FR-32）：GET /dashboard ----
+
+export type NextStep = 'goal_scope' | 'upload' | 'match' | 'review' | 'results'
+
+export interface DashboardRow {
+  project_id: number
+  project_name: string
+  datapoint_id: number
+  datapoint_name: string
+  goal_scope_complete: boolean
+  functional_unit: string | null
+  files: number
+  activities: number
+  matched: number // 有映射
+  reviewed: number // approved + rejected
+  to_review: number // suggested
+  headline: {
+    code: string
+    name: string
+    unit: string
+    per_fu: number
+    reference_unit: string | null
+    flows: number
+    counted: number
+  } | null
+  next_step: NextStep
+}
+
+export const getDashboard = () => requestJson<DashboardRow[]>('/api/v1/dashboard')
+
