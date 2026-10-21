@@ -2,6 +2,9 @@
 # 构建上下文是项目根目录（见 docker-compose.yml），所以下面的路径都相对于根目录
 FROM python:3.12-slim
 
+# 同前端：构建时装上 Debian 已发布的安全修复，再删掉包索引（镜像不变大）
+RUN apt-get update && apt-get upgrade -y && rm -rf /var/lib/apt/lists/*
+
 # uv：从官方镜像里复制一个固定版本的 uv 可执行文件
 COPY --from=ghcr.io/astral-sh/uv:0.12.19 /uv /usr/local/bin/uv
 

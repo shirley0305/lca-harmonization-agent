@@ -9,5 +9,8 @@ COPY . .
 RUN npm run build
 
 FROM nginx:1.28-alpine
+# 基础镜像发布后，Alpine 又出了安全修复（Trivy 10/21 报出 nginx、musl、pcre2、zlib 等有修复版的高危漏洞）
+# → 构建时把系统包升级到最新修复版；--no-cache：不留下包索引，镜像不变大
+RUN apk upgrade --no-cache
 COPY nginx.conf /etc/nginx/conf.d/default.conf
 COPY --from=build /app/dist /usr/share/nginx/html
