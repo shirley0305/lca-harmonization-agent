@@ -24,7 +24,7 @@ from openpyxl.utils import get_column_letter
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.api.mappings import _latest_suggestions, audit_log, conversion_for
+from app.api.mappings import audit_log, conversion_for, latest_suggestions
 from app.interpretation import interpret, tier1_of
 from app.lcia import LciaResult, calculate
 from app.models import (
@@ -94,7 +94,7 @@ def build_export(session: Session, dp: Datapoint) -> dict[str, Any]:
     codes = [c.category.code for c in result.categories]
     flows = result.flows
     mappings = _mappings(session, [f.activity.id for f in flows])
-    suggestions = _latest_suggestions(session, list(mappings.values()))
+    suggestions = latest_suggestions(session, list(mappings.values()))
     factor_ids = {s.factor_id for ss in suggestions.values() for s in ss}
     factors = {
         f.id: f

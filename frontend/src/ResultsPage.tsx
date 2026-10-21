@@ -12,9 +12,11 @@ import {
 import { formatNumber, MISSING_TEXT, SHORT_NAMES } from './format'
 import ExportButtons from './ExportButtons'
 import InterpretationPanel, { type FixStep } from './InterpretationPanel'
+import SensitivityPanel from './SensitivityPanel'
 
 // ③ 结果页（M4，#11）：选一个影响指标 → 每功能单位的总量、覆盖率、按 阶段 → 过程 → flow 分组的清单。
-// 总量下面是 ④ 解读（M6，#19）：热点、贡献最大的 flow、完整性（见 InterpretationPanel）。
+// 总量下面是 ④ 解读（M6，#19）：热点、贡献最大的 flow、完整性（见 InterpretationPanel）；
+// 再下面是敏感性分析（S5）：换成 Agent 的其他建议，总量变多少（见 SensitivityPanel）。
 // 算不出的 flow 不当 0：显示原因，并在覆盖率里说明有几条没算进去。
 
 // 指标多于这个数时改用下拉框，避免一排按钮超出页面
@@ -218,6 +220,12 @@ export default function ResultsPage({ datapoint, onOpenFlow }: Props) {
         category={category.code}
         shortName={SHORT_NAMES[category.code] ?? category.name}
         onOpenFlow={onOpenFlow}
+      />
+
+      <SensitivityPanel
+        datapointId={results.datapoint_id}
+        category={category.code}
+        shortName={SHORT_NAMES[category.code] ?? category.name}
       />
 
       <div style={{ margin: '28px 0 8px', paddingTop: 16, borderTop: '1px solid #e5e5e5' }}>

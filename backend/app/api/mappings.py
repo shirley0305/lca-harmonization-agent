@@ -117,7 +117,7 @@ def _utc(value: datetime | None) -> datetime | None:
     return value.replace(tzinfo=UTC)
 
 
-def _latest_suggestions(
+def latest_suggestions(
     session: Session, mappings: list[EfMapping]
 ) -> dict[int, list[MappingSuggestion]]:
     """每个映射最近一次运行的 Top-3（以前运行的建议留着做记录，不显示）。"""
@@ -177,7 +177,7 @@ def conversion_for(
 def _rows(session: Session, mappings: list[EfMapping]) -> list[MappingOut]:
     if not mappings:
         return []
-    latest = _latest_suggestions(session, mappings)
+    latest = latest_suggestions(session, mappings)
     flagged = set(
         session.scalars(
             select(QualityFlag.activity_id).where(
@@ -322,7 +322,7 @@ def _decide(
 ) -> None:
     """改一行并写审计日志（不 commit）。调用前已检查过操作是否可行。"""
     before = _snapshot(m, session)
-    suggestions = _latest_suggestions(session, [m])[m.id]
+    suggestions = latest_suggestions(session, [m])[m.id]
     agent_first = next((s.factor_id for s in suggestions if s.rank == 1), None)
     if action == "reopen":
         m.status = MappingStatus.SUGGESTED
