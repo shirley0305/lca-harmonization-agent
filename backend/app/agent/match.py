@@ -7,13 +7,19 @@
   排序 prompt 沿用 PoC，加了“没有合适因子就返回空列表”（Issue #8 ③）；
   10/19 又加了“可以用相近的代用品 / 主要材料”（专家常这样选，例如拖把杆按不锈钢算）
 - 查询扩展 10/19 改版：除了活动本身，还要主要材料、代用产品、货运车型（漏检分析：漏掉的多数是这三类）
+- 排序 10/21 改版（提高 Top-1）：候选行加上来源和 about（文献 / SEFR 因子代表什么产品——它们的名字常是论文标题，
+  LLM 只看名字认不出 "Operating Margin Grid + …" 就是新加坡电网）；system prompt 写明新加坡 LCA 的通行做法：
+  用电用新加坡电网因子、一般废弃物按新加坡焚烧、通用产品优先用通用数据集而不是某个品牌型号的研究、
+  清洁化学品用 cleaning consumables、服务公司没写车型的货运按轻型商用车。
+  第一版的废弃物规则说得太宽（报废车辆、电池、写明“回收”的也被改成焚烧，见 08 10/21）→ 加了例外；包车按 coach
+  依据：10/19 全量评估里进了 Top-3 却没排第 1 的 78 条，约 6 成属于这几类
 """
 
 import json
 import re
 from dataclasses import dataclass, field
 
-from app.agent.retrieve import Candidate
+from app.agent.retrieve import ECOINVENT, Candidate
 
 EXPAND_BATCH = 20
 MAX_QUERIES = 6
@@ -38,7 +44,22 @@ choose emission factors (EF) for activity data of a Singapore service company.
 Rules:
 - Only choose from the CANDIDATES list. Never invent an id.
 - Return up to 3 candidates, rank 1 = best.
-- Prefer Singapore-specific factors (SEFR or literature, geo=SG) when they fit; otherwise use the best ecoinvent match.
+- Prefer Singapore-specific factors (SEFR or literature, geo=SG) when they describe the same thing; otherwise use the best ecoinvent match.
+  Each candidate shows its source and, for local factors, "about" = what the factor represents (their names are often study titles).
+- Singapore practice that LCA practitioners follow:
+  * Electricity used in Singapore (any device or machine): the Singapore grid factor (SEFR or literature grid, geo=SG), \
+not an ecoinvent electricity dataset.
+  * Waste generated in Singapore, including end-of-life office equipment and e-waste: general waste in Singapore \
+is incinerated, so use the Singapore incineration factor for other / municipal waste (a material-specific one \
+such as paper only when the waste item itself is that material, like a notebook), not an ecoinvent dismantling \
+or mechanical-treatment dataset. Exceptions: \
+if the activity says the waste is recycled, use a recycling or waste-material dataset, never incineration; \
+end-of-life vehicles, e-bikes and batteries use their dedicated ecoinvent treatment dataset when one is a candidate.
+  * A generic product type (laptop, desktop, phone, two-way radio): prefer the generic market dataset or a generic proxy; \
+use a study of one brand or model only when the activity names that product or nothing generic fits.
+  * Cleaning chemicals (detergent, bleach, soap, wax, disinfectant): the "cleaning consumables" dataset.
+  * Freight in tonne-km by a service company with no vehicle size given: light commercial vehicle.
+  * A private chartered bus or van is a coach, not a public bus.
 - Consider technology, geography and unit. Set unit_conversion_needed=true if units differ.
 - confidence is 0-1.
 - When no candidate is the item itself, a close proxy is acceptable, as LCA practitioners do: a similar product, \
@@ -85,14 +106,21 @@ def parse_expansions(answer: dict, items: list[MatchItem]) -> dict[int, list[str
 
 
 def rank_prompt(item: MatchItem, candidates: list[Candidate]) -> str:
-    lines = "\n".join(
-        f"C{n:02d} | {c.name} | unit={c.unit} | geo={c.geography}"
-        for n, c in enumerate(candidates, start=1)
-    )
+    lines = "\n".join(_candidate_line(n, c) for n, c in enumerate(candidates, start=1))
     return (
         f"ACTIVITY\n  name: {item.name}\n  unit: {item.unit}\n  direction: {item.flow_type or 'n/a'}\n"
-        f"\nCANDIDATES (id | name | unit | geography)\n{lines}"
+        f"\nCANDIDATES (id | name | unit | geography | source | about)\n{lines}"
     )
+
+
+def _candidate_line(n: int, c: Candidate) -> str:
+    """一行候选。ecoinvent 的名字本身就说明了产品，不加 about；本地因子加上 reference_product。"""
+    line = (
+        f"C{n:02d} | {c.name} | unit={c.unit} | geo={c.geography} | source={c.source}"
+    )
+    if c.source != ECOINVENT and c.reference_product:
+        line += f" | about: {c.reference_product}"
+    return line
 
 
 @dataclass(frozen=True)
