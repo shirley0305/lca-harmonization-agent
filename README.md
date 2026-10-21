@@ -347,9 +347,21 @@ DATABASE_URL=postgresql+psycopg://lca:lca@localhost:5432/lca uv run scripts/impo
 ## 持续集成（CI）
 
 每次推送到 main 或提 Pull Request，GitHub Actions 会自动运行（`.github/workflows/ci.yml`），结果显示在 PR 页面的 Checks 里：
-- 后端：ruff lint + 格式检查（`backend/`）+ pytest
-- 前端：oxlint + vitest + 构建
-- Docker：构建三个镜像、启动整个系统，访问 http://localhost:8080/api/v1/health 做冒烟测试
+- 后端：ruff lint + 格式检查（`backend/`）+ pytest + **测试覆盖率**（只算 `backend/app`，低于 70% 失败；10/21 为 97%）
+- 前端：oxlint + vitest + **测试覆盖率**（行覆盖率低于 70% 失败；10/21 约 91%）+ 构建
+- **安全扫描**：pip-audit（Python 依赖的已知漏洞，按 uv.lock 导出的部署依赖）、Bandit（Python 代码里的常见不安全写法）、npm audit（前端依赖，高危及以上失败）
+- Docker：构建三个镜像、启动整个系统，访问 http://localhost:8080/api/v1/health 做冒烟测试；再用 **Trivy** 扫后端和前端镜像（已有修复版的高危漏洞才算失败）和仓库里误提交的密钥
+
+漏洞库每天更新：代码没改，某天安全扫描也可能突然失败——说明某个依赖新公布了漏洞，按提示升级那个包即可（如 `uv lock --upgrade-package <包名>`）。
+
+本机跑同样的检查：
+```bash
+uv run pytest --cov --cov-report=term-missing          # 后端测试 + 覆盖率（列出没测到的行）
+cd frontend && npm run coverage && cd ..                # 前端测试 + 覆盖率
+uv export --no-dev --no-emit-project --format requirements-txt -o /tmp/req.txt && uvx --from pip-audit==2.10.1 pip-audit -r /tmp/req.txt --disable-pip
+uvx bandit==1.9.4 -r backend/app
+cd frontend && npm audit --audit-level=high && cd ..
+```
 
 ## PoC 第二步：真实数据评估（Week 4，已完成）
 

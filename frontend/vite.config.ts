@@ -15,5 +15,14 @@ export default defineConfig({
   test: {
     environment: 'jsdom', // 在模拟的浏览器环境里跑测试
     setupFiles: './src/setupTests.ts',
+    // 测试覆盖率（npm run coverage）：只算 src/ 里的系统代码，不算测试文件和测试工具
+    coverage: {
+      provider: 'v8',
+      include: ['src/**/*.{ts,tsx}'],
+      exclude: ['src/**/*.test.{ts,tsx}', 'src/setupTests.ts', 'src/testUtils.ts', 'src/main.tsx'],
+      reporter: ['text-summary', 'text'],
+      // 需求规格 NFR-12：≥ 70%；低于它命令失败（10/21 实测行覆盖率约 91%）
+      thresholds: { lines: 70 },
+    },
   },
 })

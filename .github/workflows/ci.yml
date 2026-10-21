@@ -1,5 +1,5 @@
 # CI：每次推送到 main、或提 / 更新 Pull Request 时，GitHub 自动运行下面的检查
-# 三个 job（backend、frontend、docker）同时在三台电脑上跑，互不影响
+# 四个 job（backend、frontend、security、docker）同时在四台电脑上跑，互不影响
 name: CI
 
 on:
@@ -29,9 +29,9 @@ jobs:
           uv run ruff check backend
           uv run ruff format --check backend
 
-      # 5. 运行全部后端测试
-      - name: Test
-        run: uv run pytest -v
+      # 5. 运行全部后端测试，同时统计覆盖率（设置在 pyproject.toml：只算 backend/app，低于 70% 失败）
+      - name: Test + coverage
+        run: uv run pytest -v --cov --cov-report=term-missing
 
   frontend:
     name: Frontend lint + tests + build
@@ -55,12 +55,42 @@ jobs:
       - name: Lint
         run: npm run lint
 
-      - name: Test
-        run: npm test
+      # 测试 + 覆盖率（设置在 vite.config.ts：行覆盖率低于 70% 失败）
+      - name: Test + coverage
+        run: npm run coverage
 
       # 类型检查（tsc）+ 打包，确认能成功构建出上线用的文件
       - name: Build
         run: npm run build
+
+  # 安全扫描（需求规格 NFR-08、NFR-09）：依赖包有没有已知漏洞、代码里有没有常见的不安全写法
+  # 发现高危问题就失败；漏洞库每天更新，所以代码没改也可能某天突然报出新问题——这正是要它提醒的
+  security:
+    name: Security scans
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v9.0.0
+
+      # Python 依赖：按 uv.lock 导出部署用的依赖清单（不含开发工具），查已知漏洞（PyPI 漏洞库 / OSV）
+      - name: pip-audit (Python dependencies)
+        run: |
+          uv export --no-dev --no-emit-project --format requirements-txt -o requirements-audit.txt
+          uvx --from pip-audit==2.10.1 pip-audit -r requirements-audit.txt --disable-pip
+
+      # Python 代码：Bandit 找常见的不安全写法（如 SQL 拼字符串、硬编码密码、eval）
+      - name: Bandit (Python code)
+        run: uvx bandit==1.9.4 -r backend/app
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      # 前端依赖：按 package-lock.json 查已知漏洞，高危及以上才失败
+      - name: npm audit (frontend dependencies)
+        working-directory: frontend
+        run: npm audit --audit-level=high
 
   docker:
     name: Docker build + smoke test
@@ -76,6 +106,16 @@ jobs:
       # 冒烟测试：浏览器访问的入口是前端（nginx），请求经 nginx 转给后端，后端连数据库
       - name: Smoke test
         run: curl --fail --silent --show-error http://localhost:8080/api/v1/health
+
+      # 容器扫描（NFR-09）：Trivy 查镜像里的系统包和依赖有没有已修复的高危漏洞；再查仓库里有没有误提交的密钥（NFR-08）
+      # --ignore-unfixed：上游还没出修复版的漏洞不算失败（我们也没法修）
+      - name: Trivy (images and secrets)
+        run: |
+          for image in $(docker compose config --images | grep -v postgres); do
+            docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:0.65.0 \
+              image --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 "$image"
+          done
+          docker run --rm -v "$PWD:/repo" aquasec/trivy:0.65.0 fs --scanners secret --exit-code 1 /repo
 
       - name: Show logs on failure
         if: failure()
