@@ -23,6 +23,7 @@ from app.api import (
     projects,
     results,
     runs,
+    sensitivity,
 )
 from app.api.errors import validation_error_handler
 from app.db import SessionLocal
@@ -50,6 +51,7 @@ app.include_router(mappings.router)
 app.include_router(factors.router)
 app.include_router(results.router)
 app.include_router(interpretation.router)
+app.include_router(sensitivity.router)
 app.include_router(export.router)
 app.include_router(dashboard.router)
 

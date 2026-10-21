@@ -57,7 +57,7 @@ const RESULTS: Results = {
   warnings: ['matrix.xlsx: the file converts one service into 2500 functional units'],
 }
 
-// 解读面板（#19）另有测试；这里只给一个最小的回答，免得报错
+// 解读面板（#19）、敏感性面板（S5）另有测试；这里只给最小的回答，免得报错
 const emptyHotspot = { stages: ['Operations'], categories: [], cells: [] }
 const interpretation = (category: string) => ({
   datapoint_id: 3, category, unit: '', total: 0, tier1: emptyHotspot, tier2: emptyHotspot,
@@ -66,6 +66,9 @@ const interpretation = (category: string) => ({
 const INTERPRETATION = {
   'GET /api/v1/datapoints/3/interpretation?category=gwp100': interpretation('gwp100'),
   'GET /api/v1/datapoints/3/interpretation?category=ced_total': interpretation('ced_total'),
+  // 敏感性面板（S5）另有测试
+  'GET /api/v1/datapoints/3/sensitivity?category=gwp100': { datapoint_id: 3, category: 'gwp100', categories: [], flows: [] },
+  'GET /api/v1/datapoints/3/sensitivity?category=ced_total': { datapoint_id: 3, category: 'ced_total', categories: [], flows: [] },
 }
 
 afterEach(() => {

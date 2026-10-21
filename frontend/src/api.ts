@@ -626,3 +626,56 @@ export interface DashboardRow {
 
 export const getDashboard = () => requestJson<DashboardRow[]>('/api/v1/dashboard')
 
+
+// ---- 敏感性分析（S5，FR-31）：GET /api/v1/datapoints/{id}/sensitivity[/{activity_id}] ----
+
+export interface SensitivityResult {
+  flow_value: number | null // 每功能单位
+  total: number | null // 用这个因子时的总量（每功能单位）
+  change: number | null // 相对现在总量的变化，0.1 = +10%
+  missing: MissingReason | null // 算不出的原因
+}
+
+export interface SensitivityOption {
+  factor: Factor
+  current: boolean // 研究员现在选的
+  rank: number | null // Agent 给的名次；研究员自己选的为 null
+  confidence: number | null
+  conversion: number | null
+  results: Record<string, SensitivityResult> // 指标代码 → 结果
+}
+
+export interface SensitivityCategory {
+  code: string
+  name: string
+  unit: string
+  total: number // 现在的总量（每功能单位）
+}
+
+export interface FlowSensitivity {
+  activity_id: number
+  name: string
+  stage: string
+  quantity: number | null
+  unit: string | null
+  counted: boolean
+  swing: Record<string, number> // 指标代码 → 换因子后总量最大变化（绝对值）
+  options: SensitivityOption[]
+}
+
+export interface Sensitivity {
+  datapoint_id: number
+  category: string
+  categories: SensitivityCategory[]
+  flows: FlowSensitivity[]
+}
+
+export const getSensitivity = (datapointId: number, category: string) =>
+  requestJson<Sensitivity>(
+    `/api/v1/datapoints/${datapointId}/sensitivity?category=${encodeURIComponent(category)}`,
+  )
+
+export const getFlowSensitivity = (datapointId: number, activityId: number) =>
+  requestJson<FlowSensitivity & { categories: SensitivityCategory[] }>(
+    `/api/v1/datapoints/${datapointId}/sensitivity/${activityId}`,
+  )

@@ -236,6 +236,15 @@ LCA 第 ④ 步，显示在结果页总量下面：`GET /api/v1/datapoints/{id}/
 - **完整性**：每个指标的覆盖率；没算进结果的 flow 按原因列出（没匹配 / 未审核 / 没有合适因子 / 缺单位换算 / 没有数量 / 因子没有这个指标的值）。点 flow 名字跳过去处理：没匹配的去导入页跑匹配，其余去审核页并定位、高亮那一行
 - 只用已经算出来的值（`app/lcia.py`），不重新计算
 
+### 敏感性分析（S5，FR-31）
+
+结果页“解读”下面：**如果某条 flow 不用现在的因子、改用 Agent 的第 2 / 第 3 个建议，总量会变多少？**
+变化大的 flow 值得多核对一下，变化小的可以放心接受——这是因子匹配 Agent（第 ③ 步）和结果解读（第 ④ 步）的结合点。
+- `GET /api/v1/datapoints/{id}/sensitivity?category=gwp100&top=10`：已算进结果的 flow 里，换成其他建议后总量变化最大的 N 条
+- `GET /api/v1/datapoints/{id}/sensitivity/{activity_id}`：一条 flow 的每个候选在每个指标下的 flow 影响、总量和变化（页面上点 flow 名字打开）
+- 计算在 `backend/app/sensitivity.py`：换成某个候选后的总量 = 现在的总量 − 这条 flow 现在的影响 + 换成候选后的影响（其余 flow 不变，用和结果页同一套数量、单位换算、因子值）；
+  单位对不上又没有换算、因子在该指标下没有值时写明原因，不当 0。只是“假如”，不改数据库；要换因子还是去审核页
+
 ### 导出（Issue #12，M5）
 
 结果页右上角 **Export: Excel / JSON**：`GET /api/v1/datapoints/{id}/export?format=xlsx|json&allow_open=false`。每个 datapoint 一个 Excel，JSON 是同样的内容。
