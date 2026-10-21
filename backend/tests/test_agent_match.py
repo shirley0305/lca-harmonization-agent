@@ -54,6 +54,39 @@ def test_rank_prompt_numbers_candidates_and_has_no_codes():
     assert "E00010" not in text and "direction: input" in text
 
 
+def test_rank_prompt_shows_source_and_what_local_factors_are_about():
+    cands = [
+        *CANDS,
+        Candidate(13, "L001", "Operating Margin Grid + Upstream", "kWh", "SG", "Literature",
+                  "electricity, grid, Singapore"),
+        Candidate(14, "E00014", "market for electricity, low voltage", "kWh", "SG", "ecoinvent",
+                  "electricity, low voltage"),
+    ]  # fmt: skip
+    text = rank_prompt(ITEMS[0], cands)
+    assert (
+        "C04 | Operating Margin Grid + Upstream | unit=kWh | geo=SG | source=Literature | about: electricity, grid, Singapore"
+        in text
+    )
+    # ecoinvent 的名字已经说明产品，不重复 about
+    assert (
+        "C05 | market for electricity, low voltage | unit=kWh | geo=SG | source=ecoinvent\n"
+        in text + "\n"
+    )
+    assert "about: electricity, low voltage" not in text
+
+
+def test_rank_system_prompt_states_singapore_practice():
+    from app.agent.match import RANK_PROMPT
+
+    for phrase in (
+        "Singapore grid factor",
+        "incinerated",
+        "cleaning consumables",
+        "light commercial vehicle",
+    ):
+        assert phrase in RANK_PROMPT
+
+
 def test_parse_ranking_keeps_valid_ids_in_rank_order():
     answer = {
         "candidates": [
