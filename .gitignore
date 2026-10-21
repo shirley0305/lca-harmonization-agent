@@ -7,6 +7,11 @@ __pycache__/
 *.pyc
 .pytest_cache/
 
+# 测试覆盖率的临时文件
+.coverage
+coverage.xml
+frontend/coverage/
+
 # 运行输出
 outputs/
 

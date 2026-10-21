@@ -27,6 +27,7 @@ python-preference = "only-managed"
 dev = [
     "httpx>=0.28.1",       # FastAPI 的 TestClient 需要它，在测试里模拟发请求
     "pytest>=9.1.1",       # 测试框架（类似 JUnit）
+    "pytest-cov>=7",       # 测试覆盖率：跑测试时记下每一行代码有没有被执行到
     "ruff>=0.16.10",       # 代码规范检查 + 格式检查（lint）
 ]
 
@@ -34,6 +35,16 @@ dev = [
 # 后端代码在 backend/ 里：让测试能写 `from app.main import app`
 pythonpath = ["backend"]
 testpaths = ["backend/tests"]
+
+[tool.coverage.run]
+# 只统计系统代码（backend/app），不算测试文件本身
+source = ["backend/app"]
+
+[tool.coverage.report]
+# 需求规格 NFR-12：覆盖率 ≥ 70%；低于它 CI 失败（10/21 实测 97%）
+fail_under = 70
+show_missing = true
+skip_covered = true
 
 [tool.ruff]
 # 后端代码在 backend/ 里：告诉 ruff `app` 是本项目自己的包（影响 import 排序检查）
