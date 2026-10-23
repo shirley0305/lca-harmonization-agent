@@ -1,26 +1,7 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
-import {
-  Alert,
-  Button,
-  Collapse,
-  Drawer,
-  Empty,
-  Input,
-  InputNumber,
-  List,
-  Popover,
-  Segmented,
-  Space,
-  Table,
-  Tag,
-  Tooltip,
-  Typography,
-  message,
-} from 'antd'
-import type { TableColumnsType } from 'antd'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Alert, Button, Empty, Input, InputNumber, Popconfirm, Popover, Segmented, Space, Tooltip, Typography, message } from 'antd'
 import {
   confirmMappings,
-  getAuditLog,
   listActivities,
   listMappings,
   removeConversion,
@@ -29,89 +10,52 @@ import {
   setConversion,
   type Activity,
   type Attention,
-  type AuditEntry,
   type Datapoint,
   type Factor,
   type Mapping,
   type ReviewAction,
 } from './api'
-import { formatCell } from './format'
+import { categoryLabel, factorLine, formatAmount, formatCell, isRoutine, LOW_CONFIDENCE } from './format'
+import Icon from './Icon'
+import type { Go } from './pages'
+import Status, { type Tone } from './Status'
+import { C, FONT_DISPLAY } from './theme'
+import { Badge, CalmNote, Card, ContinueButton, FlowTypeBadge, Mono, PageHeader, SectionLabel } from './ui'
 
-// ③ 审核页（#9，Detailed Design 第 4 节第 2 页）：每条活动一行——活动 / Agent 选的因子（置信度、理由）/ 单位。
-// 需要注意的行（没给出建议、没有合适因子、置信度低、单位不同）浅橙色底、排在最前；
-// 常规的行勾选后一起确认；点 Change 可以换 Top-3 里的另一个、搜因子库、或标“没有合适因子”。
-// 每个操作后端都会写审计日志，页面底部可以查看。
-
-const LOW_CONFIDENCE = 0.9 // 和后端 app/api/mappings.py 一致
+// ③ 审核页（#9，Detailed Design 第 4 节第 2 页；10/23 照“舒适版”效果图）：左右两张卡片——
+// 左边活动清单（状态、置信度，需要注意的排最前）；右边选中那条：Agent 建议的因子（理由、置信度、单位换算）、
+// 接受 / 换一个 / 没有合适因子、Agent 的其他建议、搜索因子库。做完一条自动跳到下一条待审的。
+// 页头：进度、一键接受“置信度 ≥ 90% 且没有其他问题”的建议（批量确认，FR-11）、去结果页。
+// 每个操作后端都写审计日志（顶栏铃铛 → View all 可以看全部）。
 
 const ATTENTION_TEXT: Record<Attention, string> = {
-  no_suggestion: 'The request failed: choose a factor or run the matching again',
-  no_suitable_factor: 'The agent found no suitable factor: confirm it or search the library',
-  low_confidence: `Confidence below ${LOW_CONFIDENCE * 100}%: check the factor`,
-  unit_mismatch: 'The factor uses a different unit: add a conversion',
+  no_suggestion: 'The request failed: choose a factor below or run the matching again.',
+  no_suitable_factor: 'The agent found no suitable factor: confirm it or search the library.',
+  low_confidence: `Confidence is below ${LOW_CONFIDENCE * 100}%: check the factor before accepting.`,
+  unit_mismatch: 'The factor uses a different unit: add a conversion.',
 }
 
-const ACTION_TEXT: Record<string, string> = {
-  accept: 'Accepted',
-  batch_accept: 'Accepted (batch)',
-  choose: 'Chose a factor',
-  no_suitable: 'No suitable factor',
-  reopen: 'Reopened',
-  set_category: 'Changed category',
-  set_conversion: 'Set unit conversion',
-  remove_conversion: 'Removed conversion',
+// 左栏每条下面的一行短状态
+const ATTENTION_SHORT: Record<Attention, string> = {
+  no_suggestion: 'Request failed',
+  no_suitable_factor: 'No suitable factor',
+  low_confidence: 'Low confidence',
+  unit_mismatch: 'Unit differs',
 }
 
 const canAccept = (m: Mapping) => m.chosen !== null || m.no_suitable_factor
 const unitOf = (a?: Activity) => a?.std_unit ?? a?.unit ?? null
 const percent = (x: number) => `${Math.round(x * 100)}%`
 
-// 一个因子的简短说明：单位 · 地区 · 来源
-function factorMeta(f: Factor) {
-  return [f.unit, f.geography, f.source].filter(Boolean).join(' · ')
-}
-
-function StatusTag({ m }: { m: Mapping }) {
-  if (m.status === 'approved') return <Tag color="green">Approved</Tag>
-  if (m.status === 'rejected') return <Tag color="default">No factor</Tag>
-  return <Tag color="blue">To review</Tag>
-}
-
-function FactorCell({ m }: { m: Mapping }) {
-  if (m.no_suggestion && !m.chosen) return <Tag color="red">No suggestion</Tag>
-  if (!m.chosen) return <Tag color="orange">No suitable factor</Tag>
-  const reason = m.suggestions.find((s) => s.factor.id === m.chosen?.id)?.reason
-  return (
-    <div style={{ minWidth: 0 }}>
-      <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-        <Typography.Text ellipsis={{ tooltip: m.chosen.name }} style={{ flex: '0 1 auto' }}>
-          {m.chosen.name}
-        </Typography.Text>
-        {m.confidence !== null && (
-          <Tag color={m.confidence < LOW_CONFIDENCE ? 'orange' : undefined} style={{ marginInlineEnd: 0 }}>
-            {percent(m.confidence)}
-          </Tag>
-        )}
-        {m.changed_from_agent && (
-          <Tooltip title="Different from the agent's first choice">
-            <Tag style={{ marginInlineEnd: 0 }}>Changed</Tag>
-          </Tooltip>
-        )}
-      </div>
-      <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-        {factorMeta(m.chosen)}
-      </Typography.Text>
-      {reason && (
-        <Typography.Paragraph
-          type="secondary"
-          style={{ fontSize: 12, margin: 0 }}
-          ellipsis={{ rows: 2, tooltip: reason }}
-        >
-          {reason}
-        </Typography.Paragraph>
-      )}
-    </div>
-  )
+function status(m: Mapping): { tone: Tone; text: string } {
+  if (m.status === 'approved') {
+    return m.attention.includes('unit_mismatch')
+      ? { tone: 'attention', text: 'Accepted · unit differs' }
+      : { tone: 'done', text: 'Accepted' }
+  }
+  if (m.status === 'rejected') return { tone: 'idle', text: 'No factor (confirmed)' }
+  if (m.attention.length > 0) return { tone: 'attention', text: m.attention.map((r) => ATTENTION_SHORT[r]).join(' · ') }
+  return { tone: 'idle', text: 'To review' }
 }
 
 // 研究员填换算：1 活动单位 = ? 因子单位，加上来源或假设（必填，导出时可追溯）
@@ -193,8 +137,8 @@ function ConversionEditor({
   )
 }
 
-// 单位列：单位相同 → 直接显示；同一种量 → 按定义自动换算；不同的量 → 研究员填的换算，或提示去填
-function UnitCell({
+// 单位换算一行：相同 → 1 kWh → 1 kWh；同一种量 → 按定义自动换算；不同的量 → 研究员填的换算，或提示去填
+function UnitRow({
   m,
   onSave,
   onRemove,
@@ -203,63 +147,120 @@ function UnitCell({
   onSave: (m: Mapping, factor: number, source: string) => Promise<boolean>
   onRemove: (m: Mapping) => Promise<boolean>
 }) {
-  if (!m.chosen) return <Typography.Text type="secondary">{m.unit ?? '—'}</Typography.Text>
-  if (m.unit === m.chosen.unit) return <span>{m.unit}</span>
+  if (!m.chosen) return null
+  const label = <span style={{ color: C.muted, fontSize: 13.5, minWidth: 110 }}>Unit conversion</span>
   const converted =
-    m.converted_quantity !== null ? (
-      <div>
-        <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-          = {formatCell(m.converted_quantity)} {m.chosen.unit}
-        </Typography.Text>
-      </div>
+    m.converted_quantity !== null && m.unit !== m.chosen.unit ? (
+      <span style={{ color: C.muted, fontSize: 13 }}>
+        = {formatCell(m.converted_quantity)} {m.chosen.unit}
+      </span>
     ) : null
-  if (m.conversion) {
+  let body: React.ReactNode
+  if (m.unit === m.chosen.unit) {
+    body = <Mono>{`1 ${m.unit} → 1 ${m.unit}`}</Mono>
+  } else if (m.conversion) {
     const c = m.conversion
-    return (
-      <div>
+    body = (
+      <>
         <Tooltip title={c.source}>
           <span>
-            {c.from_unit} → {c.to_unit} × {formatCell(c.factor)}
+            <Mono>{`1 ${c.from_unit} → ${formatCell(c.factor)} ${c.to_unit}`}</Mono>
           </span>
         </Tooltip>
         {converted}
         {c.automatic ? (
-          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-            by unit definition
-          </Typography.Text>
+          <span style={{ color: C.muted, fontSize: 13 }}>by unit definition</span>
         ) : (
           <ConversionEditor m={m} label="Edit conversion" onSave={onSave} onRemove={onRemove} />
         )}
-      </div>
+      </>
+    )
+  } else {
+    body = (
+      <>
+        <Status tone="attention" weight={500}>
+          {m.unit ?? '?'} → {m.chosen.unit}: add a conversion
+        </Status>
+        <ConversionEditor m={m} label="Add conversion" onSave={onSave} onRemove={onRemove} />
+      </>
     )
   }
   return (
-    <div>
-      <Tag color="orange">
-        {m.unit ?? '?'} → {m.chosen.unit}
-      </Tag>
-      <div>
-        <ConversionEditor m={m} label="Add conversion" onSave={onSave} onRemove={onRemove} />
-      </div>
+    <div
+      style={{
+        display: 'flex',
+        gap: 14,
+        alignItems: 'center',
+        flexWrap: 'wrap',
+        marginTop: 16,
+        paddingTop: 14,
+        borderTop: `1px solid ${C.lineSoft}`,
+      }}
+    >
+      {label}
+      {body}
     </div>
   )
 }
 
-// 改选因子的抽屉：Agent 的 Top-3、搜索因子库、“没有合适因子”
-function ChangeDrawer({
-  mapping,
-  activity,
-  onClose,
-  onAction,
+// 一行因子（其他建议、搜索结果）：编号、名字、说明、置信度、按钮
+function FactorRow({
+  factor,
+  rank,
+  confidence,
+  reason,
+  action,
 }: {
-  mapping: Mapping | null
-  activity?: Activity
-  onClose: () => void
-  onAction: (m: Mapping, action: ReviewAction, factor?: Factor) => Promise<void>
+  factor: Factor
+  rank?: number
+  confidence?: number
+  reason?: string
+  action: React.ReactNode
 }) {
+  return (
+    <div
+      role="listitem"
+      style={{ display: 'flex', gap: 16, alignItems: 'center', padding: '13px 0', borderBottom: `1px solid ${C.lineSoft}` }}
+    >
+      {rank !== undefined && <Badge kind="grey">#{rank}</Badge>}
+      <div style={{ flex: 1, minWidth: 0 }}>
+        <div style={{ fontWeight: 500 }}>{factor.name}</div>
+        <div style={{ color: C.muted, fontSize: 13 }}>
+          {factor.code} · {factorLine(factor)}
+        </div>
+        {reason && (
+          <div title={reason} style={{ color: C.muted, fontSize: 13, marginTop: 2, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+            {reason}
+          </div>
+        )}
+      </div>
+      {confidence !== undefined && <Mono muted>{percent(confidence)}</Mono>}
+      <div style={{ flex: 'none' }}>{action}</div>
+    </div>
+  )
+}
+
+// 右边卡片：一条活动的全部审核内容
+function Detail({
+  m,
+  activity,
+  busy,
+  onAction,
+  onSaveConversion,
+  onRemoveConversion,
+}: {
+  m: Mapping
+  activity?: Activity
+  busy: boolean
+  onAction: (m: Mapping, action: ReviewAction, factor?: Factor) => Promise<void>
+  onSaveConversion: (m: Mapping, factor: number, source: string) => Promise<boolean>
+  onRemoveConversion: (m: Mapping) => Promise<boolean>
+}) {
+  const [searchOpen, setSearchOpen] = useState(false)
   const [results, setResults] = useState<Factor[] | null>(null)
   const [searching, setSearching] = useState(false)
   const [searchError, setSearchError] = useState<string | null>(null)
+  const searchRef = useRef<HTMLDivElement>(null)
 
   const search = async (q: string) => {
     if (!q.trim()) return
@@ -274,131 +275,164 @@ function ChangeDrawer({
     }
   }
 
-  const pickButton = (f: Factor) =>
-    mapping?.chosen?.id === f.id && mapping.status === 'approved' ? (
-      <Tag color="green">Current</Tag>
+  const chooseAnother = () => {
+    setSearchOpen(true)
+    setTimeout(() => searchRef.current?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' }), 0)
+  }
+
+  // 备选因子右边的按钮：已经是现在的选择就标 Current
+  const pick = (f: Factor) =>
+    m.chosen?.id === f.id ? (
+      <Status tone={m.status === 'approved' ? 'done' : 'idle'}>Current</Status>
     ) : (
-      <Button size="small" onClick={() => mapping && onAction(mapping, 'choose', f)}>
+      <Button size="small" disabled={busy} onClick={() => onAction(m, 'choose', f)}>
         Use this
       </Button>
     )
 
+  const reason = m.suggestions.find((s) => s.factor.id === m.chosen?.id)?.reason
+  const others = m.suggestions.filter((s) => s.factor.id !== m.chosen?.id)
+  const name = activity?.name ?? `Activity ${m.activity_id}`
+  const st = status(m)
+  const lowConfidence = m.confidence !== null && m.confidence < LOW_CONFIDENCE
+
   return (
-    <Drawer
-      open={mapping !== null}
-      onClose={onClose}
-      size={560}
-      title={activity?.name ?? 'Change factor'}
-      destroyOnHidden // 关掉再打开时搜索框和结果清空
-    >
-      {mapping && (
-        <Space orientation="vertical" size="large" style={{ width: '100%' }}>
-          <Typography.Text type="secondary">
-            {formatCell(activity?.std_quantity ?? activity?.quantity ?? null)} {unitOf(activity) ?? ''}
-            {activity?.stage ? ` · ${activity.stage}` : ''}
-          </Typography.Text>
-
-          <div>
-            <Typography.Title level={5}>Agent's suggestions</Typography.Title>
-            {mapping.suggestions.length === 0 ? (
-              <Typography.Text type="secondary">
-                {mapping.no_suggestion ? 'The request failed; no suggestions.' : 'No suitable factor among the candidates.'}
-              </Typography.Text>
-            ) : (
-              <List
-                size="small"
-                dataSource={mapping.suggestions}
-                renderItem={(s) => (
-                  <List.Item extra={pickButton(s.factor)}>
-                    <List.Item.Meta
-                      title={
-                        <span>
-                          {s.rank}. {s.factor.name} <Tag>{percent(s.confidence)}</Tag>
-                        </span>
-                      }
-                      description={
-                        <>
-                          <div>{factorMeta(s.factor)}</div>
-                          <div>{s.reason}</div>
-                        </>
-                      }
-                    />
-                  </List.Item>
-                )}
-              />
-            )}
+    <section aria-label={`Review of ${name}`}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 16, alignItems: 'flex-start' }}>
+        <div style={{ minWidth: 0 }}>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 10 }}>
+            <FlowTypeBadge type={activity?.flow_type ?? null} />
+            {activity?.stage && <Badge kind="grey">{activity.stage}</Badge>}
+            {activity?.category && <Badge kind="grey">{categoryLabel(activity.category)}</Badge>}
           </div>
-
-          <div>
-            <Typography.Title level={5}>Search the factor library</Typography.Title>
-            <Input.Search
-              placeholder="Words in the factor name, or a code such as S0299"
-              enterButton="Search"
-              loading={searching}
-              onSearch={search}
-              aria-label="Search the factor library"
-            />
-            {searchError && <Alert style={{ marginTop: 8 }} type="error" title={searchError} showIcon />}
-            {results !== null && (
-              <List
-                size="small"
-                style={{ marginTop: 8 }}
-                locale={{ emptyText: 'No factor contains all of these words.' }}
-                dataSource={results}
-                renderItem={(f) => (
-                  <List.Item extra={pickButton(f)}>
-                    <List.Item.Meta title={f.name} description={`${f.code} · ${factorMeta(f)}`} />
-                  </List.Item>
-                )}
-              />
-            )}
+          <h2 style={{ fontFamily: FONT_DISPLAY, fontSize: 24, fontWeight: 600, letterSpacing: -0.3, margin: 0, lineHeight: 1.25 }}>
+            {name}
+          </h2>
+          <div style={{ marginTop: 4 }}>
+            <Mono style={{ color: C.soft }}>{`${formatAmount(activity?.std_quantity ?? activity?.quantity ?? null)} ${unitOf(activity) ?? ''}`}</Mono>
           </div>
+        </div>
+        <Status tone={st.tone === 'idle' && m.status === 'suggested' ? 'attention' : st.tone}>
+          {m.status === 'suggested' ? 'To review' : st.text}
+        </Status>
+      </div>
 
-          <div>
-            <Typography.Title level={5}>None of these fits</Typography.Title>
-            <Button onClick={() => onAction(mapping, 'no_suitable')} disabled={mapping.status === 'rejected'}>
-              Mark as no suitable factor
-            </Button>
-          </div>
-        </Space>
+      {m.attention.length > 0 && (
+        <CalmNote style={{ marginTop: 18 }}>
+          {m.attention.map((r) => (
+            <div key={r}>{ATTENTION_TEXT[r]}</div>
+          ))}
+        </CalmNote>
       )}
-    </Drawer>
-  )
-}
 
-function changeText(e: AuditEntry) {
-  if (e.entity === 'activity') {
-    return `${e.before?.category ?? '—'} → ${e.after?.category ?? '—'}`
-  }
-  if (e.action === 'reopen') return 'Back to review'
-  const before = e.before?.chosen_factor as string | null
-  const after = (e.after?.chosen_factor as string | null) ?? 'No suitable factor'
-  return before && before !== after && e.action === 'choose' ? `${before} → ${after}` : after
-}
+      <SectionLabel style={{ marginTop: 22 }}>Suggested factor</SectionLabel>
+      {m.chosen ? (
+        <div style={{ borderRadius: 14, boxShadow: `inset 0 0 0 1px ${C.line}`, padding: '18px 20px' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 16 }}>
+            <div style={{ minWidth: 0 }}>
+              <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+                <Badge kind="ef">EF</Badge>
+                <span style={{ fontWeight: 600, fontSize: 16 }}>{m.chosen.name}</span>
+                {m.changed_from_agent && (
+                  <Tooltip title="Different from the agent's first choice">
+                    <span style={{ fontSize: 12, color: C.muted, borderBottom: `1px dotted ${C.muted}` }}>Changed</span>
+                  </Tooltip>
+                )}
+              </div>
+              <div style={{ color: C.muted, fontSize: 13.5, marginTop: 6 }}>
+                {m.chosen.code} · {factorLine(m.chosen)}
+              </div>
+            </div>
+            {m.confidence !== null && (
+              <div style={{ textAlign: 'right', flex: 'none' }}>
+                <Mono style={{ fontSize: 20, fontWeight: 600, color: C.ink }}>{percent(m.confidence)}</Mono>
+                <div style={{ color: lowConfidence ? C.amber : C.muted, fontSize: 12 }}>confidence</div>
+              </div>
+            )}
+          </div>
+          {reason && <p style={{ margin: '14px 0 0', color: C.soft, lineHeight: 1.6 }}>{reason}</p>}
+          <UnitRow m={m} onSave={onSaveConversion} onRemove={onRemoveConversion} />
+        </div>
+      ) : m.no_suggestion ? (
+        <Status tone="error">No suggestion</Status>
+      ) : (
+        <p style={{ color: C.soft, margin: 0 }}>The agent found no suitable factor among the candidates.</p>
+      )}
 
-function AuditLog({ datapointId, version }: { datapointId: number; version: number }) {
-  const [entries, setEntries] = useState<AuditEntry[] | null>(null)
-  useEffect(() => {
-    getAuditLog(datapointId)
-      .then(setEntries)
-      .catch(() => setEntries([]))
-  }, [datapointId, version])
-  return (
-    <Table<AuditEntry>
-      size="small"
-      rowKey="id"
-      loading={entries === null}
-      dataSource={entries ? [...entries].reverse() : []} // 最新的在上面
-      pagination={{ pageSize: 20, hideOnSinglePage: true }}
-      locale={{ emptyText: 'No decisions yet.' }}
-      columns={[
-        { title: 'Time', dataIndex: 'at', width: 170, render: (t: string) => new Date(t).toLocaleString() },
-        { title: 'Activity', dataIndex: 'activity', ellipsis: true },
-        { title: 'Action', dataIndex: 'action', width: 150, render: (a: string) => ACTION_TEXT[a] ?? a },
-        { title: 'Change', key: 'change', ellipsis: true, render: (_: unknown, e) => changeText(e) },
-        { title: 'By', dataIndex: 'actor', width: 100 },
-      ]}
-    />
+      <div style={{ display: 'flex', gap: 10, marginTop: 18, flexWrap: 'wrap' }}>
+        {m.status === 'suggested' ? (
+          <>
+            <Tooltip title={canAccept(m) ? undefined : 'Nothing to accept: choose a factor first'}>
+              <Button
+                type="primary"
+                disabled={!canAccept(m)}
+                loading={busy}
+                icon={<Icon name="check" size={17} stroke={2.2} />}
+                onClick={() => onAction(m, 'accept')}
+              >
+                {m.chosen || !canAccept(m) ? 'Accept' : 'Confirm no suitable factor'}
+              </Button>
+            </Tooltip>
+            <Button onClick={chooseAnother}>Choose another</Button>
+            {m.chosen && (
+              <Button type="text" disabled={busy} onClick={() => onAction(m, 'no_suitable')} style={{ color: C.soft }}>
+                No suitable factor
+              </Button>
+            )}
+          </>
+        ) : (
+          <>
+            <Button loading={busy} onClick={() => onAction(m, 'reopen')}>
+              Undo
+            </Button>
+            <Button onClick={chooseAnother}>Choose another</Button>
+            {m.status === 'approved' && (
+              <Button type="text" disabled={busy} onClick={() => onAction(m, 'no_suitable')} style={{ color: C.soft }}>
+                No suitable factor
+              </Button>
+            )}
+          </>
+        )}
+      </div>
+
+      {others.length > 0 && (
+        <>
+          <SectionLabel style={{ marginTop: 26, marginBottom: 2 }}>Other suggestions</SectionLabel>
+          <div role="list" aria-label="Other suggestions">
+            {others.map((s) => (
+              <FactorRow key={s.rank} factor={s.factor} rank={s.rank} confidence={s.confidence} reason={s.reason} action={pick(s.factor)} />
+            ))}
+          </div>
+        </>
+      )}
+
+      {searchOpen && (
+        <div ref={searchRef}>
+          <SectionLabel style={{ marginTop: 26 }}>Search the factor library</SectionLabel>
+          <Input.Search
+            autoFocus
+            placeholder="Words in the factor name, or a code such as S0299"
+            enterButton="Search"
+            loading={searching}
+            onSearch={search}
+            aria-label="Search the factor library"
+          />
+          {searchError && <Alert style={{ marginTop: 8 }} type="error" title={searchError} showIcon />}
+          {results !== null &&
+            (results.length === 0 ? (
+              <Typography.Paragraph type="secondary" style={{ marginTop: 8 }}>
+                No factor contains all of these words.
+              </Typography.Paragraph>
+            ) : (
+              <div role="list" aria-label="Search results" style={{ marginTop: 4 }}>
+                {results.map((f) => (
+                  <FactorRow key={f.id} factor={f} action={pick(f)} />
+                ))}
+              </div>
+            ))}
+        </div>
+      )}
+    </section>
   )
 }
 
@@ -406,23 +440,21 @@ type Filter = 'attention' | 'open' | 'all'
 
 interface Props {
   datapoint: Datapoint | null
-  focusActivityId?: number | null // 从结果页跳过来：定位并高亮这条活动
+  focusActivityId?: number | null // 从结果页跳过来：选中这条活动
+  onChanged?: () => void // 审核后通知 App（侧栏的待审数字）
+  go?: Go
 }
 
-const PAGE_SIZE = 50
-
-export default function ReviewPage({ datapoint, focusActivityId = null }: Props) {
+export default function ReviewPage({ datapoint, focusActivityId = null, onChanged, go }: Props) {
   const [activities, setActivities] = useState<Map<number, Activity>>(new Map())
   const [mappings, setMappings] = useState<Mapping[] | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [filter, setFilter] = useState<Filter>('all')
-  const [selected, setSelected] = useState<number[]>([])
-  const [page, setPage] = useState(1)
-  const [editing, setEditing] = useState<Mapping | null>(null)
+  const [selectedId, setSelectedId] = useState<number | null>(null) // 右栏显示的那条（映射 id）
   const [busy, setBusy] = useState<number | null>(null) // 正在保存的行
   const [confirming, setConfirming] = useState(false)
-  const [auditVersion, setAuditVersion] = useState(0) // 每次改动加 1 → 审计日志重新读
   const [toast, toastHolder] = message.useMessage()
+  const listRef = useRef<HTMLDivElement>(null)
   const id = datapoint?.id
 
   // 读活动和映射（需要注意的排在前面）；批量确认后也用它重新读
@@ -439,9 +471,9 @@ export default function ReviewPage({ datapoint, focusActivityId = null }: Props)
         if (!active) return
         setActivities(r.activities)
         setMappings(r.rows)
-        // 从结果页跳过来：直接翻到这条活动所在的那一页（筛选是 All，顺序和 rows 一致）
-        const index = r.rows.findIndex((m) => m.activity_id === focusActivityId)
-        if (index >= 0) setPage(Math.floor(index / PAGE_SIZE) + 1)
+        // 从结果页跳过来就选那一条，否则选第一条
+        const focus = r.rows.find((m) => m.activity_id === focusActivityId)
+        setSelectedId(focus?.id ?? r.rows[0]?.id ?? null)
       })
       .catch((e) => active && setError((e as Error).message))
     return () => {
@@ -449,15 +481,13 @@ export default function ReviewPage({ datapoint, focusActivityId = null }: Props)
     }
   }, [id, fetchAll, focusActivityId])
 
-  // 从结果页跳过来：滚动到这条活动（页码在读数据时已经翻好）
-  const focusMapping = mappings?.find((m) => m.activity_id === focusActivityId)
+  // 选中的那条在左栏里滚到看得见的地方（从结果页跳过来、自动跳到下一条时）
   useEffect(() => {
-    if (!focusMapping) return
-    const timer = setTimeout(() => {
-      document.querySelector(`tr[data-row-key="${focusMapping.id}"]`)?.scrollIntoView?.({ block: 'center', behavior: 'smooth' })
-    }, 50)
-    return () => clearTimeout(timer)
-  }, [focusMapping])
+    if (selectedId === null) return
+    listRef.current
+      ?.querySelector(`[data-mapping="${selectedId}"]`)
+      ?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' })
+  }, [selectedId])
 
   const counts = useMemo(() => {
     const rows = mappings ?? []
@@ -465,34 +495,63 @@ export default function ReviewPage({ datapoint, focusActivityId = null }: Props)
       attention: rows.filter((m) => m.attention.length > 0).length,
       open: rows.filter((m) => m.status === 'suggested').length,
       all: rows.length,
+      routine: rows.filter(isRoutine).length,
     }
   }, [mappings])
 
   if (!datapoint) {
-    return <Empty style={{ marginTop: 48 }} description="Select a datapoint above to review its factors." />
+    return (
+      <>
+        <PageHeader title="Review" />
+        <Empty style={{ marginTop: 48 }} description="Choose a study in the side bar to review its factors." />
+      </>
+    )
   }
   if (error) return <Alert style={{ marginTop: 24 }} type="error" title={error} showIcon />
   if (mappings === null) return <Typography.Paragraph style={{ marginTop: 24 }}>Loading…</Typography.Paragraph>
   if (mappings.length === 0) {
     return (
-      <Empty
-        style={{ marginTop: 48 }}
-        description="No suggested factors yet. Import a matrix and run “Match emission factors” on the Upload page first."
-      />
+      <>
+        <PageHeader title="Review" subtitle="Check the factor the agent suggested for each activity." />
+        <Card>
+          <Empty
+            style={{ margin: '24px 0' }}
+            description="No suggested factors yet. Import the activity data and run “Match emission factors” in Inventory first."
+          >
+            <Button type="primary" onClick={() => go?.('inventory')}>
+              Open Inventory
+            </Button>
+          </Empty>
+        </Card>
+      </>
     )
   }
 
   const nameOf = (m: Mapping) => activities.get(m.activity_id)?.name ?? `Activity ${m.activity_id}`
+  const shown = mappings.filter((m) =>
+    filter === 'attention' ? m.attention.length > 0 : filter === 'open' ? m.status === 'suggested' : true,
+  )
+  // 选中的那条被筛选掉了（换了筛选、或做完后不再属于“待审”）→ 显示清单里第一条
+  const selected = shown.find((m) => m.id === selectedId) ?? shown[0] ?? null
 
-  // 一行改完：用后端返回的新行替换旧行（位置不变，免得刚改的行跳走）
+  // 做完一条：跳到它后面第一条待审的（到底了从头找）；没有了就留在原处
+  const nextOpen = (after: number, rows: Mapping[]) => {
+    const list = rows.filter((m) =>
+      filter === 'attention' ? m.attention.length > 0 : filter === 'open' ? m.status === 'suggested' || m.id === after : true,
+    )
+    const i = list.findIndex((m) => m.id === after)
+    const ordered = [...list.slice(i + 1), ...list.slice(0, Math.max(i, 0))]
+    return ordered.find((m) => m.status === 'suggested')?.id ?? after
+  }
+
+  // 一条改完：用后端返回的新行替换旧行（位置不变）；决定做完且没有遗留问题时跳到下一条
   const act = async (m: Mapping, action: ReviewAction, factor?: Factor) => {
     setBusy(m.id)
     try {
       const updated = await reviewMapping(m.id, action, factor?.id)
-      setMappings((rows) => rows?.map((r) => (r.id === m.id ? updated : r)) ?? null)
-      setSelected((keys) => keys.filter((k) => k !== m.id))
-      setEditing(null)
-      setAuditVersion((v) => v + 1)
+      const rows = mappings.map((r) => (r.id === m.id ? updated : r))
+      setMappings(rows)
+      onChanged?.()
       const what =
         action === 'reopen'
           ? 'back to review'
@@ -500,6 +559,7 @@ export default function ReviewPage({ datapoint, focusActivityId = null }: Props)
             ? 'no suitable factor'
             : updated.chosen.name
       toast.success(`Saved: ${nameOf(m)} → ${what}`)
+      if (updated.status !== 'suggested' && updated.attention.length === 0) setSelectedId(nextOpen(m.id, rows))
     } catch (e) {
       toast.error((e as Error).message)
     } finally {
@@ -512,7 +572,7 @@ export default function ReviewPage({ datapoint, focusActivityId = null }: Props)
     try {
       const updated = await setConversion(m.id, factor, source)
       setMappings((rows) => rows?.map((r) => (r.id === m.id ? updated : r)) ?? null)
-      setAuditVersion((v) => v + 1)
+      onChanged?.()
       toast.success(`Saved: 1 ${updated.conversion?.from_unit} = ${factor} ${updated.conversion?.to_unit} for ${nameOf(m)}`)
       return true
     } catch (e) {
@@ -525,7 +585,7 @@ export default function ReviewPage({ datapoint, focusActivityId = null }: Props)
     try {
       const updated = await removeConversion(m.id)
       setMappings((rows) => rows?.map((r) => (r.id === m.id ? updated : r)) ?? null)
-      setAuditVersion((v) => v + 1)
+      onChanged?.()
       toast.success(`Removed the conversion for ${nameOf(m)}`)
       return true
     } catch (e) {
@@ -534,17 +594,17 @@ export default function ReviewPage({ datapoint, focusActivityId = null }: Props)
     }
   }
 
-  const confirmSelected = async () => {
+  // 一键接受常规的建议（置信度 ≥ 90%、没有其他问题）：用批量确认接口
+  const acceptRoutine = async () => {
     setConfirming(true)
     try {
-      const r = await confirmMappings(datapoint.id, selected)
-      setSelected([])
+      const r = await confirmMappings(datapoint.id, mappings.filter(isRoutine).map((m) => m.id))
       const fresh = await fetchAll(datapoint.id)
       setActivities(fresh.activities)
       setMappings(fresh.rows)
-      setAuditVersion((v) => v + 1)
+      onChanged?.()
       toast.success(
-        `Confirmed ${r.confirmed} ${r.confirmed === 1 ? 'row' : 'rows'}` +
+        `Accepted ${r.confirmed} ${r.confirmed === 1 ? 'suggestion' : 'suggestions'}` +
           (r.skipped.length ? `; ${r.skipped.length} skipped (already reviewed or nothing to accept)` : ''),
       )
     } catch (e) {
@@ -554,174 +614,129 @@ export default function ReviewPage({ datapoint, focusActivityId = null }: Props)
     }
   }
 
-  const shown = mappings.filter((m) =>
-    filter === 'attention' ? m.attention.length > 0 : filter === 'open' ? m.status === 'suggested' : true,
-  )
-
-  const columns: TableColumnsType<Mapping> = [
-    {
-      title: 'Activity',
-      key: 'activity',
-      width: 240,
-      render: (_: unknown, m) => {
-        const a = activities.get(m.activity_id)
-        return (
-          <div style={{ minWidth: 0 }}>
-            <Typography.Text ellipsis={{ tooltip: nameOf(m) }}>{nameOf(m)}</Typography.Text>
-            <div>
-              <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                {formatCell(a?.std_quantity ?? a?.quantity ?? null)} {unitOf(a) ?? ''}
-                {a?.stage ? ` · ${a.stage}` : ''}
-              </Typography.Text>
-            </div>
-            {m.attention.length > 0 && (
-              <Typography.Text style={{ fontSize: 12, color: '#ad6800' }}>
-                {m.attention.map((r) => ATTENTION_TEXT[r]).join('; ')}
-              </Typography.Text>
-            )}
-          </div>
-        )
-      },
-    },
-    {
-      title: 'Factor',
-      key: 'factor',
-      width: 290,
-      sorter: (x, y) => (x.confidence ?? -1) - (y.confidence ?? -1),
-      showSorterTooltip: { title: 'Sort by confidence' },
-      render: (_: unknown, m) => <FactorCell m={m} />,
-    },
-    {
-      title: 'Unit',
-      key: 'unit',
-      width: 170,
-      render: (_: unknown, m) => <UnitCell m={m} onSave={saveConversion} onRemove={dropConversion} />,
-    },
-    { title: 'Status', key: 'status', width: 110, render: (_: unknown, m) => <StatusTag m={m} /> },
-    {
-      title: '',
-      key: 'actions',
-      width: 190,
-      render: (_: unknown, m) => (
-        <Space size={4}>
-          {m.status === 'suggested' ? (
-            <Tooltip
-              title={
-                !canAccept(m)
-                  ? 'Nothing to accept: choose a factor first'
-                  : m.chosen
-                    ? undefined
-                    : 'Confirm that no factor in the library fits this activity'
-              }
-            >
-              <Button
-                size="small"
-                type="primary"
-                ghost
-                disabled={!canAccept(m)}
-                loading={busy === m.id}
-                onClick={() => act(m, 'accept')}
-              >
-                {m.chosen || !canAccept(m) ? 'Accept' : 'Confirm none'}
-              </Button>
-            </Tooltip>
-          ) : (
-            <Button size="small" loading={busy === m.id} onClick={() => act(m, 'reopen')}>
-              Undo
-            </Button>
-          )}
-          <Button size="small" onClick={() => setEditing(m)}>
-            Change
-          </Button>
-        </Space>
-      ),
-    },
-  ]
-
+  const reviewed = counts.all - counts.open
   return (
-    <div style={{ marginTop: 24 }}>
+    <div>
       {toastHolder}
-      {/* 需要注意的行：浅橙色底（td 自己有背景色，要设在 td 上才看得到） */}
-      <style>
-        {'.review-attention > td { background: #fffaf0 !important; }' +
-          '.review-focus > td { background: #eaf4ee !important; border-top: 2px solid #3a7d5c !important; border-bottom: 2px solid #3a7d5c !important; }'}
-      </style>
-      <Space style={{ marginBottom: 12, justifyContent: 'space-between', width: '100%' }} wrap>
-        <Segmented<Filter>
-          value={filter}
-          onChange={(f) => {
-            setFilter(f)
-            setPage(1)
-          }}
-          options={[
-            { value: 'all', label: `All (${counts.all})` },
-            { value: 'open', label: `To review (${counts.open})` },
-            { value: 'attention', label: `Needs attention (${counts.attention})` },
-          ]}
-        />
-        <Typography.Text type="secondary">
-          Rows that need attention come first. Tick the routine ones and confirm them together.
-        </Typography.Text>
-      </Space>
-      <Table<Mapping>
-        size="small"
-        bordered
-        rowKey="id"
-        columns={columns}
-        dataSource={shown}
-        rowClassName={(m) =>
-          m.id === focusMapping?.id ? 'review-focus' : m.attention.length > 0 ? 'review-attention' : ''
+      <PageHeader
+        title="Review"
+        subtitle="Check the factor the agent suggested for each activity."
+        actions={
+          <>
+            <span style={{ color: C.muted, whiteSpace: 'nowrap' }}>
+              {reviewed} of {counts.all} reviewed
+            </span>
+            <Popconfirm
+              title={`Accept ${counts.routine} suggestions?`}
+              description={`Every suggestion with confidence ≥ ${LOW_CONFIDENCE * 100}% and no other issue. You can undo any of them.`}
+              okText="Accept all"
+              onConfirm={acceptRoutine}
+              disabled={counts.routine === 0}
+            >
+              <Tooltip title={counts.routine === 0 ? `No open suggestion with confidence ≥ ${LOW_CONFIDENCE * 100}% and no other issue` : undefined}>
+                <Button disabled={counts.routine === 0} loading={confirming} icon={<Icon name="sparkle" size={17} />}>
+                  Accept {counts.routine} high-confidence
+                </Button>
+              </Tooltip>
+            </Popconfirm>
+            <ContinueButton label="Continue to Results" onClick={() => go?.('results')} />
+          </>
         }
-        rowSelection={{
-          selectedRowKeys: selected,
-          onChange: (keys) => setSelected(keys as number[]),
-          getCheckboxProps: (m) => ({
-            disabled: m.status !== 'suggested' || !canAccept(m),
-            'aria-label': `Select ${nameOf(m)}`,
-          }),
-        }}
-        tableLayout="fixed"
-        scroll={{ x: 48 + columns.reduce((sum, c) => sum + (Number(c.width) || 0), 0) }}
-        pagination={{ pageSize: PAGE_SIZE, hideOnSinglePage: true, current: page, onChange: setPage }}
       />
-      {/* 固定在页面底部：批量确认（线框图里的 Confirm selected） */}
-      <div
-        style={{
-          position: 'sticky',
-          bottom: 0,
-          background: '#fff',
-          borderTop: '1px solid #e5e5e5',
-          padding: '10px 0',
-          display: 'flex',
-          justifyContent: 'flex-end',
-          alignItems: 'center',
-          gap: 12,
-          zIndex: 2,
-        }}
-      >
-        <Typography.Text type="secondary">
-          {counts.open} to review · {counts.all - counts.open} reviewed
-        </Typography.Text>
-        <Button type="primary" disabled={selected.length === 0} loading={confirming} onClick={confirmSelected}>
-          Confirm selected ({selected.length})
-        </Button>
+
+      <div style={{ display: 'grid', gridTemplateColumns: '380px minmax(0, 1fr)', gap: 18, alignItems: 'start' }}>
+        {/* 左边：清单（单独滚动） */}
+        <Card padding="0 0 10px" style={{ position: 'sticky', top: 16 }}>
+          <div style={{ padding: '18px 16px 12px' }}>
+            <Segmented<Filter>
+              block
+              style={{ fontSize: 14 }}
+              value={filter}
+              onChange={setFilter}
+              options={[
+                { value: 'all', label: `All ${counts.all}` },
+                { value: 'open', label: `To review ${counts.open}` },
+                { value: 'attention', label: `Attention ${counts.attention}` },
+              ]}
+            />
+          </div>
+          <div
+            ref={listRef}
+            role="listbox"
+            aria-label="Activities to review"
+            style={{ maxHeight: 'calc(100vh - 260px)', overflowY: 'auto', padding: '0 8px' }}
+          >
+            {shown.length === 0 && (
+              <Typography.Paragraph type="secondary" style={{ padding: 16 }}>
+                Nothing here.
+              </Typography.Paragraph>
+            )}
+            {shown.map((m) => {
+              const active = m.id === selected?.id
+              const st = status(m)
+              return (
+                <div
+                  key={m.id}
+                  role="option"
+                  aria-selected={active}
+                  data-mapping={m.id}
+                  tabIndex={0}
+                  className={active ? undefined : 'cradle-row'}
+                  onClick={() => setSelectedId(m.id)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') setSelectedId(m.id)
+                  }}
+                  style={{
+                    display: 'flex',
+                    gap: 12,
+                    alignItems: 'center',
+                    padding: '12px 14px',
+                    borderRadius: 12,
+                    marginBottom: 2,
+                    cursor: 'pointer',
+                    background: active ? C.leafTint : undefined,
+                  }}
+                >
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div
+                      style={{
+                        fontWeight: active ? 600 : 500,
+                        whiteSpace: 'nowrap',
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                      }}
+                    >
+                      {nameOf(m)}
+                    </div>
+                    <div style={{ marginTop: 4 }}>
+                      <Status tone={st.tone} size={13} weight={500}>
+                        {st.text}
+                      </Status>
+                    </div>
+                  </div>
+                  <Mono muted style={{ fontSize: 12.5 }}>
+                    {m.confidence !== null ? percent(m.confidence) : '–'}
+                  </Mono>
+                </div>
+              )
+            })}
+          </div>
+        </Card>
+        {/* 右边：选中那条 */}
+        <Card padding="22px 26px 24px">
+          {selected && (
+            <Detail
+              key={selected.id} // 换一条时搜索框和结果清空
+              m={selected}
+              activity={activities.get(selected.activity_id)}
+              busy={busy === selected.id}
+              onAction={act}
+              onSaveConversion={saveConversion}
+              onRemoveConversion={dropConversion}
+            />
+          )}
+        </Card>
       </div>
-      <Collapse
-        style={{ marginTop: 16 }}
-        items={[
-          {
-            key: 'audit',
-            label: 'Audit log',
-            children: <AuditLog datapointId={datapoint.id} version={auditVersion} />,
-          },
-        ]}
-      />
-      <ChangeDrawer
-        mapping={editing}
-        activity={editing ? activities.get(editing.activity_id) : undefined}
-        onClose={() => setEditing(null)}
-        onAction={act}
-      />
     </div>
   )
 }

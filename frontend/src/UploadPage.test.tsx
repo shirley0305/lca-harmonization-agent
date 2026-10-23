@@ -169,8 +169,10 @@ describe('UploadPage import (#7)', () => {
     expect(await screen.findByText(/Imported 2 activities and 1 stage links/)).toBeInTheDocument()
     expect(screen.getByText(/1 unit = 500 m2\*man-day/)).toBeInTheDocument()
     expect(screen.getByText(/not in the goal and scope: Demobilisation/)).toBeInTheDocument()
-    expect(await screen.findByText('Activities in D1 (2)')).toBeInTheDocument()
-    expect(screen.getByText('Waste (laptop)')).toBeInTheDocument()
+    expect(await screen.findByText('1 file · 2 activities')).toBeInTheDocument()
+    // 导入后留在 Files 看摘要；点按钮去看活动清单
+    fireEvent.click(screen.getByRole('button', { name: 'View the activities' }))
+    expect(await screen.findByText('Waste (laptop)')).toBeInTheDocument()
     expect(onImported).toHaveBeenCalledOnce()
     const post = calls.find((c) => c.method === 'POST' && c.url === '/api/v1/datapoints/3/files?sheet=Inventory')
     expect(post?.body).toBeInstanceOf(FormData)
@@ -316,9 +318,13 @@ describe('UploadPage import (#7)', () => {
   it('shows activities imported earlier when the page opens', async () => {
     fakeBackend({ 'GET /api/v1/datapoints/3/files': FILES, 'GET /api/v1/datapoints/3/activities': ACTIVITIES })
     render(<UploadPage datapoint={DP} />)
-    expect(await screen.findByText('Activities in D1 (2)')).toBeInTheDocument()
-    expect(screen.getByText('Laptop')).toBeInTheDocument()
-    expect(screen.getByText('1.2 kg')).toBeInTheDocument() // Standardised 列
+    // 有活动时默认打开活动表，顶部三张卡片显示三步的状态
+    expect(await screen.findByText('Laptop')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Activities' })).toBeInTheDocument()
+    expect(screen.getByText('1 file · 2 activities')).toBeInTheDocument()
+    expect(screen.getByText('1 of 2 classified')).toBeInTheDocument()
+    expect(screen.getByText('1.2')).toBeInTheDocument() // Amount 列（标准化后）
+    expect(screen.getByText('Output')).toBeInTheDocument() // Type 列
   })
 
   it('shows the process map in its own tab', async () => {
@@ -336,8 +342,8 @@ describe('UploadPage import (#7)', () => {
       },
     })
     render(<UploadPage datapoint={DP} />)
-    await screen.findByText('Activities in D1 (2)')
-    fireEvent.click(screen.getByRole('tab', { name: 'Process map' }))
+    await screen.findByText('Laptop')
+    fireEvent.click(screen.getByText('Process map'))
     expect(await screen.findByRole('searchbox', { name: 'Search the process map' })).toBeInTheDocument()
     expect(screen.getByText(/Read-only/)).toBeInTheDocument()
     // 图例：默认按类型上色，说明各类型和条数；切到按因子状态上色（#18）：说明各状态和条数
@@ -359,7 +365,7 @@ describe('UploadPage import (#7)', () => {
     const odd = { ...ACTIVITIES[0], id: 9, name: 'Mystery', unit: 'bananas', std_quantity: null, std_unit: null }
     fakeBackend({ 'GET /api/v1/datapoints/3/files': FILES, 'GET /api/v1/datapoints/3/activities': [odd] })
     render(<UploadPage datapoint={DP} />)
-    expect(await screen.findByText('unknown unit')).toBeInTheDocument()
+    expect(await screen.findByText(/bananas · unknown unit/)).toBeInTheDocument()
   })
 
   it('shows the backend message when the file is not a matrix', async () => {
@@ -391,6 +397,7 @@ describe('UploadPage import (#7)', () => {
     })
     const onImported = vi.fn()
     render(<UploadPage datapoint={DP} onImported={onImported} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Files' }))
     expect(await screen.findByText('Imported files (1)')).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: 'Delete matrix.xlsx' }))
@@ -401,7 +408,7 @@ describe('UploadPage import (#7)', () => {
 
     expect(await screen.findByText('Deleted the import of matrix.xlsx (2 activities).')).toBeInTheDocument()
     await waitFor(() => expect(screen.queryByText('Imported files (1)')).not.toBeInTheDocument())
-    expect(screen.queryByText('Laptop')).not.toBeInTheDocument()
+    expect(screen.getByText('No data yet')).toBeInTheDocument()
     expect(onImported).toHaveBeenCalledOnce()
   })
 
@@ -415,10 +422,11 @@ describe('UploadPage import (#7)', () => {
       }),
     })
     render(<UploadPage datapoint={DP} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Files' }))
     fireEvent.click(await screen.findByRole('button', { name: 'Delete matrix.xlsx' }))
     fireEvent.click(await screen.findByRole('button', { name: 'Yes, delete' }))
     expect(await screen.findByText(/already have factor decisions/)).toBeInTheDocument()
-    expect(screen.getByText('Laptop')).toBeInTheDocument() // 什么都没删
+    expect(screen.getByText('1 file · 2 activities')).toBeInTheDocument() // 什么都没删
   })
 
   it('shows each category and saves a change made by hand', async () => {
@@ -430,7 +438,7 @@ describe('UploadPage import (#7)', () => {
       'PATCH /api/v1/activities/2': () => ({ status: 200, body: { id: 2, category: 'Waste (Service related)' } }),
     })
     render(<UploadPage datapoint={DP} />)
-    expect(await screen.findByText('Electricity (Office)')).toBeInTheDocument()
+    expect(await screen.findByText('Electricity · Office')).toBeInTheDocument() // 类别显示成短写法
     expect(screen.getByText('Not classified')).toBeInTheDocument() // 还没分类的那条
 
     fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Category of Waste (laptop)' }))
@@ -484,13 +492,62 @@ describe('UploadPage import (#7)', () => {
       ],
     })
     render(<UploadPage datapoint={DP} />)
-    const name = await screen.findByText('market for computer, laptop')
-    expect(screen.getByText('85%')).toBeInTheDocument()
+    const matched = await screen.findByText('Matched')
     expect(screen.getByText('No suitable factor')).toBeInTheDocument()
     expect(screen.getByText('No suggestion')).toBeInTheDocument()
 
-    fireEvent.mouseEnter(name) // 悬停：Top-3 和理由
+    fireEvent.mouseEnter(matched) // 悬停：Agent 选的因子、Top-3 和理由
     expect(await screen.findByText('Same product')).toBeInTheDocument()
-    expect(screen.getByText('market for computer, desktop')).toBeInTheDocument()
+    expect(screen.getAllByText(/market for computer, laptop/).length).toBeGreaterThan(0)
+    expect(screen.getByText(/market for computer, desktop/)).toBeInTheDocument()
+  })
+
+  it('filters the activities by name, stage and what needs attention', async () => {
+    const laptop = { id: 1, code: 'E1', name: 'market for computer, laptop', unit: 'unit', geography: 'GLO', source: 'ecoinvent' }
+    fakeBackend({
+      'GET /api/v1/datapoints/3/files': FILES,
+      'GET /api/v1/datapoints/3/activities': ACTIVITIES,
+      'GET /api/v1/datapoints/3/mappings?sort=activity': [
+        {
+          activity_id: 1, status: 'suggested', no_suitable_factor: false, no_suggestion: false, chosen: laptop,
+          suggestions: [{ rank: 1, confidence: 0.9, reason: 'Same product', factor: laptop }],
+        },
+      ],
+    })
+    render(<UploadPage datapoint={DP} />)
+    await screen.findByText('Laptop')
+    expect(screen.getByText('1 of 2 matched')).toBeInTheDocument()
+
+    // 搜索名字
+    fireEvent.change(screen.getByRole('textbox', { name: 'Search activities' }), { target: { value: 'waste' } })
+    expect(screen.queryByText('Laptop')).not.toBeInTheDocument()
+    expect(screen.getByText('Waste (laptop)')).toBeInTheDocument()
+    expect(screen.getByText('Showing 1 of 2')).toBeInTheDocument()
+    fireEvent.change(screen.getByRole('textbox', { name: 'Search activities' }), { target: { value: '' } })
+
+    // 按阶段
+    fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Stage' }))
+    fireEvent.click(await screen.findByTitle('Operations'))
+    expect(await screen.findByText('Showing 1 of 2')).toBeInTheDocument()
+    expect(screen.queryByText('Waste (laptop)')).not.toBeInTheDocument()
+    fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Stage' }))
+    fireEvent.click(await screen.findByTitle('All stages'))
+
+    // 只看要处理的：Waste (laptop) 没分类、没匹配、阶段对不上；Laptop 都好了
+    fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Show' }))
+    fireEvent.click(await screen.findByTitle('Needs attention · 1'))
+    expect(await screen.findByText('Waste (laptop)')).toBeInTheDocument()
+    expect(screen.queryByText('Laptop')).not.toBeInTheDocument()
+  })
+
+  it('asks for a file when the datapoint has no activities yet', async () => {
+    fakeBackend({ 'GET /api/v1/datapoints/3/files': [], 'GET /api/v1/datapoints/3/activities': [] })
+    render(<UploadPage datapoint={DP} />)
+    // 没有活动：默认打开 Files，分类和匹配按钮不能点
+    expect(await screen.findByText('No data yet')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Files (0)' })).toBeInTheDocument()
+    expect(screen.getByText(/Drop an activity file here/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Classify activities' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Match emission factors' })).toBeDisabled()
   })
 })

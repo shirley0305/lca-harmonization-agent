@@ -1,4 +1,4 @@
-"""AI-Assisted LCA Platform 后端入口。
+"""CRADLE（Comprehensive Reasoning Agent for Data-driven Life-cycle Evaluation）后端入口。
 
 本地启动（在项目根目录运行）：
     uv run uvicorn app.main:app --reload --app-dir backend
@@ -38,7 +38,7 @@ async def lifespan(_app: FastAPI):
 
 
 # 创建整个后端应用；title / version 会显示在自动生成的 API 文档页 /docs 上
-app = FastAPI(title="AI-Assisted LCA Platform API", version="0.1.0", lifespan=lifespan)
+app = FastAPI(title="CRADLE API", version="0.1.0", lifespan=lifespan)
 
 # 挂上各组接口（每组写在 app/api/ 下的一个文件里）
 app.include_router(files.router)

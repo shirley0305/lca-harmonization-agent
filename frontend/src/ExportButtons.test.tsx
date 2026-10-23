@@ -35,11 +35,17 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
+// 点 Export 打开菜单，再选格式
+async function pick(format: 'Excel' | 'JSON') {
+  fireEvent.click(screen.getByRole('button', { name: /Export/ }))
+  fireEvent.click(await screen.findByText(format))
+}
+
 describe('ExportButtons', () => {
   it('downloads the file when everything is reviewed', async () => {
     const calls = stubFetch(() => file())
     render(<ExportButtons datapointId={3} />)
-    fireEvent.click(screen.getByRole('button', { name: 'Excel' }))
+    await pick('Excel')
     expect(await screen.findByText('Exported D1_lca_export.xlsx')).toBeInTheDocument()
     expect(calls).toEqual([`${URL_BASE}?format=xlsx&allow_open=false`])
     expect(URL.createObjectURL).toHaveBeenCalled()
@@ -55,7 +61,7 @@ describe('ExportButtons', () => {
           }),
     )
     render(<ExportButtons datapointId={3} />)
-    fireEvent.click(screen.getByRole('button', { name: 'Excel' }))
+    await pick('Excel')
     // antd 的确认框里标题出现两次（一个给读屏软件）
     expect((await screen.findAllByText('2 flows are not reviewed yet')).length).toBeGreaterThan(0)
     fireEvent.click(screen.getByRole('button', { name: 'Export anyway' }))
@@ -71,7 +77,7 @@ describe('ExportButtons', () => {
         }),
     )
     render(<ExportButtons datapointId={3} />)
-    fireEvent.click(screen.getByRole('button', { name: 'JSON' }))
+    await pick('JSON')
     expect(await screen.findByText('Set the functional unit first.')).toBeInTheDocument()
   })
 })

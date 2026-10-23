@@ -1,6 +1,7 @@
 import { useState } from 'react'
-import { Button, Modal, Space, Typography, message } from 'antd'
+import { Button, Dropdown, Modal, message } from 'antd'
 import { ApiError, UnreviewedRowsError, downloadExport, type ExportFormat } from './api'
+import Icon from './Icon'
 
 // 导出（M5，#12）：Excel（Summary / Activity Table / LCIA / Audit Log / Change History）或同内容的 JSON。
 // 还有没审核的行：先说有几条、问是否仍要导出；确认后导出，那些行在文件里标 NOT REVIEWED。
@@ -45,17 +46,26 @@ export default function ExportButtons({ datapointId }: { datapointId: number }) 
     }
   }
 
+  // 一个 “Export” 按钮，点开选格式（10/23 照效果图：页头右上角只放一个按钮）
   return (
-    <Space size={8}>
+    <>
       {modalHolder}
       {toastHolder}
-      <Typography.Text type="secondary">Export</Typography.Text>
-      <Button size="small" loading={busy === 'xlsx'} onClick={() => run('xlsx')}>
-        Excel
-      </Button>
-      <Button size="small" loading={busy === 'json'} onClick={() => run('json')}>
-        JSON
-      </Button>
-    </Space>
+      <Dropdown
+        trigger={['click']}
+        placement="bottomRight"
+        menu={{
+          items: [
+            { key: 'xlsx', label: 'Excel' },
+            { key: 'json', label: 'JSON' },
+          ],
+          onClick: ({ key }) => run(key as ExportFormat),
+        }}
+      >
+        <Button icon={<Icon name="upload" size={17} />} loading={busy !== null}>
+          Export
+        </Button>
+      </Dropdown>
+    </>
   )
 }

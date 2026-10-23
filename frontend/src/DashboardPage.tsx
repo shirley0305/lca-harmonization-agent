@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react'
-import { Alert, Button, Empty, Progress, Space, Spin, Table, Tag, Tooltip, Typography } from 'antd'
+import { Alert, Button, Empty, Progress, Space, Spin, Table, Tooltip, Typography } from 'antd'
 import type { TableColumnsType } from 'antd'
 import { ApiError, getDashboard, type DashboardRow } from './api'
 import { formatNumber, NEXT_STEP, SHORT_NAMES } from './format'
+import Status from './Status'
+import { NUM } from './theme'
 
 // Dashboard（M7，FR-32）：每个 datapoint 一行——LCA 四步走到哪了、主要结果是多少。
 // 数字都来自各页面同一套计算（后端 app/api/dashboard.py），点 Open 跳到下一步要做的页面。
@@ -27,7 +29,7 @@ export default function DashboardPage({ onOpen }: Props) {
     return (
       <Empty
         style={{ marginTop: 48 }}
-        description="No datapoints yet. Switch to Study and create a project and a datapoint."
+        description="No datapoints yet. Create a project and a datapoint in the side bar (+ New)."
       />
     )
 
@@ -43,23 +45,28 @@ export default function DashboardPage({ onOpen }: Props) {
       ),
     },
     {
-      title: '① Goal & scope',
+      title: 'Goal & scope',
       key: 'goal',
+      width: 130,
+      onHeaderCell: () => ({ style: { whiteSpace: 'nowrap' } }),
       render: (_, r) =>
         r.goal_scope_complete ? (
           <Tooltip title={r.functional_unit}>
-            <Tag color="green">Set</Tag>
+            <span>
+              <Status tone="done">Set</Status>
+            </span>
           </Tooltip>
         ) : (
-          <Tag color="orange">Not set</Tag>
+          <Status tone="attention">Not set</Status>
         ),
     },
     {
-      title: '② Inventory',
+      title: 'Inventory',
       key: 'inventory',
+      width: 170,
       render: (_, r) =>
         r.activities ? (
-          <span>
+          <span style={{ whiteSpace: 'nowrap' }}>
             {r.activities} activities
             <Typography.Text type="secondary">
               {' '}
@@ -71,7 +78,7 @@ export default function DashboardPage({ onOpen }: Props) {
         ),
     },
     {
-      title: '③ Factors reviewed',
+      title: 'Factors reviewed',
       key: 'review',
       width: 220,
       render: (_, r) => {
@@ -91,7 +98,7 @@ export default function DashboardPage({ onOpen }: Props) {
       },
     },
     {
-      title: '④ Result per functional unit',
+      title: 'Result per functional unit',
       key: 'result',
       render: (_, r) => {
         const h = r.headline
@@ -106,7 +113,7 @@ export default function DashboardPage({ onOpen }: Props) {
         return (
           <Space orientation="vertical" size={0}>
             <span>
-              <Typography.Text strong>{formatNumber(h.per_fu)}</Typography.Text> {h.unit}
+              <Typography.Text strong style={NUM}>{formatNumber(h.per_fu)}</Typography.Text> {h.unit}
               {h.reference_unit ? ` / ${h.reference_unit}` : ''}
             </span>
             <Typography.Text type="secondary" style={{ fontSize: 12 }}>
@@ -134,13 +141,10 @@ export default function DashboardPage({ onOpen }: Props) {
   ]
 
   return (
-    <Space orientation="vertical" size="middle" style={{ width: '100%', marginTop: 24 }}>
-      <Typography.Title level={4} style={{ margin: 0 }}>
-        Dashboard
-      </Typography.Title>
-      <Typography.Text type="secondary">
-        Every datapoint and how far it is through the four LCA phases. Results show GWP100 per functional unit (or the
-        first impact category when GWP100 is not chosen), the same figure as on the results page.
+    <Space orientation="vertical" size="small" style={{ width: '100%' }}>
+      <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+        Results show GWP100 per functional unit (or the first impact category when GWP100 is not chosen), the same
+        figure as on the results page.
       </Typography.Text>
       <Table<DashboardRow> rowKey="datapoint_id" columns={columns} dataSource={rows} pagination={false} />
     </Space>

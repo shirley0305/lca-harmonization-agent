@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
 import { fakeBackend } from './testUtils'
@@ -8,18 +8,42 @@ afterEach(() => {
 })
 
 describe('App', () => {
-  it('shows the four steps', () => {
+  it('lists the four LCA steps in the side bar and opens each one', async () => {
     fakeBackend({ 'GET /api/v1/health': { status: 'ok' }, 'GET /api/v1/projects': [] })
     render(<App />)
-    for (const step of ['Goal & Scope', 'Upload', 'Review', 'Results']) {
-      expect(screen.getByText(step)).toBeInTheDocument()
+    const nav = screen.getByRole('navigation', { name: 'LCA steps' })
+    for (const step of ['Goal & Scope', 'Inventory', 'Review', 'Results']) {
+      expect(within(nav).getByText(step)).toBeInTheDocument()
     }
+    // 打开时是研究总览
+    expect(screen.getByRole('heading', { name: 'Overview' })).toBeInTheDocument()
+    fireEvent.click(within(nav).getByText('Goal & Scope'))
+    expect(screen.getByRole('heading', { name: 'Goal & Scope' })).toBeInTheDocument()
+    fireEvent.click(within(nav).getByText('Review'))
+    expect(screen.getByRole('heading', { name: 'Review' })).toBeInTheDocument()
   })
 
-  it('shows "Backend connected" when the health check returns ok', async () => {
+  it('opens the library pages and the guide', async () => {
     fakeBackend({ 'GET /api/v1/health': { status: 'ok' }, 'GET /api/v1/projects': [] })
     render(<App />)
-    expect(await screen.findByText('Backend connected')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Emission factors' }))
+    expect(screen.getByRole('heading', { name: 'Emission factors' })).toBeInTheDocument()
+    expect(screen.getByRole('navigation', { name: 'Breadcrumb' })).toHaveTextContent('Library/Emission factors')
+    // 右上角的搜索也打开因子库
+    fireEvent.click(screen.getByRole('button', { name: 'All studies' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Search the emission factor library' }))
+    expect(screen.getByRole('heading', { name: 'Emission factors' })).toBeInTheDocument()
+    // Guide：当前这一页的说明
+    fireEvent.click(screen.getByRole('button', { name: 'Guide' }))
+    expect(await screen.findByText('How to use it')).toBeInTheDocument()
+    expect(screen.getByText(/type a code such as S0299/)).toBeInTheDocument()
+  })
+
+  it('says nothing about the backend while it is reachable', async () => {
+    const calls = fakeBackend({ 'GET /api/v1/health': { status: 'ok' }, 'GET /api/v1/projects': [] })
+    render(<App />)
+    await waitFor(() => expect(calls.some((c) => c.url === '/api/v1/health')).toBe(true))
+    expect(screen.queryByText(/Backend/)).not.toBeInTheDocument()
   })
 
   it('shows an error when the backend is not reachable', async () => {
@@ -28,9 +52,9 @@ describe('App', () => {
     expect(await screen.findByText(/Backend not reachable —/)).toBeInTheDocument()
   })
 
-  it('asks for a datapoint before showing the goal and scope form', async () => {
+  it('asks for a study before showing a step', async () => {
     fakeBackend({ 'GET /api/v1/health': { status: 'ok' }, 'GET /api/v1/projects': [] })
     render(<App />)
-    expect(await screen.findByText(/Create a project and a datapoint/)).toBeInTheDocument()
+    expect(await screen.findByText(/Create a project and a datapoint in the side bar/)).toBeInTheDocument()
   })
 })

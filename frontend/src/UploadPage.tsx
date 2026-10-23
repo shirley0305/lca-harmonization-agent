@@ -1,5 +1,20 @@
-import { useEffect, useState } from 'react'
-import { Alert, Button, message, Popconfirm, Select, Space, Spin, Table, Tabs, Tooltip, Typography, Upload } from 'antd'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import {
+  Alert,
+  Button,
+  Empty,
+  Input,
+  message,
+  Popconfirm,
+  Segmented,
+  Select,
+  Space,
+  Spin,
+  Table,
+  Tooltip,
+  Typography,
+  Upload,
+} from 'antd'
 import type { TableColumnsType } from 'antd'
 import {
   ApiError,
@@ -27,9 +42,15 @@ import AgentRunPanel from './AgentRunPanel'
 import ColumnMappingCard from './ColumnMappingCard'
 import ProcessMapView from './ProcessMapView'
 import { columnLetter, formatCell } from './format'
+import Icon from './Icon'
+import type { Go } from './pages'
+import { C } from './theme'
+import { Card, ContinueButton, IconBox, PageHeader } from './ui'
 
-// 第 2 步“上传与导入”（Detailed Design 第 4 节 Page 1）：
-// #6 原样预览 → #7 把 Matrix 导入到选中的 datapoint，下面显示活动清单
+// 第 2 步 Inventory（Detailed Design 第 4 节 Page 1；10/23 照“舒适版”效果图）：
+// 顶部三张小卡片 Data → Classify → Match factors（状态 + 按钮）；下面一张 Activities 卡片：
+// Table / Process map 切换、搜索和筛选、活动表。Files（#6 原样预览 → #7 导入、导入过的文件）
+// 从 Data 卡片的 Files 按钮或页头的 Import file 进入。
 
 function buildColumns(nCols: number): TableColumnsType<PreviewRow> {
   const rowNumber = {
@@ -51,7 +72,8 @@ function buildColumns(nCols: number): TableColumnsType<PreviewRow> {
 
 interface Props {
   datapoint?: Datapoint | null // 没选 datapoint 时只能预览，不能导入
-  onImported?: () => void // 导入成功后通知 App（阶段可能被写进了 Goal & Scope）
+  onImported?: () => void // 导入、分类、匹配后通知 App（侧栏状态、阶段可能变了）
+  go?: Go
 }
 
 function ImportSummary({ result }: { result: ImportResult }) {
@@ -121,7 +143,7 @@ function ImportedFiles({
     {
       title: 'Imported',
       key: 'uploaded_at',
-      width: 170,
+      width: 200,
       render: (_: unknown, f: ImportedFile) => new Date(f.uploaded_at).toLocaleString(),
     },
     {
@@ -164,7 +186,34 @@ function withoutSuggestion(activities: Activity[], mappings: Mapping[]) {
   }).length
 }
 
-export default function UploadPage({ datapoint, onImported }: Props) {
+// 一条活动要不要研究员看一眼：没分类、没有因子建议、单位认不出、阶段对不上 Goal & Scope
+function needsAttention(a: Activity, m: Mapping | undefined) {
+  return (
+    a.category === null ||
+    !m ||
+    m.no_suggestion ||
+    (a.std_unit === null && a.unit !== null) ||
+    a.stage_id === null
+  )
+}
+
+// 顶部的一张小卡片（Data）：图标 + 名字 + 状态，右边一个按钮
+function DataCard({ status, onFiles }: { status: string; onFiles: () => void }) {
+  return (
+    <Card padding="18px 22px" ariaLabel="Data">
+      <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
+        <IconBox name="upload" />
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <div style={{ fontWeight: 600 }}>Data</div>
+          <div style={{ color: C.muted, fontSize: 13.5 }}>{status}</div>
+        </div>
+        <Button onClick={onFiles}>Files</Button>
+      </div>
+    </Card>
+  )
+}
+
+export default function UploadPage({ datapoint, onImported, go }: Props) {
   // 页面上会变的东西都放在 state 里：选中的文件、预览结果、是否在加载、错误信息
   const [file, setFile] = useState<File | null>(null)
   const [preview, setPreview] = useState<FilePreview | null>(null)
@@ -179,6 +228,13 @@ export default function UploadPage({ datapoint, onImported }: Props) {
   const [deleted, setDeleted] = useState<string | null>(null)
   const [categories, setCategories] = useState<string[]>([])
   const [mappings, setMappings] = useState<Mapping[]>([])
+  // 下面卡片显示什么：活动表 / Process map / 文件；第一次读到活动时决定（有活动 → 表，没有 → 文件）
+  const [tab, setTab] = useState<'activities' | 'map' | 'files'>('files')
+  const tabChosen = useRef(false)
+  // 活动清单的筛选：搜索名字、阶段、只看要处理的
+  const [search, setSearch] = useState('')
+  const [stageFilter, setStageFilter] = useState<string | null>(null)
+  const [show, setShow] = useState<'all' | 'attention'>('all')
   const datapointId = datapoint?.id
 
   // 类别清单（下拉框选项）：选了 datapoint 才需要，只读一次
@@ -225,6 +281,10 @@ export default function UploadPage({ datapoint, onImported }: Props) {
         if (!active) return
         setFiles(f)
         setActivities(a)
+        if (!tabChosen.current) {
+          tabChosen.current = true
+          setTab(a.length > 0 ? 'activities' : 'files')
+        }
       })
       .catch((e) => active && setError(e instanceof ApiError ? e.message : 'Could not load activities.'))
     return () => {
@@ -305,21 +365,38 @@ export default function UploadPage({ datapoint, onImported }: Props) {
   // 认不出版式（列映射有结果、layout 为空）→ 显示列映射卡片，不显示普通导入按钮
   const needsMapping = guess !== null && guess.layout === null
 
-  return (
-    <Space orientation="vertical" size="middle" style={{ width: '100%', marginTop: 24 }}>
-      {toastHolder}
+  const byActivity = useMemo(() => new Map(mappings.map((m) => [m.activity_id, m])), [mappings])
+  const unclassified = activities.filter((a) => a.category === null).length
+  const unmatched = withoutSuggestion(activities, mappings)
+  const attention = activities.filter((a) => needsAttention(a, byActivity.get(a.id))).length
+  const stages = [...new Set(activities.map((a) => a.stage).filter((x): x is string => x !== null))]
+  const query = search.trim().toLowerCase()
+  const shown = activities.filter(
+    (a) =>
+      (!query || a.name.toLowerCase().includes(query)) &&
+      (stageFilter === null || a.stage === stageFilter) &&
+      (show === 'all' || needsAttention(a, byActivity.get(a.id))),
+  )
+
+  // Files：上传 → 原样预览 → 导入（专家版式直接导入，认不出的表先确认列）→ 导入过的文件
+  const filesPane = (
+    <Space orientation="vertical" size="middle" style={{ width: '100%' }}>
       <Upload.Dragger
         accept=".xlsx,.csv"
         showUploadList={false}
         // 返回 false：不让 antd 自己上传，我们用 previewFile 自己发请求
         beforeUpload={(f) => {
+          tabChosen.current = true // 已经在 Files 里选了文件：活动读出来后不要自动跳走
           setFile(f)
           setResult(null)
           load(f)
           return false
         }}
       >
-        <Typography.Paragraph style={{ margin: 0 }}>
+        <div style={{ color: C.leaf, display: 'flex', justifyContent: 'center', marginBottom: 8 }}>
+          <Icon name="upload" size={24} />
+        </div>
+        <Typography.Paragraph style={{ margin: 0, fontWeight: 500 }}>
           Drop an activity file here, or click to choose one
         </Typography.Paragraph>
         <Typography.Text type="secondary">Excel (.xlsx) or CSV, up to 50 MB</Typography.Text>
@@ -343,21 +420,21 @@ export default function UploadPage({ datapoint, onImported }: Props) {
               />
             )}
             {preview.file_type === 'xlsx' && !needsMapping && (
-              <Tooltip
-                title={datapoint ? undefined : 'Choose a datapoint above first'}
-              >
-                <Button
-                  type="primary"
-                  disabled={!datapoint}
-                  loading={importing}
-                  onClick={() => runImport()}
-                >
+              <Tooltip title={datapoint ? undefined : 'Choose a study in the side bar first'}>
+                <Button type="primary" disabled={!datapoint} loading={importing} onClick={() => runImport()}>
                   Import activities{datapoint ? ` into ${datapoint.name}` : ''}
                 </Button>
               </Tooltip>
             )}
           </Space>
-          {result && <ImportSummary result={result} />}
+          {result && (
+            <>
+              <ImportSummary result={result} />
+              <div>
+                <Button onClick={() => setTab('activities')}>View the activities</Button>
+              </div>
+            </>
+          )}
           {needsMapping && guess && (
             <ColumnMappingCard
               key={`${guess.sheet}-${guess.header_row}`}
@@ -393,54 +470,165 @@ export default function UploadPage({ datapoint, onImported }: Props) {
 
       {datapoint && files.length > 0 && (
         <>
-          <Typography.Title level={5} style={{ marginBottom: 0 }}>
+          <Typography.Title level={5} style={{ margin: '8px 0 0' }}>
             Imported files ({files.length})
           </Typography.Title>
           <ImportedFiles files={files} deletingId={deletingId} onDelete={removeImport} />
         </>
       )}
-
-      {datapoint && activities.length > 0 && (
-        <>
-          <Typography.Title level={5} style={{ marginBottom: 0 }}>
-            Activities in {datapoint.name} ({activities.length})
-          </Typography.Title>
-          <AgentRunPanel
-            key={`classify-${datapoint.id}`}
-            kind="classify"
-            datapointId={datapoint.id}
-            missing={activities.filter((a) => a.category === null).length}
-            onFinished={() => reload(datapoint.id)}
-          />
-          <AgentRunPanel
-            key={`match-${datapoint.id}`}
-            kind="match"
-            datapointId={datapoint.id}
-            missing={withoutSuggestion(activities, mappings)}
-            onFinished={() => reload(datapoint.id)}
-          />
-          <Tabs
-            // destroyOnHidden：每次切到 Process map 都重新读一次（导入后会变）
-            destroyOnHidden
-            items={[
-              {
-                key: 'table',
-                label: 'Table',
-                children: (
-                  <ActivityTable
-                    activities={activities}
-                    categories={categories.length > 0 ? categories : undefined}
-                    mappings={mappings}
-                    onCategoryChange={changeCategory}
-                  />
-                ),
-              },
-              { key: 'map', label: 'Process map', children: <ProcessMapView datapointId={datapoint.id} /> },
-            ]}
-          />
-        </>
-      )}
     </Space>
+  )
+
+  const header = (
+    <PageHeader
+      title="Inventory"
+      subtitle="The activity data of this study, classified and matched to emission factors."
+      actions={
+        <>
+          <Button icon={<Icon name="upload" size={17} />} onClick={() => setTab('files')}>
+            Import file
+          </Button>
+          <ContinueButton label="Continue to Review" onClick={() => go?.('review')} disabled={!datapoint} />
+        </>
+      }
+    />
+  )
+
+  // 没选 datapoint：只能预览文件
+  if (!datapoint) {
+    return (
+      <div>
+        {toastHolder}
+        {header}
+        <Card title="Files">{filesPane}</Card>
+      </div>
+    )
+  }
+
+  const n = activities.length
+  const finished = () => {
+    reload(datapoint.id)
+    onImported?.()
+  }
+  const activitiesPane =
+    n === 0 ? (
+      <Empty style={{ margin: '24px 0' }} description="No activities yet.">
+        <Button type="primary" onClick={() => setTab('files')}>
+          Add a file
+        </Button>
+      </Empty>
+    ) : (
+      <Space orientation="vertical" size="middle" style={{ width: '100%' }}>
+        <Space wrap>
+          <Input
+            allowClear
+            aria-label="Search activities"
+            placeholder="Search activities"
+            prefix={
+              <span style={{ color: C.muted, display: 'flex' }}>
+                <Icon name="search" size={17} />
+              </span>
+            }
+            style={{ width: 300 }}
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+          />
+          <Select
+            aria-label="Stage"
+            style={{ minWidth: 150 }}
+            value={stageFilter ?? ''}
+            popupMatchSelectWidth={false}
+            options={[{ value: '', label: 'All stages' }, ...stages.map((st) => ({ value: st, label: st }))]}
+            onChange={(v: string) => setStageFilter(v === '' ? null : v)}
+          />
+          <Select
+            aria-label="Show"
+            style={{ minWidth: 190 }}
+            value={show}
+            popupMatchSelectWidth={false}
+            options={[
+              { value: 'all', label: `All activities · ${n}` },
+              { value: 'attention', label: `Needs attention · ${attention}` },
+            ]}
+            onChange={(v) => setShow(v)}
+          />
+          {shown.length !== n && (
+            <Typography.Text type="secondary">
+              Showing {shown.length} of {n}
+            </Typography.Text>
+          )}
+        </Space>
+        <ActivityTable
+          activities={shown}
+          categories={categories.length > 0 ? categories : undefined}
+          mappings={mappings}
+          onCategoryChange={changeCategory}
+        />
+      </Space>
+    )
+
+  return (
+    <div>
+      {toastHolder}
+      {header}
+      {/* Data → Classify → Match factors */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 18, marginBottom: 18 }}>
+        <DataCard
+          status={n ? `${files.length} file${files.length === 1 ? '' : 's'} · ${n} activities` : 'No data yet'}
+          onFiles={() => setTab('files')}
+        />
+        <AgentRunPanel
+          key={`classify-${datapoint.id}`}
+          kind="classify"
+          datapointId={datapoint.id}
+          disabled={n === 0}
+          missing={unclassified}
+          onFinished={finished}
+          card={{ title: 'Classify', icon: 'sparkle', status: n ? `${n - unclassified} of ${n} classified` : 'Waiting for data' }}
+        />
+        <AgentRunPanel
+          key={`match-${datapoint.id}`}
+          kind="match"
+          datapointId={datapoint.id}
+          disabled={n === 0}
+          missing={unmatched}
+          onFinished={finished}
+          card={{ title: 'Match factors', icon: 'target', status: n ? `${n - unmatched} of ${n} matched` : 'Waiting for data' }}
+        />
+      </div>
+
+      {tab === 'files' ? (
+        <Card
+          title={`Files (${files.length})`}
+          extra={
+            n > 0 ? (
+              <Button icon={<Icon name="back" size={16} />} onClick={() => setTab('activities')}>
+                Back to activities
+              </Button>
+            ) : undefined
+          }
+        >
+          {filesPane}
+        </Card>
+      ) : (
+        <Card
+          title="Activities"
+          extra={
+            <Segmented
+              aria-label="View"
+              value={tab}
+              onChange={(v) => setTab(v as 'activities' | 'map')}
+              options={[
+                { value: 'activities', label: 'Table' },
+                { value: 'map', label: 'Process map', disabled: n === 0 },
+              ]}
+            />
+          }
+        >
+          {tab === 'map' ? <ProcessMapView datapointId={datapoint.id} /> : activitiesPane}
+        </Card>
+      )}
+    </div>
   )
 }
 

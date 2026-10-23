@@ -19,7 +19,6 @@ describe('StudyBar', () => {
     const onSelect = vi.fn()
     render(<StudyBar onSelect={onSelect} />)
     await waitFor(() => expect(onSelect).toHaveBeenLastCalledWith(L5))
-    expect(screen.getByText('Goal & scope not set')).toBeInTheDocument()
   })
 
   it('creates a project and then a datapoint in it', async () => {
@@ -32,14 +31,16 @@ describe('StudyBar', () => {
     const onSelect = vi.fn()
     render(<StudyBar onSelect={onSelect} />)
 
-    fireEvent.change(screen.getByLabelText('New project name'), {
+    fireEvent.click(screen.getAllByRole('button', { name: '+ New' })[0])
+    fireEvent.change(await screen.findByLabelText('New project name'), {
       target: { value: 'Security services' },
     })
-    fireEvent.click(screen.getAllByRole('button', { name: 'Add' })[0])
-    await waitFor(() => expect(screen.getByLabelText('New datapoint name')).not.toBeDisabled())
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }))
+    await waitFor(() => expect(screen.getAllByRole('button', { name: '+ New' })[1]).not.toBeDisabled())
 
-    fireEvent.change(screen.getByLabelText('New datapoint name'), { target: { value: 'L5' } })
-    fireEvent.click(screen.getAllByRole('button', { name: 'Add' })[1])
+    fireEvent.click(screen.getAllByRole('button', { name: '+ New' })[1])
+    fireEvent.change(await screen.findByLabelText('New datapoint name'), { target: { value: 'L5' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }))
 
     await waitFor(() => expect(onSelect).toHaveBeenLastCalledWith(L5))
     expect(calls.filter((c) => c.method === 'POST').map((c) => c.body)).toEqual([

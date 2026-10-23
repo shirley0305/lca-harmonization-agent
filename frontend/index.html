@@ -2,9 +2,26 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&family=Outfit:wght@500;600&display=swap" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>AI-Assisted LCA Platform</title>
+    <title>CRADLE — AI-assisted life cycle assessment</title>
+    <style>
+      body {
+        margin: 0;
+        background: #eff2f0;
+        color: #17211c;
+        font-family: Inter, system-ui, -apple-system, 'Segoe UI', sans-serif;
+        -webkit-font-smoothing: antialiased;
+      }
+      .cradle-nav:not([aria-current]):hover { background: #f3f6f4 !important; color: #17211c !important; }
+      .cradle-icon-btn:hover { background: #ffffff !important; color: #17211c !important; }
+      .cradle-row:hover { background: #f7f9f8; }
+      .cradle-nav:focus-visible, .cradle-row:focus-visible { outline: 2px solid #1f6b4e; outline-offset: -2px; }
+      @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+    </style>
   </head>
   <body>
     <div id="root"></div>

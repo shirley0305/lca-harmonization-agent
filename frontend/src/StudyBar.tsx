@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Alert, Button, Input, Select, Space, Tag, Typography } from 'antd'
+import { Alert, Button, Input, Modal, Select, Typography } from 'antd'
 import {
   ApiError,
   createDatapoint,
@@ -10,7 +10,7 @@ import {
   type Project,
 } from './api'
 
-// 页面顶部的“当前研究”栏：选择或新建 project 和 datapoint。
+// 侧栏里的“当前研究”：选择 project 和 datapoint；新建时点 “+ New”，在对话框里输入名字。
 // 选中的 datapoint 通过 onSelect 交给 App，后面各步骤都针对它工作。
 
 interface Props {
@@ -25,13 +25,15 @@ function message(e: unknown) {
   return e instanceof ApiError ? e.message : 'Something went wrong.'
 }
 
+type Creating = 'project' | 'datapoint' | null
+
 export default function StudyBar({ onSelect, refreshKey = 0, request = null }: Props) {
   const [projects, setProjects] = useState<Project[]>([])
   const [projectId, setProjectId] = useState<number | null>(null)
   const [datapoints, setDatapoints] = useState<Datapoint[]>([])
   const [datapointId, setDatapointId] = useState<number | null>(null)
-  const [newProject, setNewProject] = useState('')
-  const [newDatapoint, setNewDatapoint] = useState('')
+  const [creating, setCreating] = useState<Creating>(null)
+  const [newName, setNewName] = useState('')
   const [error, setError] = useState<string | null>(null)
   // 从 Dashboard 打开：新的请求先切到它的项目，等那个 datapoint 出现在列表里再选中。
   // 在渲染时按 props 调整 state（React 推荐的写法，不用 effect，少一轮重复渲染）
@@ -76,91 +78,90 @@ export default function StudyBar({ onSelect, refreshKey = 0, request = null }: P
     onSelect(datapoints.find((d) => d.id === datapointId) ?? null)
   }, [datapointId, datapoints, onSelect])
 
-  async function addProject() {
-    if (!newProject.trim()) return
+  function open(what: Creating) {
+    setNewName('')
+    setCreating(what)
+  }
+
+  async function create() {
+    const name = newName.trim()
+    if (!name) return
     try {
-      const p = await createProject(newProject)
-      setProjects((ps) => [...ps, p])
-      setProjectId(p.id)
-      setDatapoints([])
-      setDatapointId(null)
-      setNewProject('')
+      if (creating === 'project') {
+        const p = await createProject(name)
+        setProjects((ps) => [...ps, p])
+        setProjectId(p.id)
+        setDatapoints([])
+        setDatapointId(null)
+      } else if (creating === 'datapoint' && projectId !== null) {
+        const d = await createDatapoint(projectId, name)
+        setDatapoints((ds) => [...ds, d])
+        setDatapointId(d.id)
+      }
+      setCreating(null)
       setError(null)
     } catch (e) {
       setError(message(e))
     }
   }
 
-  async function addDatapoint() {
-    if (projectId === null || !newDatapoint.trim()) return
-    try {
-      const d = await createDatapoint(projectId, newDatapoint)
-      setDatapoints((ds) => [...ds, d])
-      setDatapointId(d.id)
-      setNewDatapoint('')
-      setError(null)
-    } catch (e) {
-      setError(message(e))
-    }
-  }
-
-  const selected = datapoints.find((d) => d.id === datapointId)
+  const label = (text: string, onNew: () => void, disabled = false) => (
+    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: 4 }}>
+      <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+        {text}
+      </Typography.Text>
+      <Button type="link" size="small" style={{ padding: 0, height: 'auto' }} disabled={disabled} onClick={onNew}>
+        + New
+      </Button>
+    </div>
+  )
 
   return (
-    <Space orientation="vertical" style={{ width: '100%', marginTop: 16 }}>
-      <Space wrap align="center">
-        <Typography.Text strong>Project</Typography.Text>
-        <Select
-          aria-label="Project"
-          style={{ minWidth: 200 }}
-          placeholder="No project yet"
-          value={projectId ?? undefined}
-          options={projects.map((p) => ({ value: p.id, label: p.name }))}
-          onChange={(id) => setProjectId(id)}
-        />
-        <Space.Compact>
-          <Input
-            aria-label="New project name"
-            placeholder="New project"
-            value={newProject}
-            onChange={(e) => setNewProject(e.target.value)}
-            onPressEnter={addProject}
-          />
-          <Button onClick={addProject}>Add</Button>
-        </Space.Compact>
+    <div>
+      {label('Project', () => open('project'))}
+      <Select
+        aria-label="Project"
+        style={{ width: '100%', marginBottom: 12 }}
+        placeholder="No project yet"
+        value={projectId ?? undefined}
+        options={projects.map((p) => ({ value: p.id, label: p.name }))}
+        onChange={(id) => setProjectId(id)}
+      />
+      {label('Datapoint', () => open('datapoint'), projectId === null)}
+      <Select
+        aria-label="Datapoint"
+        style={{ width: '100%' }}
+        placeholder="No datapoint yet"
+        disabled={projectId === null}
+        value={datapointId ?? undefined}
+        options={datapoints.map((d) => ({ value: d.id, label: d.name }))}
+        onChange={(id) => setDatapointId(id)}
+      />
+      {error && <Alert style={{ marginTop: 8 }} type="error" showIcon title={error} />}
 
-        <Typography.Text strong style={{ marginLeft: 16 }}>
-          Datapoint
-        </Typography.Text>
-        <Select
-          aria-label="Datapoint"
-          style={{ minWidth: 200 }}
-          placeholder="No datapoint yet"
-          disabled={projectId === null}
-          value={datapointId ?? undefined}
-          options={datapoints.map((d) => ({ value: d.id, label: d.name }))}
-          onChange={(id) => setDatapointId(id)}
+      <Modal
+        open={creating !== null}
+        title={creating === 'project' ? 'New project' : 'New datapoint'}
+        okText="Create"
+        okButtonProps={{ disabled: !newName.trim() }}
+        onOk={create}
+        onCancel={() => setCreating(null)}
+        destroyOnHidden
+      >
+        <Typography.Paragraph type="secondary">
+          {creating === 'project'
+            ? 'A project groups related studies, for example one client or one service type.'
+            : 'A datapoint is one LCA study, for example one contract or one product.'}
+        </Typography.Paragraph>
+        <Input
+          autoFocus
+          aria-label={creating === 'project' ? 'New project name' : 'New datapoint name'}
+          placeholder={creating === 'project' ? 'e.g. Security services' : 'e.g. Contract 2025'}
+          value={newName}
+          onChange={(e) => setNewName(e.target.value)}
+          onPressEnter={create}
         />
-        <Space.Compact>
-          <Input
-            aria-label="New datapoint name"
-            placeholder="New datapoint"
-            disabled={projectId === null}
-            value={newDatapoint}
-            onChange={(e) => setNewDatapoint(e.target.value)}
-            onPressEnter={addDatapoint}
-          />
-          <Button disabled={projectId === null} onClick={addDatapoint}>
-            Add
-          </Button>
-        </Space.Compact>
-        {selected && (
-          <Tag color={selected.goal_scope_complete ? 'green' : 'default'}>
-            {selected.goal_scope_complete ? 'Goal & scope set' : 'Goal & scope not set'}
-          </Tag>
-        )}
-      </Space>
-      {error && <Alert type="error" showIcon title={error} />}
-    </Space>
+      </Modal>
+    </div>
   )
 }

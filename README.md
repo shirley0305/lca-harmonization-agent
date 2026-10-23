@@ -1,6 +1,7 @@
 # lca-harmonization-agent
 
-AI-Assisted LCA Platform
+**CRADLE** — **C**omprehensive **R**easoning **A**gent for **D**ata-driven **L**ife-cycle **E**valuation
+（系统名取自 LCA 的 cradle-to-grave；之前叫 AI-Assisted LCA Platform）
 （NUS-ISS GDipSA Industrial Attachment @ A*STAR SIMTech, 2026-09 → 2027-01）
 
 一个独立的 Web 平台，按 ISO 14040/44 完整做生命周期评估（LCA）的四步：
@@ -136,13 +137,13 @@ uv run uvicorn app.main:app --reload --app-dir backend     # 启动后端（改�
 - 在 Goal & Scope 里改阶段：名字没变的阶段保留原来的 id；删掉的阶段，挂在上面的活动先解开（阶段留空）再删除
 - 同一个 datapoint 再次导入**同名文件** = 替换上一次的导入（旧的活动和过程链删掉、按新文件重存，返回 `replaced: true`）；上一次的活动已经审核过时拒绝替换（409 `import_has_reviews`），换个文件名上传即可
 
-`GET /api/v1/datapoints/{id}/activities`：读活动清单。前端 Upload 页预览后点 “Import activities” 导入，下面显示清单（阶段对应不上的标橙色）。
+`GET /api/v1/datapoints/{id}/activities`：读活动清单。前端第 2 步 **Inventory**：页头 **Import file**（或 Data 卡片的 **Files**）打开文件视图，预览后点 “Import activities” 导入；**Activities** 卡片显示活动表（Type / Activity / Stage / Category / Amount / Unit / Factor；阶段对应不上、单位认不出、没分类的用琥珀色小字标出），可以搜索、按阶段筛选、只看 **Needs attention**（没分类、没匹配、单位认不出、阶段对不上）。页面顶部三张小卡片 Data → Classify → Match factors，每张显示状态和按钮（悬停看上次运行）。
 
-`GET /api/v1/datapoints/{id}/files`：导入过哪些文件（每个带活动条数）；`DELETE /api/v1/datapoints/{id}/files/{file_id}`：整次删除一次导入（导错文件时用）——这个文件的活动、过程链和没人用的过程一起删，Goal & Scope 的阶段不动；已审核过的拒绝（409 `import_has_reviews`）。Upload 页的 “Imported files” 表里每个文件有 Delete 按钮（先确认再删）。
+`GET /api/v1/datapoints/{id}/files`：导入过哪些文件（每个带活动条数）；`DELETE /api/v1/datapoints/{id}/files/{file_id}`：整次删除一次导入（导错文件时用）——这个文件的活动、过程链和没人用的过程一起删，Goal & Scope 的阶段不动；已审核过的拒绝（409 `import_has_reviews`）。Inventory 页文件视图的 “Imported files” 表里每个文件有 Delete 按钮（先确认再删）。
 
 ### Process Map（M8，只读）
 
-`GET /api/v1/datapoints/{id}/process-map`：阶段、过程（按阶段顺序）、流（活动，带标准化后的数量和单位、因子匹配状态）、过程链。前端 Upload 页活动清单上方切到 **Process map** 标签，样式照 ADVISE 的 process map：输入（IN，绿色胶囊）→ 过程（PROCESS，按阶段着色）→ 输出（OUT，蓝色胶囊），中间流（INT，橙色胶囊 + 橙色虚线）把各阶段的过程串成一条链，数量写在线上；活动清单版式没有输入 / 输出，标为 FLOW、放在输入一侧。
+`GET /api/v1/datapoints/{id}/process-map`：阶段、过程（按阶段顺序）、流（活动，带标准化后的数量和单位、因子匹配状态）、过程链。前端 Inventory 页 Activities 卡片右上角切到 **Process map**，样式照 ADVISE 的 process map：输入（IN，绿色胶囊）→ 过程（PROCESS，按阶段着色）→ 输出（OUT，蓝色胶囊），中间流（INT，橙色胶囊 + 橙色虚线）把各阶段的过程串成一条链，数量写在线上；活动清单版式没有输入 / 输出，标为 FLOW、放在输入一侧。
 - 布局按列排（`frontend/src/processMapLayout.ts` 的纯函数）：每段固定为“输入 | 过程 | 输出 | 中间流”，每列以同一条水平中线居中，主干线穿过的列在中线留出通道——规则固定、每次画得一样、可测试
 - 中间流的线会“流动”：虚线往前走，再加一个沿线移动的小圆点（系统开了“减少动态效果”时不显示圆点）
 - **点图例里的阶段（或点一个过程）**：这个阶段的过程和相连的流高亮，其余变暗，镜头平滑移到这个阶段；再点一次或点空白处取消
@@ -169,7 +170,7 @@ uv run uvicorn app.main:app --reload --app-dir backend     # 启动后端（改�
 - `llm.py`：调用 LLM 的薄客户端（读 `.env` 的 LLM_BASE_URL / LLM_API_KEY / LLM_MODEL）和测试用的 `FakeLLM`；测试不联网
 - `scrub.py`：发给 LLM 前把 `data/private/company_names.txt` 里的公司名换成 `[company]`
 
-在网页上运行：Upload 页活动清单上方点 **Classify activities**。后端 `POST /api/v1/datapoints/{id}/runs`（`{"kind": "classify"}`）建一条 `agent_run` 立刻返回 202，流水线在后台跑（`app/agent/runner.py`，自己开数据库会话）；前端每秒 `GET /api/v1/runs/{id}` 显示进度，跑完刷新清单。同一个 datapoint 同时只能有一次运行（409 `run_in_progress`）；没配置 LLM 返回 503 `llm_not_configured`；出错的运行标为 failed 并记下原因，已写的分类全部撤销；服务器重启时没跑完的运行标为 failed。活动清单的 Category 列可以手动改（`GET /api/v1/categories`、`PATCH /api/v1/activities/{id}`），改了就去掉“分不出来”的标记。
+在网页上运行：Inventory 页顶部 Classify 卡片点 **Classify activities**（跑过之后是 **Run again**）。后端 `POST /api/v1/datapoints/{id}/runs`（`{"kind": "classify"}`）建一条 `agent_run` 立刻返回 202，流水线在后台跑（`app/agent/runner.py`，自己开数据库会话）；前端每秒 `GET /api/v1/runs/{id}` 显示进度，跑完刷新清单。同一个 datapoint 同时只能有一次运行（409 `run_in_progress`）；没配置 LLM 返回 503 `llm_not_configured`；出错的运行标为 failed 并记下原因，已写的分类全部撤销；服务器重启时没跑完的运行标为 failed。活动清单的 Category 列可以手动改（`GET /api/v1/categories`、`PATCH /api/v1/activities/{id}`），改了就去掉“分不出来”的标记。
 
 评估（答案 = 专家标的类别，只在本机）：
 ```bash
@@ -187,7 +188,7 @@ uv run scripts/evaluate_classification.py               # 全部；逐条结果�
 - `match.py`：两次 LLM 判断的 prompt 和检查——查询扩展（每次 20 条，每条最多 6 个关键词：活动本身、按重量计的物品的主要材料、没有专门数据集的设备的代用产品、货运车型）；排序（候选编成 C01…，只能回这些编号，编造的一律丢掉；每个候选附来源，文献 / SEFR 因子再附 about = 它代表什么产品；prompt 写明新加坡的通行做法：用电用新加坡电网因子、一般废弃物按新加坡焚烧（回收的、车辆和电池除外）、通用产品优先用通用数据集而不是某个品牌型号的研究、清洁化学品用 cleaning consumables、没写车型的货运按轻型商用车、包车按 coach；可以选相近的代用品并注明；连代用品都没有时如实说明）
 - `match_graph.py`：prepare → expand → retrieve → rank（同时发 4 个请求）→ validate →（不合法的重试一次）→ save。结果存 `ef_mapping`（预填第 1 名，状态 suggested）和 `mapping_suggestion`（Top-3，每次运行都保留）；请求失败的加 `no_suggestion` 标记，重新运行会再试；**已审核过的活动不动**
 
-在网页上运行：Upload 页活动清单上方点 **Match emission factors**（和分类共用同一套后台运行和进度条：`POST /api/v1/datapoints/{id}/runs`，`{"kind": "match"}`；`GET .../runs/latest?kind=match`）。结果用 `GET /api/v1/datapoints/{id}/mappings` 读（每条活动的预填因子、最近一次运行的 Top-3 和理由、是否“没有合适因子 / 没给出建议”），活动清单的 **Suggested factor** 列显示第 1 名和置信度，悬停看 Top-3。逐条确认 / 改选在审核页（#9）。跑过之后如果还有没结果的活动（请求失败的、后来新导入的），按钮旁会出现 “Match N without suggestions” / “Classify N unclassified”：只处理这些（`{"scope": "missing"}`），已有结果的不动、不再花 token；“Match again / Classify again” 是全部重跑。
+在网页上运行：Inventory 页顶部 Match factors 卡片点 **Match emission factors**（和分类共用同一套后台运行和进度条：`POST /api/v1/datapoints/{id}/runs`，`{"kind": "match"}`；`GET .../runs/latest?kind=match`）。结果用 `GET /api/v1/datapoints/{id}/mappings` 读（每条活动的预填因子、最近一次运行的 Top-3 和理由、是否“没有合适因子 / 没给出建议”），活动表的 **Factor** 列显示 Matched / No suitable factor / No suggestion，悬停看 Agent 选的因子、Top-3 和理由。逐条确认 / 改选在审核页（#9）。跑过之后如果还有没结果的活动（请求失败的、后来新导入的），卡片上会出现 “Match N without suggestions” / “Classify N unclassified”：只处理这些（`{"scope": "missing"}`），已有结果的不动、不再花 token；“Run again” 是全部重跑。
 
 评估（答案 = 专家在 Matrix 里选的因子，只在本机；在内存数据库里跑，不改动 `data/app.db`；LLM 回答缓存在 `outputs/match_llm_cache.json`）：
 ```bash
@@ -204,13 +205,13 @@ uv run scripts/evaluate_matching.py                                # 全部 362 
 
 ### 审核页（Issue #9）
 
-网页第 3 步 **Review**：每条活动一行——活动（数量、单位、阶段）/ Agent 选的因子（置信度、理由）/ 单位 / 状态。需要注意的行浅橙色底、排在最前，并写明原因：请求失败没有建议、Agent 说没有合适因子、置信度低于 90%、因子的单位和活动不同又没有换算。90% 的依据：10/18 全量评估里置信度 ≥ 0.9 的第 1 名 83% 和专家一致，0.8–0.9 只有 47%；10/21 改进排序后分别是 95% 和 72%，0.9 以下仍明显更容易错，门槛不变。
+网页第 3 步 **Review**，左右两张卡片：左边是活动清单（一行状态如 Low confidence / To review / Accepted、置信度，需要注意的排在最前；筛选 All / To review / Attention），右边是选中那条的全部内容（类型、阶段、类别、需要注意的原因、Agent 建议的因子和理由、置信度、单位换算、操作、Agent 的其他建议、搜索因子库）。需要注意的原因：请求失败没有建议、Agent 说没有合适因子、置信度低于 90%、因子的单位和活动不同又没有换算。90% 的依据：10/18 全量评估里置信度 ≥ 0.9 的第 1 名 83% 和专家一致，0.8–0.9 只有 47%；10/21 改进排序后分别是 95% 和 72%，0.9 以下仍明显更容易错，门槛不变。
 
-- **Accept**：接受预填的因子（Agent 说没有合适因子时按钮是 **Confirm none**）；**Undo** 撤销，回到待审
-- **Change**：换 Top-3 里的另一个、搜索因子库（每个词都要出现在因子名里，也可以输编号；所有地区版本都列出），或标“没有合适因子”
-- 勾选多行 → 底部 **Confirm selected** 一起接受（已审核的、没有建议的跳过）
-- **单位换算**（Unit 列，FR-07）：活动和因子单位相同直接用；同一种量（kWh ↔ MJ、kg ↔ metric ton、l ↔ m3、m ↔ km、m2 ↔ ha；因子按 Wh、g 等非标准写法给值时也一样）按单位定义自动换算；不同的量（升柴油 → MJ 要热值、m3 水 → kg 要密度）不能猜，点 **Add conversion** 填“1 l = ? MJ”和来源 / 假设（必填）。缺换算的行一直标橙色（已审核的也是），因为算不出结果
-- 页面底部 **Audit log**：每个决定（和类别的手动修改）一条记录：前后的因子、当时 Agent 的 Top-3、谁、什么时间。登录功能做好之前，“谁”都记为 researcher
+- **Accept**：接受预填的因子（Agent 说没有合适因子时按钮是 **Confirm no suitable factor**）；**Undo** 撤销，回到待审；做完一条（且没有遗留问题）自动跳到下一条待审的
+- 改选：**Other suggestions** 里点 **Use this**，或点 **Choose another** 搜索因子库（每个词都要出现在因子名里，也可以输编号；所有地区版本都列出）；或点 **No suitable factor**
+- 页头 **Accept N high-confidence**：一次接受所有待审、置信度 ≥ 90%、没有其他问题（如单位不同）的建议，先确认（批量确认接口，已审核的、没有建议的跳过）
+- **单位换算**（因子框里的 Unit conversion 一行，FR-07）：活动和因子单位相同直接用；同一种量（kWh ↔ MJ、kg ↔ metric ton、l ↔ m3、m ↔ km、m2 ↔ ha；因子按 Wh、g 等非标准写法给值时也一样）按单位定义自动换算；不同的量（升柴油 → MJ 要热值、m3 水 → kg 要密度）不能猜，点 **Add conversion** 填“1 l = ? MJ”和来源 / 假设（必填）。缺换算的行一直标橙色（已审核的也是），因为算不出结果
+- **审计日志**：每个决定（和类别的手动修改）一条记录：前后的因子、当时 Agent 的 Top-3、谁、什么时间。页面上在顶栏铃铛（最近操作）→ **View all** 里逐条看；导出文件的 Audit Log 表有全部字段。登录功能做好之前，“谁”都记为 researcher
 
 接口：`PATCH /api/v1/mappings/{id}`（`{"action": "accept" | "choose" | "no_suitable" | "reopen", "factor_id"}`）、`POST /api/v1/datapoints/{id}/mappings/confirm`、`GET /api/v1/factors?q=`、`GET /api/v1/datapoints/{id}/audit-log`、`GET /api/v1/datapoints/{id}/mappings?sort=attention`、`PUT / DELETE /api/v1/mappings/{id}/conversion`（`{"factor", "source"}`）。改动和它的审计日志在同一个数据库事务里保存，不会出现“改了却没记录”。
 
@@ -221,7 +222,7 @@ uv run scripts/evaluate_matching.py                                # 全部 362 
 - **公式**：每条 flow 的影响 = 数量 × 单位换算 × 因子值，对 Goal & Scope 选的每个指标都算；总量 ÷ 参考流数量 = 每功能单位。全部是确定性代码（`app/lcia.py`），不用 LLM
 - **只算已接受（Approved）的映射**。算不出的 flow 绝不当 0：每条写明原因——没匹配、未审核、没有合适因子、没有数量、缺单位换算、因子在这个指标下没有值（SEFR / 文献因子只有 GWP）；每个指标显示覆盖率（有值的 flow 占比）和各原因的条数
 - 所有 flow 按正数相加（导入时数量已取绝对值）；中间流在 `process_link` 里，不是活动，不会重复计算
-- 页面：指标切换（GWP100 / CED / Water use 等短名字；指标多于 4 个时改为下拉框）、每功能单位总量（大字）、参考流总量、覆盖率；清单按 阶段 → 过程 → flow 分组，每组有小计和占比
+- 页面：上面一张卡片四格——选影响指标（下拉框，如 “GWP100 · climate change”）、每功能单位总量（大字；kg 级数字太大时整页改用 t）、覆盖率（条数 + 进度条）、还没算进去的条数（**Resolve in Review** 去审核页）。下面 **Analysis** 卡片五个视图：**Hotspots**（阶段 × 类别 + 各类别占比条）、**Contributors**（贡献最大的 flow）、**Completeness**（写着没算进去的条数）、**Sensitivity**、**Raw data**（按 阶段 → 过程 → flow 分组的清单，每组有小计和占比）
 - 文件里的换算系数（Matrix 的 Conversion 列）和 Goal & Scope 的参考流数量不一致时显示警告（不阻止计算）
 - Goal & Scope 没填参考流数量或没选指标：409 `goal_scope_incomplete`
 - 验证：`backend/tests/test_api_results.py` 用一个虚构的小数据集，注释里写出手算过程，系统结果和手算一致（要求 ≤ 0.1%，实际只有浮点误差）
@@ -229,16 +230,16 @@ uv run scripts/evaluate_matching.py                                # 全部 362 
 
 ### 结果解读（Issue #19，M6）
 
-LCA 第 ④ 步，显示在结果页总量下面：`GET /api/v1/datapoints/{id}/interpretation?category=gwp100&top=10`（category 不写时用 Goal & Scope 的第一个指标）。
+LCA 第 ④ 步，结果页 Analysis 卡片的 Hotspots、Contributors 和 Completeness：`GET /api/v1/datapoints/{id}/interpretation?category=gwp100&top=10`（category 不写时用 Goal & Scope 的第一个指标）。
 
 - **热点**：按 阶段 × 类别 汇总，Tier 1（Materials and equipment / Electricity / Waste / Transport）和 Tier 2（加上 Office / Service related / Employee Commute），和专家 Matrix 的 Hotspot categories sheet 同一个结构（行 = 类别，列 = 阶段）；没有类别的 flow 归到 Unclassified。各格加起来 = 总量（测试检查）；格子底色越深占比越大
 - **贡献最大的 flow**：按影响排序的前 N 条，带阶段、类别、占总量的比例
-- **完整性**：每个指标的覆盖率；没算进结果的 flow 按原因列出（没匹配 / 未审核 / 没有合适因子 / 缺单位换算 / 没有数量 / 因子没有这个指标的值）。点 flow 名字跳过去处理：没匹配的去导入页跑匹配，其余去审核页并定位、高亮那一行
+- **完整性**：每个指标的覆盖率；没算进结果的 flow 按原因列出（没匹配 / 未审核 / 没有合适因子 / 缺单位换算 / 没有数量 / 因子没有这个指标的值）。一条 flow 一行；点名字跳过去处理：没匹配的去 Inventory 页跑匹配，其余去审核页并打开那一条
 - 只用已经算出来的值（`app/lcia.py`），不重新计算
 
 ### 敏感性分析（S5，FR-31）
 
-结果页“解读”下面：**如果某条 flow 不用现在的因子、改用 Agent 的第 2 / 第 3 个建议，总量会变多少？**
+结果页 Analysis 卡片的 Sensitivity：**如果某条 flow 不用现在的因子、改用 Agent 的第 2 / 第 3 个建议，总量会变多少？**
 变化大的 flow 值得多核对一下，变化小的可以放心接受——这是因子匹配 Agent（第 ③ 步）和结果解读（第 ④ 步）的结合点。
 - `GET /api/v1/datapoints/{id}/sensitivity?category=gwp100&top=10`：已算进结果的 flow 里，换成其他建议后总量变化最大的 N 条
 - `GET /api/v1/datapoints/{id}/sensitivity/{activity_id}`：一条 flow 的每个候选在每个指标下的 flow 影响、总量和变化（页面上点 flow 名字打开）
@@ -247,7 +248,7 @@ LCA 第 ④ 步，显示在结果页总量下面：`GET /api/v1/datapoints/{id}/
 
 ### 导出（Issue #12，M5）
 
-结果页右上角 **Export: Excel / JSON**：`GET /api/v1/datapoints/{id}/export?format=xlsx|json&allow_open=false`。每个 datapoint 一个 Excel，JSON 是同样的内容。
+结果页（和研究总览）右上角 **Export**，选 Excel 或 JSON：`GET /api/v1/datapoints/{id}/export?format=xlsx|json&allow_open=false`。每个 datapoint 一个 Excel，JSON 是同样的内容。
 
 - **Summary**：按 LCA 四步写的结果摘要——1 Goal and scope、2 Inventory overview（各阶段 flow 数、审核状态、因子来源）、3 各指标结果（每功能单位、总量、覆盖率）、4 热点（阶段 × Tier 1）和贡献最大的 flow、5 完整性（没算进去的 flow 和原因）、6 局限（线性模型、只算已接受的因子、SEFR / 文献只有 GWP、含 ecoinvent 时提醒许可、有未审核行时提醒）
 - **Activity Table**：每条 flow 的阶段、过程、类型、原始和标准化的数量 / 单位、类别（Tier 1 / 2）、来源文件和行号、审核状态
@@ -259,7 +260,7 @@ LCA 第 ④ 步，显示在结果页总量下面：`GET /api/v1/datapoints/{id}/
 
 ### Dashboard（M7，FR-32）
 
-页面顶部切到 **Dashboard**：每个 datapoint 一行——① Goal & Scope 是否设置、② 活动条数和导入的文件数、③ 已审核的比例（已审核 / 待审 / 还没匹配）、④ 主要结果（GWP100 的每功能单位值和覆盖率；Goal & Scope 没选 GWP100 时用第一个指标），以及下一步该做什么；点 **Open** 选中这个 datapoint 并打开那一步。
+左侧导航 Library 下点 **All studies**：每个 datapoint 一行——① Goal & Scope 是否设置、② 活动条数和导入的文件数、③ 已审核的比例（已审核 / 待审 / 还没匹配）、④ 主要结果（GWP100 的每功能单位值和覆盖率；Goal & Scope 没选 GWP100 时用第一个指标），以及下一步该做什么；点 **Open** 选中这个 datapoint 并打开那一步。
 
 - `GET /api/v1/dashboard`（`app/api/dashboard.py`）：数字不另算——结果直接调用结果页用的 `lcia.calculate`，审核计数和审核页同一个定义（approved / rejected = 已审核，suggested = 待审），Goal & Scope 和 StudyBar 的“已设置”同一个判断 → FR-32 验收“和各页面上的一致”由构造保证，测试逐项对照
 - 一条 flow 都没算进去时不显示 0（那不是排放为 0，是还没有结果）
@@ -295,13 +296,26 @@ uv run alembic downgrade -1                                  # 撤销最近一�
 需要：Node 24 LTS。以下命令都在 `frontend/` 里运行。
 
 ```
-frontend/src/App.tsx            页面框架：顶栏 + Goal & Scope / 上传 / 审核 / 结果步骤条 + 后端连接状态
-frontend/src/StudyBar.tsx       “当前研究”栏：选择或新建项目和 datapoint
-frontend/src/GoalScopePage.tsx  ① Goal & Scope 表单（阶段可增删、调顺序；默认指标 GWP100 + CED + 用水）
-frontend/src/UploadPage.tsx     第 1 步上传页：拖入文件 → 原样预览（行号、A/B/C 列名、切换工作表、错误提示）
-frontend/src/ResultsPage.tsx    第 4 步结果页：指标切换、每功能单位总量、覆盖率、按阶段 / 过程分组的清单
-frontend/src/InterpretationPanel.tsx 结果页里的解读：热点表、贡献最大的 flow、完整性（点 flow 跳到审核页 / 导入页）
-frontend/src/ExportButtons.tsx  结果页右上角的导出按钮（Excel / JSON；有未审核的行先确认）
+frontend/src/App.tsx            页面框架：左侧白色侧栏（logo、研究切换卡片、Overview、LCA 四步（完成打勾、Review 显示待审数）、Library、Guide）+ 顶栏（面包屑、搜索因子库、最近操作、用户）；后端连不上时显示提示
+frontend/src/OverviewPage.tsx   研究总览：下一步该做什么、四步各自的状态、影响主要来自哪里、最近操作
+frontend/src/RecentActivity.tsx 最近操作（导入、Agent 运行、审核决定；总览、铃铛、View all 共用）
+frontend/src/FactorsPage.tsx    Library → Emission factors：搜索因子库
+frontend/src/Guide.tsx          侧栏 Guide：当前这一页的说明
+frontend/src/theme.ts           设计规则：颜色、字体、尺寸（antd 主题也用它）
+frontend/src/ui.tsx             公用小组件：页头、白色卡片、类型标签、提示条、Continue 按钮
+frontend/src/Icon.tsx           线性图标
+frontend/src/Status.tsx         状态写法：圆点 + 一句话
+frontend/src/CradleLogo.tsx     CRADLE 的 logo（SVG；悬停显示全称）
+frontend/src/StudyBar.tsx       研究切换卡片里：选择或新建项目和 datapoint
+frontend/src/GoalScopePage.tsx  ① Goal & Scope 表单（每个字段有说明；阶段可增删、调顺序；默认指标 GWP100 + CED + 用水）
+frontend/src/UploadPage.tsx     ② Inventory 页：Data / Classify / Match 三张卡片 + Activities 卡片（Table / Process map）+ 文件视图
+frontend/src/ActivityTable.tsx  Inventory 页的活动表（类型、阶段、类别下拉框、数量、单位、因子状态）
+frontend/src/AgentRunPanel.tsx  运行分类 / 匹配的卡片：按钮、进度和上次运行
+frontend/src/ReviewPage.tsx     ③ 审核页：左边清单 + 右边选中那条的因子、换算、其他建议、搜索；一键接受 ≥ 90%
+frontend/src/ResultsPage.tsx    ④ 结果页：四格概要（指标、每功能单位总量、覆盖率、未计入）+ Analysis（Hotspots / Contributors / Completeness / Sensitivity / Raw data）
+frontend/src/InterpretationPanel.tsx 结果页的热点表和类别占比、贡献最大的 flow、完整性（点 flow 跳到审核页 / Inventory 页）
+frontend/src/SensitivityPanel.tsx 结果页的敏感性分析
+frontend/src/ExportButtons.tsx  Export 按钮（选 Excel / JSON；有未审核的行先确认）
 frontend/src/format.ts          显示用的小函数（Excel 式列名、长小数 6 位有效数字、结果数值 4 位有效数字、缺值原因文字）
 frontend/src/api.ts             调用后端接口的函数
 frontend/src/*.test.tsx         前端测试（vitest）；testUtils.ts 是测试用的假后端
@@ -316,7 +330,7 @@ npm run lint         # 代码规范检查（oxlint）
 npm run build        # 类型检查 + 打包成 dist/（上线用）
 ```
 
-本地同时运行前后端：一个 Terminal 窗口启动后端（见上一节），另一个窗口在 `frontend/` 里 `npm run dev`，然后打开 http://localhost:5173/ ，页面显示 “Backend connected” 即表示前端已连通后端。
+本地同时运行前后端：一个 Terminal 窗口启动后端（见上一节），另一个窗口在 `frontend/` 里 `npm run dev`，然后打开 http://localhost:5173/ ；后端连不上时页面顶部会显示红色提示，没有提示就表示已连通。
 
 ## 用 Docker 一键运行（Issue #4）
 
@@ -326,7 +340,7 @@ npm run build        # 类型检查 + 打包成 dist/（上线用）
 docker compose up --build        # 构建并启动：数据库（PostgreSQL）+ 后端 + 前端
 ```
 
-浏览器打开 http://localhost:8080 ，页面显示 “Backend connected” 即成功。`Ctrl + C` 停止；`docker compose down` 删除容器（数据还在 Docker 卷里），`docker compose down --volumes` 连数据库一起删。
+浏览器打开 http://localhost:8080 ，页面打开且没有“Backend not reachable”提示即成功。`Ctrl + C` 停止；`docker compose down` 删除容器（数据还在 Docker 卷里），`docker compose down --volumes` 连数据库一起删。
 
 ```
 docker-compose.yml        三个服务：db（postgres:17）、backend、frontend；数据库健康后才启动后端
@@ -417,7 +431,7 @@ uv run scripts/import_factors.py --sources public     # 公开版：只有 SEFR 
 
 ## 演示数据（Week 7）
 
-`data/demo/demo_security_services.xlsx`：给导师、答辩、demo 视频用的演示文件，**可以公开展示**。和导师的 Matrix 同一种 ISO 技术矩阵版式，在 Upload 页直接导入即可（73 条活动、4 个阶段、3 条阶段链）。
+`data/demo/demo_security_services.xlsx`：给导师、答辩、demo 视频用的演示文件，**可以公开展示**。和导师的 Matrix 同一种 ISO 技术矩阵版式，在 Inventory 页点 Import file 直接导入即可（73 条活动、4 个阶段、3 条阶段链）。
 
 - 底稿是一个文献型的安保服务 Matrix（不是真实客户）：保留活动名、单位、输入 / 输出、阶段和阶段链
 - **所有数量都是虚构的**：原值乘 0.5–1.5 的随机系数再取 3 位有效数字；不带任何因子和因子数值；文件里的 “About this file” 表写明了这些
