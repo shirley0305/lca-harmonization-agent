@@ -117,7 +117,7 @@ describe('App with the dashboard', () => {
       'GET /api/v1/impact-categories': [],
     })
     render(<App />)
-    fireEvent.click(screen.getByText('Dashboard'))
+    fireEvent.click(screen.getByRole('button', { name: 'All studies' }))
     const b = (await screen.findByText('Contract B')).closest('tr') as HTMLElement
     fireEvent.click(within(b).getByRole('button', { name: 'Open Contract B' }))
     // 切到另一个项目、选中 Contract B，打开 Goal & Scope
@@ -126,7 +126,7 @@ describe('App with the dashboard', () => {
     )
 
     // 回到 Dashboard，打开同一项目里的 Contract A（不是默认的第一个）→ 审核页
-    fireEvent.click(screen.getByText('Dashboard'))
+    fireEvent.click(screen.getByRole('button', { name: 'All studies' }))
     const a = (await screen.findAllByText('Contract A'))[0].closest('tr') as HTMLElement
     fireEvent.click(within(a).getByRole('button', { name: 'Open Contract A' }))
     await waitFor(() => expect(calls.some((c) => c.url.startsWith('/api/v1/datapoints/3/mappings'))).toBe(true))

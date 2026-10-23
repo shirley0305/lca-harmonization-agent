@@ -1,5 +1,5 @@
 // 预览表格用的小工具函数（单独一个文件：组件文件只导出组件，热更新才正常）
-import type { Cell, MissingReason, NextStep } from './api'
+import type { Cell, Mapping, MissingReason, NextStep } from './api'
 
 // 列名像 Excel 一样用 A、B、…、Z、AA、AB…，方便研究员对照原文件
 export function columnLetter(index: number): string {
@@ -57,3 +57,78 @@ export const NEXT_STEP: Record<NextStep, { text: string; step: number }> = {
   results: { text: 'Results ready', step: 3 },
 }
 
+
+// ---- 10/23 页面改版（照“舒适版”效果图）用到的显示格式 ----
+
+// 类别：后端的 "Electricity (Office)" → 页面显示 "Electricity · Office"（“Employee Commute” 简写为 “Commute”）
+export function categoryLabel(c: string | null): string {
+  if (!c) return ''
+  const m = /^(.*?)\s*\((.*)\)$/.exec(c)
+  if (!m) return c
+  const scope = m[2] === 'Employee Commute' ? 'Commute' : m[2]
+  const main = m[1] === 'Materials and equipment' ? 'Materials' : m[1]
+  return `${main} · ${scope}`
+}
+
+// 地区代码 → 名字（只翻常见的几个，其余照原样）
+const GEOGRAPHY: Record<string, string> = { SG: 'Singapore', GLO: 'Global', RoW: 'Rest of world', RER: 'Europe' }
+export const geographyLabel = (g: string | null) => (g ? (GEOGRAPHY[g] ?? g) : '')
+
+// 因子来源的短名字
+export const sourceLabel = (s: string) => (s.startsWith('Literature') ? 'Literature' : s)
+
+// 因子的一行说明：来源 · 地区 · per 单位（如 “ecoinvent · Singapore · per kWh”）
+export function factorLine(f: { source: string; geography: string | null; unit: string }) {
+  return [sourceLabel(f.source), geographyLabel(f.geography), `per ${f.unit}`].filter(Boolean).join(' · ')
+}
+
+// 活动数量：大的取整加千分位（1,046,990），小的保留 4 位有效数字（0.11、985.5）
+export function formatAmount(x: number | null): string {
+  if (x === null) return '—'
+  const abs = Math.abs(x)
+  if (abs >= 1000) return Math.round(x).toLocaleString('en')
+  if (abs === 0) return '0'
+  if (abs < 1e-3) return x.toExponential(2)
+  return String(Number(x.toPrecision(4)))
+}
+
+// 结果的单位换算：kg 级的数字太大（828,200 kg）时改用 t（828.2 t），整页用同一个倍数
+export function impactScale(unit: string, magnitude: number): { factor: number; unit: string } {
+  if (unit.startsWith('kg ') && Math.abs(magnitude) >= 1000) return { factor: 1 / 1000, unit: `t ${unit.slice(3)}` }
+  return { factor: 1, unit }
+}
+
+// 功能单位的简写：“1 contract” → “contract”（用在 “t CO2-eq / contract”）
+export const perUnit = (fu: string | null) => (fu ? fu.replace(/^1\s+/, '') : 'functional unit')
+
+// 指标的长名字（下拉框里 “GWP100 · climate change”）
+export const LONG_NAMES: Record<string, string> = {
+  gwp100: 'climate change',
+  ced_total: 'energy demand',
+  recipe_h_water_use: 'water use',
+}
+
+// 时间：今天 → “Today 09:31”，昨天 → “Yesterday”，更早 → “21 Oct”
+export function whenText(iso: string, now = new Date()): string {
+  const t = new Date(iso)
+  const day = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
+  const diff = Math.round((day(now) - day(t)) / 86_400_000)
+  if (diff === 0) return `Today ${t.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}`
+  if (diff === 1) return 'Yesterday'
+  return t.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })
+}
+
+// 审核：置信度门槛（和后端 app/api/mappings.py 一致）和“一键接受”的条件——
+// 待审、有因子、置信度 ≥ 90%、没有别的问题（如单位不同）
+export const LOW_CONFIDENCE = 0.9
+export const isRoutine = (m: Mapping) =>
+  m.status === 'suggested' && m.chosen !== null && (m.confidence ?? 0) >= LOW_CONFIDENCE && m.attention.length === 0
+
+// 结果的短格式（总览、热点、类别占比）：≥ 1 保留 1 位小数（772.6），≥ 0.01 保留 2 位（0.07），更小的写 <0.01
+export function formatImpact(x: number): string {
+  const abs = Math.abs(x)
+  if (abs === 0) return '0'
+  if (abs >= 1) return x.toLocaleString('en', { maximumFractionDigits: 1 })
+  if (abs >= 0.01) return x.toFixed(2)
+  return x > 0 ? '<0.01' : '>−0.01'
+}

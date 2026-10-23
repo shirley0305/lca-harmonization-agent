@@ -40,29 +40,39 @@ afterEach(() => {
 })
 
 describe('InterpretationPanel', () => {
-  it('shows the hotspot table by stage and category with totals', async () => {
+  it('shows the hotspot table by stage and category and the share of each category', async () => {
     fakeBackend({ 'GET /api/v1/datapoints/3/interpretation?category=gwp100': DATA })
     render(<InterpretationPanel datapointId={3} category="gwp100" shortName="GWP100" />)
-    expect(await screen.findByText('Hotspots — GWP100 by stage and category')).toBeInTheDocument()
-    const row = screen.getByText('Electricity', { selector: 'td' }).closest('tr') as HTMLElement
+    expect(await screen.findByText(/Hotspots — GWP100 by stage and category/)).toBeInTheDocument()
+    const row = screen.getAllByText('Electricity')[0].closest('tr') as HTMLElement
     expect(row).toHaveTextContent('6')
     expect(row).toHaveTextContent('60%')
-    expect(screen.getByText('Total (kg CO2-eq / FU)')).toBeInTheDocument()
+    expect(screen.getByText('Share by category')).toBeInTheDocument()
     fireEvent.click(screen.getByText('Tier 2'))
-    // 热点表的行 + 贡献表里那条 flow 的类别
-    expect(screen.getAllByText('Electricity (Office)', { selector: 'td' })).toHaveLength(2)
+    // Tier 2 的类别显示成短写法：热点表的行 + 占比图例
+    expect(screen.getAllByText('Electricity · Office')).toHaveLength(2)
   })
 
-  it('lists top contributors and the flows that are not counted, linking to where to fix them', async () => {
+  it('lists the top contributors, linking to the review page', async () => {
     fakeBackend({ 'GET /api/v1/datapoints/3/interpretation?category=gwp100': DATA })
     const onOpenFlow = vi.fn()
-    render(<InterpretationPanel datapointId={3} category="gwp100" shortName="GWP100" onOpenFlow={onOpenFlow} />)
-    expect(await screen.findByText('Grid electricity use')).toBeInTheDocument()
-    expect(screen.getByText(/GWP100: 2 of 4 flows \(50%\)/)).toBeInTheDocument()
+    render(<InterpretationPanel datapointId={3} category="gwp100" shortName="GWP100" onOpenFlow={onOpenFlow} show="contributors" />)
+    expect(await screen.findByText('Top contributors')).toBeInTheDocument()
+    fireEvent.click(screen.getByText('Grid electricity use'))
+    expect(onOpenFlow).toHaveBeenCalledWith(1, 'review')
+    expect(screen.queryByText('Share by category')).not.toBeInTheDocument()
+  })
+
+  it('lists the flows that are not counted, linking to where to fix them', async () => {
+    fakeBackend({ 'GET /api/v1/datapoints/3/interpretation?category=gwp100': DATA })
+    const onOpenFlow = vi.fn()
+    render(<InterpretationPanel datapointId={3} category="gwp100" shortName="GWP100" onOpenFlow={onOpenFlow} show="completeness" />)
+    expect(await screen.findByText(/GWP100: 2 of 4 flows \(50%\)/)).toBeInTheDocument()
     expect(screen.getByText('1 not reviewed')).toBeInTheDocument()
     fireEvent.click(screen.getByText('Laptop'))
     expect(onOpenFlow).toHaveBeenCalledWith(2, 'review')
     fireEvent.click(screen.getByText('Mystery flow'))
     expect(onOpenFlow).toHaveBeenCalledWith(5, 'upload')
+    expect(screen.queryByText('Top contributors')).not.toBeInTheDocument()
   })
 })

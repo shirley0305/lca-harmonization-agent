@@ -11,8 +11,10 @@ import {
   type SensitivityResult,
 } from './api'
 import { formatNumber, MISSING_TEXT, SHORT_NAMES } from './format'
+import { C } from './theme'
+import { SectionLabel } from './ui'
 
-// 敏感性分析（S5，FR-31），显示在结果页“解读”下面：
+// 敏感性分析（S5，FR-31），结果页的 Sensitivity 标签：
 // 如果某条 flow 不用现在的因子、改用 Agent 的第 2 / 第 3 个建议，总量会变多少？
 // 列表 = 已算进结果的 flow 里变化最大的几条；点 flow 名字打开抽屉，看每个候选在每个指标下的结果。
 
@@ -79,7 +81,7 @@ function FlowDrawer({
                 render: (_, o) => (
                   <div>
                     <Typography.Text strong={o.current}>{o.factor.name}</Typography.Text>
-                    <div style={{ fontSize: 12, color: '#888' }}>
+                    <div style={{ fontSize: 12, color: C.muted }}>
                       {optionLabel(o)}
                       {o.confidence !== null ? ` · ${Math.round(o.confidence * 100)}%` : ''} · {o.factor.unit} ·{' '}
                       {o.factor.source}
@@ -91,7 +93,7 @@ function FlowDrawer({
                 title: (
                   <span>
                     {SHORT_NAMES[c.code] ?? c.name}
-                    <div style={{ fontSize: 12, fontWeight: 'normal', color: '#888' }}>{c.unit} / FU</div>
+                    <div style={{ fontSize: 12, fontWeight: 'normal', color: C.muted }}>{c.unit} / FU</div>
                   </span>
                 ),
                 key: c.code,
@@ -146,12 +148,8 @@ export default function SensitivityPanel({ datapointId, category, shortName }: P
   const maxSwing = Math.max(...data.flows.map((f) => f.swing[category] ?? 0), 0)
   return (
     <div>
-      <div style={{ margin: '28px 0 8px', paddingTop: 16, borderTop: '1px solid #e5e5e5' }}>
-        <Typography.Title level={5} style={{ margin: 0 }}>
-          Sensitivity — how much does the factor choice matter?
-        </Typography.Title>
-      </div>
-      <Typography.Paragraph type="secondary" style={{ fontSize: 12 }}>
+      <SectionLabel style={{ marginBottom: 4 }}>How much does the factor choice matter?</SectionLabel>
+      <Typography.Paragraph type="secondary" style={{ fontSize: 13.5 }}>
         The change in the total {shortName} if a flow used the agent’s other suggestions instead of the current factor.
         Flows with large changes are worth a second look. Click a flow to see every impact category.
       </Typography.Paragraph>
@@ -172,7 +170,7 @@ export default function SensitivityPanel({ datapointId, category, shortName }: P
               render: (_, f) => (
                 <div>
                   <Typography.Link onClick={() => setOpen(f.activity_id)}>{f.name}</Typography.Link>
-                  <div style={{ fontSize: 12, color: '#888' }}>{f.stage}</div>
+                  <div style={{ fontSize: 12, color: C.muted }}>{f.stage}</div>
                 </div>
               ),
             },
@@ -204,8 +202,8 @@ export default function SensitivityPanel({ datapointId, category, shortName }: P
                 const s = f.swing[category] ?? 0
                 return (
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                    <div style={{ flex: 1, height: 6, background: '#eee' }}>
-                      <div style={{ width: `${maxSwing ? (s / maxSwing) * 100 : 0}%`, height: 6, background: '#c27c2c' }} />
+                    <div style={{ flex: 1, height: 6, borderRadius: 3, background: C.lineSoft, overflow: 'hidden' }}>
+                      <div style={{ width: `${maxSwing ? (s / maxSwing) * 100 : 0}%`, height: 6, background: C.leafPale }} />
                     </div>
                     <span style={{ width: 52, textAlign: 'right' }}>{`${Math.round(s * 1000) / 10}%`}</span>
                   </div>

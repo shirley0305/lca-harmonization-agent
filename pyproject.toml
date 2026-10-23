@@ -1,7 +1,7 @@
 [project]
 name = "lca-harmonization-agent"
 version = "0.1.0"
-description = "AI-Assisted LCA Platform: ISO 14040/44 LCA with an emission factor matching agent (NUS-ISS IA @ SIMTech)"
+description = "CRADLE (Comprehensive Reasoning Agent for Data-driven Life-cycle Evaluation): ISO 14040/44 LCA with an emission factor matching agent (NUS-ISS IA @ SIMTech)"
 requires-python = ">=3.12"
 dependencies = [
     "openai>=1.40",        # 调 LLM 的 SDK；DeepSeek 和 OpenAI 用同一套接口

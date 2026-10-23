@@ -76,28 +76,52 @@ afterEach(() => {
 })
 
 describe('ResultsPage', () => {
+  it('shows no result instead of 0 when no flow is counted yet', async () => {
+    const none = { flows: 2, with_value: 0, share: 0, missing: { not_matched: 2 } }
+    const empty = { ...RESULTS, categories: RESULTS.categories.map((c) => ({ ...c, total: 0, per_fu: 0, coverage: none })) }
+    fakeBackend({ 'GET /api/v1/datapoints/3/results': empty, ...INTERPRETATION })
+    render(<ResultsPage datapoint={DP} />)
+    expect(await screen.findByTestId('total-per-fu')).toHaveTextContent('—')
+    expect(screen.getByText('No flows counted yet')).toBeInTheDocument()
+  })
+
   it('shows the total per functional unit, coverage and why flows are not counted', async () => {
     fakeBackend({ 'GET /api/v1/datapoints/3/results': RESULTS, ...INTERPRETATION })
     render(<ResultsPage datapoint={DP} />)
     expect(await screen.findByTestId('total-per-fu')).toHaveTextContent('0.004')
-    expect(screen.getByText('kg CO2-eq per 1 m2 secured for one man-day')).toBeInTheDocument()
-    expect(screen.getByText(/Coverage: 1 of 2 flows \(50%\)/)).toBeInTheDocument()
-    expect(screen.getByText('1 of 2 flows are not counted in this total')).toBeInTheDocument()
-    expect(screen.getByText('Not counted: not reviewed')).toBeInTheDocument()
+    expect(screen.getByText('kg CO2-eq / m2 secured for one man-day')).toBeInTheDocument()
+    expect(screen.getByText('of 2 flows')).toBeInTheDocument() // 覆盖率：1 of 2
+    expect(screen.getByText('Not counted yet')).toBeInTheDocument()
     expect(screen.getByText(/converts one service into 2500/)).toBeInTheDocument()
-    // 分组：阶段 → 过程 → flow
+    // Analysis 卡片：默认 Hotspots；Completeness 上写着没算进去的条数
+    expect(screen.getByText('Completeness 1')).toBeInTheDocument()
+    // 没有 go（单独测这一页）时，Resolve in Review → Completeness 视图
+    fireEvent.click(screen.getByRole('button', { name: /Resolve in Review/ }))
+    expect(await screen.findByText('Every flow has a GWP100 value.')).toBeInTheDocument()
+    // 清单在 Raw data：阶段 → 过程 → flow，算不出的写原因
+    fireEvent.click(screen.getByText('Raw data'))
+    expect(await screen.findByText('Not counted: not reviewed')).toBeInTheDocument()
     expect(screen.getByText('Operations')).toBeInTheDocument()
     expect(screen.getByText('Ops')).toBeInTheDocument()
     expect(screen.getByText('Electricity')).toBeInTheDocument()
+  })
+
+  it('goes to the review page from “Resolve in Review”', async () => {
+    fakeBackend({ 'GET /api/v1/datapoints/3/results': RESULTS, ...INTERPRETATION })
+    const go = vi.fn()
+    render(<ResultsPage datapoint={DP} go={go} />)
+    fireEvent.click(await screen.findByRole('button', { name: /Resolve in Review/ }))
+    expect(go).toHaveBeenCalledWith('review')
   })
 
   it('switches the impact category', async () => {
     fakeBackend({ 'GET /api/v1/datapoints/3/results': RESULTS, ...INTERPRETATION })
     render(<ResultsPage datapoint={DP} />)
     await screen.findByTestId('total-per-fu')
-    fireEvent.click(screen.getByText('CED'))
+    fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Impact category' }))
+    fireEvent.click(await screen.findByTitle('CED — total (MJ-eq)'))
     expect(screen.getByTestId('total-per-fu')).toHaveTextContent('0.098')
-    expect(screen.getByText('MJ-eq per 1 m2 secured for one man-day')).toBeInTheDocument()
+    expect(screen.getByText('MJ-eq / m2 secured for one man-day')).toBeInTheDocument()
   })
 
   it('says what to do when the goal and scope is not complete', async () => {
@@ -113,6 +137,6 @@ describe('ResultsPage', () => {
 
   it('asks for a datapoint when none is chosen', () => {
     render(<ResultsPage datapoint={null} />)
-    expect(screen.getByText('Choose a datapoint above to see its results.')).toBeInTheDocument()
+    expect(screen.getByText('Choose a datapoint in the side bar to see its results.')).toBeInTheDocument()
   })
 })

@@ -1,8 +1,10 @@
 import { useState } from 'react'
-import { Alert, Button, InputNumber, Select, Space, Table, Tag, Tooltip, Typography } from 'antd'
+import { Alert, Button, InputNumber, Select, Space, Table, Tooltip, Typography } from 'antd'
 import type { TableColumnsType } from 'antd'
 import type { ColumnGuess, ColumnGuessResult, ColumnMapping } from './api'
 import { columnLetter } from './format'
+import Status from './Status'
+import { C } from './theme'
 
 // 表头识别 + 列映射（#7 ①，FR-03，Detailed Design Page 1）：
 // 系统认不出版式的表，先确认表头在第几行、每一列是什么，再导入。拿不准的列标橙色。
@@ -80,10 +82,10 @@ export default function ColumnMappingCard({
               setTouched((t) => new Set(t).add(c.index))
             }}
           />
-          {c.needs_review && !touched.has(c.index) && <Tag color="orange">Check</Tag>}
+          {c.needs_review && !touched.has(c.index) && <Status tone="attention">Check</Status>}
           {c.source === 'llm' && (
             <Tooltip title={`Suggested by the AI from the column title (${Math.round(c.confidence * 100)}%)`}>
-              <Tag>AI</Tag>
+              <span style={{ fontSize: 12, color: C.muted, borderBottom: `1px dotted ${C.muted}` }}>AI</span>
             </Tooltip>
           )}
         </Space>
@@ -130,11 +132,11 @@ export default function ColumnMappingCard({
         pagination={false}
         rowClassName={(c) => (c.needs_review && !touched.has(c.index) ? 'row-attention' : '')}
         onRow={(c) => ({
-          style: c.needs_review && !touched.has(c.index) ? { background: '#fff7e6' } : undefined,
+          style: c.needs_review && !touched.has(c.index) ? { background: C.amberTint } : undefined,
         })}
       />
       <Space>
-        <Tooltip title={!datapointName ? 'Choose a datapoint above first' : problem}>
+        <Tooltip title={!datapointName ? 'Choose a datapoint in the side bar first' : problem}>
           <Button
             type="primary"
             disabled={!datapointName || problem !== null}

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Alert, Empty, Segmented, Select, Spin, Table, Typography } from 'antd'
+import { Alert, Empty, Segmented, Select, Spin, Table, Tooltip, Typography } from 'antd'
 import type { TableColumnsType } from 'antd'
 import {
   ApiError,
@@ -9,18 +9,21 @@ import {
   type ResultFlow,
   type Results,
 } from './api'
-import { formatNumber, MISSING_TEXT, SHORT_NAMES } from './format'
+import { formatNumber, impactScale, LONG_NAMES, MISSING_TEXT, perUnit, SHORT_NAMES } from './format'
 import ExportButtons from './ExportButtons'
-import InterpretationPanel, { type FixStep } from './InterpretationPanel'
+import InterpretationPanel, { type FixStep, type View } from './InterpretationPanel'
+import type { Go } from './pages'
 import SensitivityPanel from './SensitivityPanel'
+import { C, FONT_DISPLAY, NUM } from './theme'
+import { ArrowLink, Bar, CalmNote, Card, Mono, PageHeader } from './ui'
 
-// ③ 结果页（M4，#11）：选一个影响指标 → 每功能单位的总量、覆盖率、按 阶段 → 过程 → flow 分组的清单。
-// 总量下面是 ④ 解读（M6，#19）：热点、贡献最大的 flow、完整性（见 InterpretationPanel）；
-// 再下面是敏感性分析（S5）：换成 Agent 的其他建议，总量变多少（见 SensitivityPanel）。
-// 算不出的 flow 不当 0：显示原因，并在覆盖率里说明有几条没算进去。
+// ④ 结果页（M4 #11 + M6 #19 + S5；10/23 照“舒适版”效果图）：
+// 上面一张卡片四格——选影响指标 / 每功能单位的总量 / 覆盖率 / 还没算进去的条数；
+// 下面 Analysis 卡片分五个视图：Hotspots（阶段 × 类别 + 类别占比）/ Contributors / Completeness /
+// Sensitivity（换成 Agent 的其他建议，总量变多少）/ Raw data（按 阶段 → 过程 → flow 分组的清单）。
+// 算不出的 flow 不当 0：显示原因，并在覆盖率里说明有几条没算进去。kg 太大时整页改用 t。
 
-// 指标多于这个数时改用下拉框，避免一排按钮超出页面
-const MAX_TABS = 4
+type Tab = View | 'sensitivity' | 'raw'
 
 // 表格的一行：阶段、过程或 flow（阶段和过程用 children 展开成树）
 interface Row {
@@ -41,12 +44,24 @@ function missingSummary(missing: Partial<Record<MissingReason, number>>) {
 interface Props {
   datapoint: Datapoint | null
   onOpenFlow?: (activityId: number, step: FixStep) => void // 完整性列表里点一条 flow：跳到能处理它的页面
+  go?: Go
 }
 
-export default function ResultsPage({ datapoint, onOpenFlow }: Props) {
+// 上面那张卡片的一格
+function Cell({ label, children, last }: { label: string; children: React.ReactNode; last?: boolean }) {
+  return (
+    <div style={{ padding: '20px 26px', borderRight: last ? undefined : `1px solid ${C.lineSoft}`, minWidth: 0 }}>
+      <div style={{ fontSize: 13, fontWeight: 600, color: C.soft, marginBottom: 6 }}>{label}</div>
+      {children}
+    </div>
+  )
+}
+
+export default function ResultsPage({ datapoint, onOpenFlow, go }: Props) {
   const [results, setResults] = useState<Results | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [code, setCode] = useState<string | null>(null)
+  const [tab, setTab] = useState<Tab>('hotspots')
 
   useEffect(() => {
     if (!datapoint) return
@@ -83,18 +98,35 @@ export default function ResultsPage({ datapoint, onOpenFlow }: Props) {
     }))
   }, [results, code])
 
+  const header = (actions?: React.ReactNode) => (
+    <PageHeader title="Results" subtitle="Impact per functional unit and where it comes from." actions={actions} />
+  )
   if (!datapoint) {
-    return <Empty style={{ marginTop: 48 }} description="Choose a datapoint above to see its results." />
+    return (
+      <>
+        {header()}
+        <Empty style={{ marginTop: 48 }} description="Choose a datapoint in the side bar to see its results." />
+      </>
+    )
   }
-  if (error) return <Alert style={{ marginTop: 24 }} type="info" title={error} showIcon />
+  if (error)
+    return (
+      <>
+        {header()}
+        <Alert type="info" title={error} showIcon />
+      </>
+    )
   if (!results || !category) return <Spin style={{ display: 'block', marginTop: 48 }} />
 
+  const scale = impactScale(category.unit, category.per_fu)
+  const k = scale.factor
   const total = category.per_fu
   const share = (v: number | null) =>
     v === null || total === 0 ? '' : `${Math.round((v / total) * 1000) / 10}%`
-  const perFu = `${category.unit} per ${results.functional_unit ?? 'functional unit'}`
+  const fu = perUnit(results.functional_unit)
   const { coverage } = category
   const notCounted = coverage.flows - coverage.with_value
+  const shortName = SHORT_NAMES[category.code] ?? category.name
 
   const columns: TableColumnsType<Row> = [
     {
@@ -105,11 +137,11 @@ export default function ResultsPage({ datapoint, onOpenFlow }: Props) {
     },
     {
       title: 'Quantity',
-      width: 140,
+      width: 150,
       render: (_, r) => {
         const f = r.flow
         if (!f || f.quantity === null) return null
-        return `${formatNumber(f.quantity)} ${f.unit ?? ''}`
+        return <Mono>{`${formatNumber(f.quantity)} ${f.unit ?? ''}`}</Mono>
       },
     },
     {
@@ -124,127 +156,147 @@ export default function ResultsPage({ datapoint, onOpenFlow }: Props) {
         return (
           <div>
             <Typography.Text ellipsis={{ tooltip: f.factor.name }}>{f.factor.name}</Typography.Text>
-            <div>
-              <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                per {f.factor.unit} · {f.factor.source}
-                {converted}
-              </Typography.Text>
+            <div style={{ color: C.muted, fontSize: 12.5 }}>
+              per {f.factor.unit} · {f.factor.source}
+              {converted}
             </div>
           </div>
         )
       },
     },
     {
-      title: `${category.unit} / FU`,
+      title: `${scale.unit} / FU`,
       align: 'right',
       width: 150,
       render: (_, r) => {
         if (r.value !== null) {
-          return <Typography.Text strong={r.level !== 'flow'}>{formatNumber(r.value)}</Typography.Text>
+          return <Mono style={{ fontWeight: r.level !== 'flow' ? 600 : 400 }}>{formatNumber(r.value * k)}</Mono>
         }
         const reason = r.flow?.missing[category.code]
         return (
-          <Typography.Text type="warning" style={{ fontSize: 12 }}>
-            {reason ? `Not counted: ${MISSING_TEXT[reason]}` : '—'}
-          </Typography.Text>
+          <span style={{ color: C.amber, fontSize: 12.5 }}>{reason ? `Not counted: ${MISSING_TEXT[reason]}` : '—'}</span>
         )
       },
     },
-    { title: 'Share', align: 'right', width: 80, render: (_, r) => share(r.value) },
+    { title: 'Share', align: 'right', width: 80, render: (_, r) => <Mono muted>{share(r.value)}</Mono> },
   ]
 
+  const panel = (view: View) => (
+    <InterpretationPanel
+      datapointId={results.datapoint_id}
+      category={category.code}
+      shortName={shortName}
+      onOpenFlow={onOpenFlow}
+      show={view}
+      scale={scale}
+    />
+  )
+
   return (
-    <div style={{ marginTop: 24 }}>
-      {/* 一行：左边切换指标，右边导出 */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-        <div>
-          {results.categories.length > 1 && results.categories.length <= MAX_TABS && (
-            <Segmented
-              value={category.code}
-              onChange={(v) => setCode(String(v))}
-              options={results.categories.map((c) => ({
-                value: c.code,
-                label: SHORT_NAMES[c.code] ?? c.name,
-                title: `${c.method} — ${c.name} (${c.unit})`,
-              }))}
-            />
-          )}
-          {results.categories.length > MAX_TABS && (
+    <div>
+      {header(<ExportButtons datapointId={results.datapoint_id} />)}
+
+      {/* 四格：指标 / 每功能单位 / 覆盖率 / 还没算进去的 */}
+      <Card padding={0} style={{ marginBottom: 18 }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'minmax(300px, 1.05fr) minmax(0, 1.25fr) minmax(0, 0.9fr) minmax(0, 0.9fr)', alignItems: 'stretch' }}>
+          <Cell label="Impact category">
             <Select
               aria-label="Impact category"
               value={category.code}
-              onChange={setCode}
-              style={{ width: 360, maxWidth: '100%' }}
+              onChange={(v) => setCode(String(v))}
+              style={{ width: '100%' }}
               options={results.categories.map((c) => ({
                 value: c.code,
-                label: `${SHORT_NAMES[c.code] ?? c.name} (${c.unit})`,
+                label: `${SHORT_NAMES[c.code] ?? c.name}${LONG_NAMES[c.code] ? ` · ${LONG_NAMES[c.code]}` : ''}`,
+                title: `${c.method} — ${c.name} (${c.unit})`,
               }))}
             />
-          )}
+          </Cell>
+          <Cell label="Per functional unit">
+            <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, flexWrap: 'wrap' }}>
+              <span
+                data-testid="total-per-fu"
+                style={{ fontFamily: FONT_DISPLAY, fontSize: 40, fontWeight: 600, letterSpacing: -0.6, lineHeight: 1.1, color: C.ink, ...NUM }}
+              >
+                {/* 一条都没算进去时不显示 0（不是“排放为 0”，而是还没有结果） */}
+                {coverage.with_value === 0 ? '—' : formatNumber(category.per_fu * k)}
+              </span>
+              <span style={{ color: C.soft }}>{coverage.with_value === 0 ? 'No flows counted yet' : `${scale.unit} / ${fu}`}</span>
+            </div>
+          </Cell>
+          <Cell label="Coverage">
+            <div style={{ display: 'flex', alignItems: 'baseline', gap: 6 }}>
+              <span style={{ fontFamily: FONT_DISPLAY, fontSize: 28, fontWeight: 600, ...NUM }}>{coverage.with_value}</span>
+              <span style={{ color: C.muted }}>of {coverage.flows} flows</span>
+            </div>
+            <div style={{ marginTop: 8 }}>
+              <Bar share={coverage.share} height={8} color={C.leaf} />
+            </div>
+          </Cell>
+          <Cell label="Not counted yet" last>
+            {notCounted > 0 ? (
+              <>
+                <Tooltip title={missingSummary(coverage.missing)}>
+                  <div style={{ display: 'flex', alignItems: 'baseline', gap: 6 }}>
+                    <span style={{ fontFamily: FONT_DISPLAY, fontSize: 28, fontWeight: 600, ...NUM }}>{notCounted}</span>
+                    <span>flows</span>
+                  </div>
+                </Tooltip>
+                <ArrowLink onClick={() => (go ? go('review') : setTab('completeness'))}>Resolve in Review</ArrowLink>
+              </>
+            ) : (
+              <div style={{ color: C.leaf, fontWeight: 500, marginTop: 8 }}>Every flow is counted</div>
+            )}
+          </Cell>
         </div>
-        <ExportButtons datapointId={results.datapoint_id} />
-      </div>
+      </Card>
 
-      <div style={{ margin: '24px 0', borderBottom: '1px solid #e5e5e5', paddingBottom: 16 }}>
-        <Typography.Text type="secondary">
-          {category.method} — {category.name}
-        </Typography.Text>
-        <div style={{ fontSize: 32, fontWeight: 600, lineHeight: 1.3 }} data-testid="total-per-fu">
-          {formatNumber(category.per_fu)}
-        </div>
-        <Typography.Text>{perFu}</Typography.Text>
-        <div style={{ marginTop: 8 }}>
-          <Typography.Text type="secondary">
-            Total for the reference flow ({formatNumber(results.reference_amount)}{' '}
-            {results.reference_unit}): {formatNumber(category.total)} {category.unit} · Coverage:{' '}
-            {coverage.with_value} of {coverage.flows} flows ({Math.round(coverage.share * 100)}%)
-          </Typography.Text>
-        </div>
-      </div>
-
-      {notCounted > 0 && (
-        <Alert
-          style={{ marginBottom: 12 }}
-          type="warning"
-          showIcon
-          title={`${notCounted} of ${coverage.flows} flows are not counted in this total`}
-          description={`${missingSummary(coverage.missing)}. The total is incomplete until they are resolved on the Review page.`}
-        />
-      )}
       {results.warnings.map((w) => (
-        <Alert key={w} style={{ marginBottom: 12 }} type="warning" showIcon title={w} />
+        <CalmNote key={w} style={{ marginBottom: 14 }}>
+          {w}
+        </CalmNote>
       ))}
 
-      <InterpretationPanel
-        datapointId={results.datapoint_id}
-        category={category.code}
-        shortName={SHORT_NAMES[category.code] ?? category.name}
-        onOpenFlow={onOpenFlow}
-      />
-
-      <SensitivityPanel
-        datapointId={results.datapoint_id}
-        category={category.code}
-        shortName={SHORT_NAMES[category.code] ?? category.name}
-      />
-
-      <div style={{ margin: '28px 0 8px', paddingTop: 16, borderTop: '1px solid #e5e5e5' }}>
-        <Typography.Title level={5} style={{ margin: 0 }}>
-          Inventory by stage and process
-        </Typography.Title>
-      </div>
-
-      <Table<Row>
-        size="small"
-        rowKey="key"
-        columns={columns}
-        dataSource={rows}
-        pagination={false}
-        // 默认全部展开（阶段和过程）；研究员可以收起不看的
-        expandable={{
-          defaultExpandedRowKeys: rows.flatMap((r) => [r.key, ...(r.children ?? []).map((c) => c.key)]),
-        }}
-      />
+      <Card
+        title="Analysis"
+        extra={
+          <Segmented<Tab>
+            value={tab}
+            onChange={setTab}
+            options={[
+              { value: 'hotspots', label: 'Hotspots' },
+              { value: 'contributors', label: 'Contributors' },
+              {
+                value: 'completeness',
+                label: notCounted > 0 ? `Completeness ${notCounted}` : 'Completeness',
+              },
+              { value: 'sensitivity', label: 'Sensitivity' },
+              { value: 'raw', label: 'Raw data' },
+            ]}
+          />
+        }
+        padding="18px 24px 24px"
+      >
+        {tab === 'hotspots' && panel('hotspots')}
+        {tab === 'contributors' && panel('contributors')}
+        {tab === 'completeness' && panel('completeness')}
+        {tab === 'sensitivity' && (
+          <SensitivityPanel datapointId={results.datapoint_id} category={category.code} shortName={shortName} />
+        )}
+        {tab === 'raw' && (
+          <Table<Row>
+            size="small"
+            rowKey="key"
+            columns={columns}
+            dataSource={rows}
+            pagination={false}
+            // 默认全部展开（阶段和过程）；研究员可以收起不看的
+            expandable={{
+              defaultExpandedRowKeys: rows.flatMap((r) => [r.key, ...(r.children ?? []).map((c) => c.key)]),
+            }}
+          />
+        )}
+      </Card>
     </div>
   )
 }
