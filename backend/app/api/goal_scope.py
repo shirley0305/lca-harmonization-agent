@@ -6,6 +6,9 @@
 - 阶段（系统边界）可以先空着（10/19）：第 ② 步导入 Matrix 时自动采用文件里的阶段，之后可以回来改；
   填了的阶段名字不能重复、不能为空。没有阶段时 complete 仍是 False
 - 读取时如果导入过的文件里有换算系数（Matrix 的 Conversion 列），一起返回，页面提示可以直接用作参考流数量
+- 分摊（10/26）：某个阶段记的是整个组织一段时间的总量时，给它设 amount ÷ total 的份额
+  （如 合同人日 ÷ 全公司年人日）。导入专业服务 Matrix 时自动从文件读；这里可以查看、修改。
+  PUT 不带 allocations = 保持原样（旧页面不受影响）；带了 = 按列表设置，没列到的阶段清除分摊
 """
 
 from fastapi import APIRouter
@@ -38,6 +41,19 @@ class ImpactCategoryOut(BaseModel):
     unit: str
 
 
+class StageAllocation(BaseModel):
+    """一个阶段的分摊：这份研究的量 ÷ 整个组织的量。"""
+
+    stage: str = Field(min_length=1, max_length=100)
+    amount: float = Field(ge=0)  # 如合同人日
+    total: float = Field(gt=0)  # 如全公司一年的人日（作除数，必须 > 0）
+    basis: str | None = Field(default=None, max_length=50)  # 如 "man-days"
+
+
+class StageAllocationOut(StageAllocation):
+    share: float  # amount ÷ total
+
+
 class GoalScopeIn(BaseModel):
     """PUT 的请求体：研究员在 Goal & Scope 页填的内容。"""
 
@@ -51,6 +67,7 @@ class GoalScopeIn(BaseModel):
     time_period: str | None = Field(default=None, max_length=100)
     geography: str | None = Field(default=None, max_length=100)
     impact_categories: list[str] = Field(min_length=1)  # 指标代码，如 "gwp100"
+    allocations: list[StageAllocation] | None = None  # None = 不改
 
 
 class FileReference(BaseModel):
@@ -75,6 +92,7 @@ class GoalScopeOut(BaseModel):
     time_period: str | None
     geography: str | None
     impact_categories: list[str]
+    allocations: list[StageAllocationOut] = Field(default_factory=list)
     complete: bool
     # 最近导入的文件里的换算系数（没有导入过、或文件没有 Conversion 列时为空）
     file_reference: FileReference | None = None
@@ -112,6 +130,17 @@ def to_out(session: Session, dp: Datapoint) -> GoalScopeOut:
         time_period=dp.time_period,
         geography=dp.geography,
         impact_categories=codes,
+        allocations=[
+            StageAllocationOut(
+                stage=s.name,
+                amount=s.allocation_amount,
+                total=s.allocation_total,
+                basis=s.allocation_basis,
+                share=s.allocation_share,
+            )
+            for s in dp.stages
+            if s.allocation_amount is not None and s.allocation_total
+        ],
         complete=bool(
             dp.functional_unit
             and dp.reference_amount
@@ -202,6 +231,19 @@ def put_goal_scope(datapoint_id: int, body: GoalScopeIn, session: SessionDep):
     if len({n.lower() for n in stage_names}) != len(stage_names):
         return api_error(422, "invalid_input", "stages: stage names must be unique")
 
+    allocations = {}  # 阶段名（小写）→ StageAllocation
+    for a in body.allocations or []:
+        key = a.stage.strip().lower()
+        if key not in {n.lower() for n in stage_names}:
+            return api_error(
+                422, "invalid_input", f"allocations: '{a.stage}' is not a stage"
+            )
+        if key in allocations:
+            return api_error(
+                422, "invalid_input", f"allocations: '{a.stage}' is listed twice"
+            )
+        allocations[key] = a
+
     codes = list(dict.fromkeys(body.impact_categories))  # 去重、保留顺序
     categories = session.scalars(
         select(ImpactCategory).where(ImpactCategory.code.in_(codes))
@@ -224,6 +266,12 @@ def put_goal_scope(datapoint_id: int, body: GoalScopeIn, session: SessionDep):
     dp.geography = blank_to_none(body.geography)
 
     replace_stages(session, dp, stage_names)
+    if body.allocations is not None:
+        for stage in dp.stages:
+            a = allocations.get(stage.name.lower())
+            stage.allocation_amount = a.amount if a else None
+            stage.allocation_total = a.total if a else None
+            stage.allocation_basis = blank_to_none(a.basis) if a else None
 
     by_code = {c.code: c for c in categories}
     dp.impact_categories = [by_code[c] for c in codes]

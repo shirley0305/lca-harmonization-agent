@@ -28,7 +28,10 @@ ISO 工作表的样子（行 = flow，列 = 过程）：
 - 一行 = 一条活动；阶段、过程只写在每组第一行（Excel 合并单元格），往下沿用
 - 没有中间流和 FU 行 → 没有阶段链、没有参考流；数量就是 Amount 列（都是正数），没有输入 / 输出列
 - 按表头文字找列，不写死列号；“Emission Factor Name” 是专家答案，不读
-- 读到 “Further Analysis” 停止
+- 读到 “Further Analysis” 停止；只从那张汇总表里读分摊用的两个数（10/26）：
+  “Total man-days/year”（全公司一年的人日）和 “Total man-days/contract”（这份合同的人日），
+  以及哪个阶段是全公司的量（和 “Total emissions/year” 同一行的阶段名）。专家在汇总表里的
+  排放算式不读——系统按 份额 = 合同人日 ÷ 全公司年人日 自己算（见 app/lcia.py）
 
 第三种版式（问卷式计算表，如 “Cleaning - Calculation.xlsx”，一个合同一张表）：
 
@@ -50,6 +53,7 @@ ISO 工作表的样子（行 = flow，列 = 过程）：
 """
 
 import io
+import re
 import zipfile
 from dataclasses import dataclass, field
 
@@ -115,6 +119,16 @@ class ReferenceFlow:
 
 
 @dataclass
+class Allocation:
+    """活动清单的汇总表里给的分摊：stage 阶段是整个组织的量，按 amount ÷ total 分给这份研究。"""
+
+    stage: str
+    amount: float  # 这份研究的量，如合同人日
+    total: float  # 整个组织的量，如全公司一年的人日
+    basis: str  # 如 "man-days"
+
+
+@dataclass
 class MatrixExtraction:
     sheet: str
     header_row: int
@@ -129,6 +143,7 @@ class MatrixExtraction:
     layout: str = ISO_MATRIX
     # 按列映射读的表（column_mapping）：研究员确认的 列号 → 含义，存进 source_file.profile
     columns: dict[str, str] | None = None
+    allocation: Allocation | None = None  # 只有活动清单版式（专业服务）有
 
 
 def extract_matrix(data: bytes, sheet: str | None = None) -> MatrixExtraction:
@@ -404,6 +419,7 @@ def _parse_activity_list(
     for idx in range(header_idx + 1, len(rows)):
         row = rows[idx]
         if any(_text(v).lower() == LIST_END for v in row):
+            _read_allocation(rows[idx:], idx + 1, result)
             break
         new_stage = next(
             (
@@ -454,6 +470,73 @@ def _parse_activity_list(
             "no_stages", "No life cycle stages found in the activity list."
         )
     return result
+
+
+_TOTAL_PER = re.compile(r"total\s+(.+?)\s*/\s*(year|contract)")
+
+
+def _read_allocation(rows: list[list], first_row: int, result: MatrixExtraction):
+    """从 Further Analysis 汇总表读分摊：每个数取标签右边第一个数字。读不全时给警告、不分摊。"""
+    # "year" / "contract" → (basis, 值, Excel 行号)
+    values: dict[str, tuple[str, float | None, int]] = {}
+    stage = None
+    for offset, row in enumerate(rows):
+        for col, cell in enumerate(row):
+            label = _text(cell).lower()
+            m = _TOTAL_PER.fullmatch(label)
+            if not m:
+                continue
+            basis, per = m.groups()
+            if basis == "emissions":
+                if per == "year" and stage is None:  # 这一行左边的阶段名 = 全组织的阶段
+                    stage = next(
+                        (
+                            s
+                            for s in result.stages
+                            if any(_text(v).lower() == s.lower() for v in row[:col])
+                        ),
+                        None,
+                    )
+                continue
+            number = next((v for v in row[col + 1 :] if _is_number(v)), None)
+            values.setdefault(per, (basis, number, first_row + offset))
+            if number is None:
+                result.warnings.append(
+                    f"Row {first_row + offset} ({_text(cell)}): no number found"
+                    " for the allocation."
+                )
+    if not values:
+        return
+    year, contract = values.get("year"), values.get("contract")
+    if stage is None:  # 汇总表没写阶段名：只有一个阶段名里有 organi(s/z)ation 时用它
+        named = [s for s in result.stages if "organi" in s.lower()]
+        stage = named[0] if len(named) == 1 else None
+    if (
+        stage is None
+        or not year
+        or not contract
+        or year[1] is None
+        or contract[1] is None
+        or year[1] <= 0
+        or contract[1] < 0
+    ):
+        result.warnings.append(
+            "The Further Analysis table has an allocation, but it could not be read"
+            " completely; organisation-level totals are not allocated."
+        )
+        return
+    result.allocation = Allocation(
+        stage=stage, amount=float(contract[1]), total=float(year[1]), basis=year[0]
+    )
+    # 合同人日也就是“1 份合同 = 多少个功能单位（人日）”：和矩阵版式的 Conversion 列同一个意思，
+    # Goal & Scope 页据此提示参考流数量
+    if result.reference_flow is None:
+        result.reference_flow = ReferenceFlow(
+            source_row=contract[2],
+            name=f"Total {contract[0]} per contract",
+            unit=contract[0],
+            conversion_factor=float(contract[1]),
+        )
 
 
 def _cell(row: list, col: int | None):

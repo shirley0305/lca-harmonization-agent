@@ -3,7 +3,7 @@ import { Alert, Segmented, Table, Typography } from 'antd'
 import type { TableColumnsType } from 'antd'
 import { ApiError, getInterpretation, type FlowRef, type Hotspot, type Interpretation, type MissingReason } from './api'
 import { categoryLabel, formatImpact, MISSING_TEXT } from './format'
-import { C } from './theme'
+import { C, SHADES } from './theme'
 import { Bar, Mono, SectionLabel } from './ui'
 
 // ④ Interpretation（M6，#19；10/23 照“舒适版”效果图）。结果页 Analysis 卡片里的三个视图：
@@ -28,9 +28,6 @@ const fixStep = (r: MissingReason): FixStep => (r === 'not_matched' ? 'upload' :
 
 const pct = (x: number) => `${Math.round(x * 1000) / 10}%`
 const pct0 = (x: number) => `${Math.round(x * 100)}%`
-
-// 类别占比条的颜色：同一种绿，由深到浅
-const SHADES = ['#4E9A74', '#8CC3A6', '#BFDCCB', '#DCEDE3', '#E9F2ED']
 
 interface Props {
   datapointId: number

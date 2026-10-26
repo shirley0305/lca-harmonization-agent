@@ -159,6 +159,7 @@ def build_export(session: Session, dp: Datapoint) -> dict[str, Any]:
                 "conversion_factor": f.conversion_factor,
                 "conversion_source": conv.source if conv else None,
                 "converted_quantity": f.converted_quantity,
+                "allocation_share": f.allocation_share,
                 "values": {
                     c: {
                         "factor_value": f.factor_values[c],
@@ -216,6 +217,10 @@ def build_export(session: Session, dp: Datapoint) -> dict[str, Any]:
             for e in history
         ],
     }
+
+
+def _basis(a: dict) -> str:
+    return f" {a['basis']}" if a["basis"] else ""
 
 
 def _summary(session, dp, result: LciaResult, mappings, factors_used) -> dict[str, Any]:
@@ -290,6 +295,23 @@ def _summary(session, dp, result: LciaResult, mappings, factors_used) -> dict[st
             " cover only flows matched to ecoinvent factors."
         ),
     ]
+    allocations = [
+        {
+            "stage": st.name,
+            "amount": st.allocation_amount,
+            "total": st.allocation_total,
+            "basis": st.allocation_basis,
+            "share": st.allocation_share,
+        }
+        for st in dp.stages
+        if st.allocation_amount is not None and st.allocation_total
+    ]
+    for a in allocations:
+        limitations.append(
+            f"'{a['stage']}' holds organisation-level totals; only a share of"
+            f" {a['amount']:g} / {a['total']:g}{_basis(a)} ({a['share']:.4%})"
+            " is counted for this study."
+        )
     if "ecoinvent" in sources:
         limitations.append(
             "Contains ecoinvent data, which is licensed: do not share this file "
@@ -307,6 +329,7 @@ def _summary(session, dp, result: LciaResult, mappings, factors_used) -> dict[st
             "reference_amount": dp.reference_amount,
             "reference_unit": dp.reference_unit,
             "system_boundary": [s.name for s in dp.stages],
+            "allocation": allocations,
             "cut_off_rule": dp.cut_off_rule,
             "time_period": dp.time_period,
             "geography": dp.geography,
@@ -373,7 +396,7 @@ def to_xlsx(data: dict[str, Any]) -> bytes:
     cols = [
         "stage", "process", "flow", "factor_code", "factor_name", "reference_product",
         "database", "geography", "factor_unit", "conversion_factor",
-        "conversion_source", "converted_quantity",
+        "conversion_source", "converted_quantity", "allocation_share",
     ]  # fmt: skip
     header = [c.replace("_", " ").capitalize() for c in cols]
     for r in s["results"]:
@@ -494,6 +517,11 @@ def _summary_sheet(ws, data: dict[str, Any]) -> None:
     pair("Time period", gs["time_period"])
     pair("Geography", gs["geography"])
     pair("Impact categories", "; ".join(gs["impact_categories"]))
+    for a in gs["allocation"]:
+        pair(
+            f"Allocation: {a['stage']}",
+            f"{a['amount']:g} / {a['total']:g}{_basis(a)} = {a['share']:.4%}",
+        )
 
     title("2. Inventory overview")
     inv = s["inventory"]

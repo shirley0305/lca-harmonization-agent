@@ -45,6 +45,9 @@ class ImportResult(BaseModel):
     replaced: bool  # 替换了同名文件的上一次导入
     unmatched_stages: list[str]
     reference_flow: dict | None
+    # 文件给的分摊 {stage, amount, total, basis}；allocation_applied = 已存到 Goal & Scope 的阶段上
+    allocation: dict | None = None
+    allocation_applied: bool = False
     empty_rows: int
     warnings: list[str]
 

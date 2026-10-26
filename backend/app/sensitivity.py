@@ -124,7 +124,9 @@ def flow_sensitivity(
             if missing:
                 option.results[code] = OptionResult(None, None, None, missing)
                 continue
-            flow_value = quantity * conversion * value / reference  # type: ignore[operator]
+            flow_value = (
+                quantity * conversion * value * flow.allocation_share / reference  # type: ignore[operator]
+            )
             total = base_total - base_flow + flow_value
             change = (total - base_total) / base_total if base_total else None
             option.results[code] = OptionResult(flow_value, total, change)

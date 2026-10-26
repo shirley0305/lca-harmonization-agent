@@ -3,6 +3,10 @@
 和 matrix_extract 分工：那边只“读出来”（不碰数据库），这里只“存进去”。
 不 commit：由调用方（接口）决定什么时候提交，出错时整次导入一起撤销。
 
+分摊（10/26）：活动清单（专业服务）的汇总表给了 合同人日 / 全公司年人日 → 存到对应阶段上
+（LifeCycleStage.allocation_*），计算时这个阶段的活动乘上份额。阶段已经设过分摊、数字又不同 →
+不覆盖研究员设的，给警告。
+
 阶段怎么对应（Project 文档 00 的决定，10/16）：
 - datapoint 的 Goal & Scope 还没有阶段 → 直接采用文件里的阶段（研究员不用再输一遍）
 - 已经有阶段 → 按名字对应（不分大小写）；对应不上的活动照样存，stage_id 为空，并给出警告，
@@ -55,6 +59,9 @@ class ImportSummary:
     replaced: bool = False  # True = 替换了同名文件的上一次导入
     unmatched_stages: list[str] = field(default_factory=list)
     reference_flow: dict | None = None
+    # 文件给的分摊（阶段、量、总量、依据）；applied = 已经存到阶段上
+    allocation: dict | None = None
+    allocation_applied: bool = False
     empty_rows: int = 0
     warnings: list[str] = field(default_factory=list)
 
@@ -159,6 +166,17 @@ def import_matrix(
     session: Session, dp: Datapoint, filename: str, extraction: MatrixExtraction
 ) -> ImportSummary:
     replaced = _remove_previous_import(session, dp, filename)
+    alloc = extraction.allocation
+    allocation = (
+        {
+            "stage": alloc.stage,
+            "amount": alloc.amount,
+            "total": alloc.total,
+            "basis": alloc.basis,
+        }
+        if alloc
+        else None
+    )
     ref = extraction.reference_flow
     reference = (
         {"name": ref.name, "unit": ref.unit, "conversion_factor": ref.conversion_factor}
@@ -179,6 +197,7 @@ def import_matrix(
             "header_row": extraction.header_row,
             "reference_flow": reference,
             "columns": extraction.columns,  # 列映射（只有按映射读的表才有）
+            "allocation": allocation,
         },
     )
     session.add(source)
@@ -283,6 +302,26 @@ def import_matrix(
         _remove_unused_processes(session, dp)
 
     warnings = list(extraction.warnings)
+    applied = False
+    if alloc is not None:
+        stage = by_name.get(alloc.stage.lower())
+        if stage is None:
+            pass  # 阶段对不上：下面的 unmatched 警告已经说明
+        elif stage.allocation_amount is None and stage.allocation_total is None:
+            stage.allocation_amount = alloc.amount
+            stage.allocation_total = alloc.total
+            stage.allocation_basis = alloc.basis
+            applied = True
+        elif (stage.allocation_amount, stage.allocation_total) != (
+            alloc.amount,
+            alloc.total,
+        ):
+            warnings.append(
+                f"The file allocates '{stage.name}' by {alloc.amount:g} of"
+                f" {alloc.total:g} {alloc.basis}, but the goal and scope already uses"
+                f" {stage.allocation_amount:g} of {stage.allocation_total:g}; kept the"
+                " goal and scope."
+            )
     if unrecognised:
         listed = ", ".join(f"'{u}' ({n})" for u, n in sorted(unrecognised.items()))
         warnings.append(
@@ -305,6 +344,8 @@ def import_matrix(
         replaced=replaced,
         unmatched_stages=unmatched,
         reference_flow=reference,
+        allocation=allocation,
+        allocation_applied=applied,
         empty_rows=len(extraction.empty_rows),
         warnings=warnings,
     )

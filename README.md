@@ -86,7 +86,7 @@ uv run uvicorn app.main:app --reload --app-dir backend     # 启动后端（改�
 
 - `GET/POST /api/v1/projects`、`GET/POST /api/v1/projects/{id}/datapoints`：新建和列出项目、datapoint（一个 datapoint = 一份 LCA，如一个合同）
 - `GET /api/v1/impact-categories`：因子库能报告的影响指标
-- `GET/PUT /api/v1/datapoints/{id}/goal-scope`：读取 / 保存研究定义——目的、功能单位、参考流（数量 > 0 + 单位）、系统边界（有顺序的生命周期阶段）、截断规则、时间、地域、影响指标。功能单位、参考流、至少 1 个指标必填（缺了后面算不出每功能单位的结果）。阶段可以先空着：第 ② 步导入 Matrix 时自动采用文件里的阶段，之后回来可以改；填了的阶段名不能重复。导入过带 Conversion 列的 Matrix 时，返回 `file_reference`（文件里 1 单位最终服务 = 多少功能单位），页面在参考流数量下提示并可一键填入
+- `GET/PUT /api/v1/datapoints/{id}/goal-scope`：读取 / 保存研究定义——目的、功能单位、参考流（数量 > 0 + 单位）、系统边界（有顺序的生命周期阶段）、截断规则、时间、地域、影响指标。功能单位、参考流、至少 1 个指标必填（缺了后面算不出每功能单位的结果）。阶段可以先空着：第 ② 步导入 Matrix 时自动采用文件里的阶段，之后回来可以改；填了的阶段名不能重复。导入过带 Conversion 列的 Matrix 时，返回 `file_reference`（文件里 1 单位最终服务 = 多少功能单位），页面在参考流数量下提示并可一键填入。可选 `allocations`（每个阶段的分摊 `{stage, amount, total, basis}`，返回时带 `share`），见下文“结果计算”里的分摊
 - 所有错误（包括请求格式错误）都返回 `{"code": ..., "message": ...}`
 
 ### 上传文件预览（Issue #6）
@@ -106,7 +106,7 @@ uv run uvicorn app.main:app --reload --app-dir backend     # 启动后端（改�
 - **参考流**：FU 列为 1 的 flow，以及它在 Conversion 列的换算系数
 - 跳过全零行、“Spare” 占位行和 “Scaling Factor” 以下的内容；符号和类型不一致（输入是正数等）时给出警告，不静默改掉
 
-**第二种版式：活动清单**（专业服务的 Matrix，工作表名如 “XX C1 (ISO)”）：表头一行有 “Life Cycle Stage”“Activity Data”，一行 = 一条活动（数量是 Amount 列）。阶段和过程只写在每组第一行（合并单元格），往下沿用；过程名取 Process 列；没有中间流和 FU 行，所以没有阶段链和参考流，也没有输入 / 输出列；按表头文字找列，“Emission Factor Name” 是专家答案，不读；读到 “Further Analysis” 停止。
+**第二种版式：活动清单**（专业服务的 Matrix，工作表名如 “XX C1 (ISO)”）：表头一行有 “Life Cycle Stage”“Activity Data”，一行 = 一条活动（数量是 Amount 列）。阶段和过程只写在每组第一行（合并单元格），往下沿用；过程名取 Process 列；没有中间流和 FU 行，所以没有阶段链，也没有输入 / 输出列；按表头文字找列，“Emission Factor Name” 是专家答案，不读；读到 “Further Analysis” 停止。从 Further Analysis 汇总表里只读分摊用的两个数——“Total man-days/year”（全公司一年的人日）和 “Total man-days/contract”（这份合同的人日），以及和 “Total emissions/year” 同一行的阶段名（全公司的阶段）；合同人日同时作为参考流（1 份合同 = 多少个人日），Goal & Scope 页据此提示。专家在汇总表里的排放算式不读（见下文“分摊”）。
 
 **第三种版式：问卷式计算表**（Issue #10，如清洁服务的 “Cleaning - Calculation.xlsx”，一个合同一张表）：表头一行有 “Life Cycle Stage”“Activity Data” 和 **“Quantity (for input into LCA Platform)”**（靠这一列和活动清单区分）。每个活动占一“块”：写着活动名的那一行开始，下面几行是换算系数（带来源和假设），算好的 flow 数量在 “Quantity (for input into LCA Platform)” 列、单位在 “Ref Unit to match EF” 列。
 - 只读表里已经算好的数量，不从问卷答案重新推算（MVP 决定；推算放 Should）
@@ -226,7 +226,8 @@ uv run scripts/evaluate_matching.py                                # 全部 362 
 - 文件里的换算系数（Matrix 的 Conversion 列）和 Goal & Scope 的参考流数量不一致时显示警告（不阻止计算）
 - Goal & Scope 没填参考流数量或没选指标：409 `goal_scope_incomplete`
 - 验证：`backend/tests/test_api_results.py` 用一个虚构的小数据集，注释里写出手算过程，系统结果和手算一致（要求 ≤ 0.1%，实际只有浮点误差）
-- 还没做：专业服务版式里 Organization Level 的全公司年总量按人日分摊到合同（后续做）
+- **分摊（allocation）**：有的阶段记的是整个组织一段时间的总量（专业服务 Matrix 的 Organization Level = 全公司一年）。阶段可以设 分摊份额 = 这份研究的量 ÷ 整个组织的量（如 合同人日 ÷ 全公司年人日），这个阶段的 flow 计算时乘上份额，没设 = 1。导入专业服务 Matrix 时自动从 Further Analysis 读出并存到阶段上（`life_cycle_stage.allocation_amount / allocation_total / allocation_basis`）；阶段已经设过、数字又不同时不覆盖，给警告。`GET/PUT .../goal-scope` 的 `allocations` 可以查看和修改（PUT 不带 = 不改）。结果、敏感性、导出（LCIA 表的 Allocation share 列 + Summary 里写明份额）用同一个份额。测试：`backend/tests/test_allocation.py`（手算核对）
+- 和专家的差别（推断，待导师确认）：专家汇总表把“每人日的公司排放”又除以全公司一年的合同数（第 44 行），公司分摊部分几乎变成 0；系统只按人日分摊。3 个专业服务 Matrix 的公司部分、合同部分每人日都和专家一致，总量的差别全部来自这一步
 
 ### 结果解读（Issue #19，M6）
 

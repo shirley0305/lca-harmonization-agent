@@ -134,6 +134,11 @@ class LifeCycleStage(Base):
     """系统边界里的一个生命周期阶段（如 Pre-engagement、Operations）；seq = 第几个。
 
     #7 抽取活动时，阶段只能从这里选（FR-25 的验收标准）。
+
+    分摊（allocation，10/26）：有的阶段记的是整个组织一段时间的总量（如专业服务 Matrix 的
+    “Organization Level (Overhead)” = 全公司一年），要按比例分给这份研究：
+    份额 = allocation_amount ÷ allocation_total（如 合同人日 ÷ 全公司年人日）。
+    两个都没填 = 不分摊（份额 1）。
     """
 
     __tablename__ = "life_cycle_stage"
@@ -150,8 +155,19 @@ class LifeCycleStage(Base):
     datapoint_id: Mapped[int] = mapped_column(ForeignKey("datapoint.id"), index=True)
     name: Mapped[str] = mapped_column(String(100))
     seq: Mapped[int]
+    # 分摊：这份研究的量（如合同人日）、整个组织的量（如全公司年人日）、按什么分（如 "man-days"）
+    allocation_amount: Mapped[float | None] = mapped_column(Float)
+    allocation_total: Mapped[float | None] = mapped_column(Float)
+    allocation_basis: Mapped[str | None] = mapped_column(String(50))
 
     datapoint: Mapped[Datapoint] = relationship(back_populates="stages")
+
+    @property
+    def allocation_share(self) -> float:
+        """这个阶段的活动算进结果时乘的份额；没设分摊 = 1。"""
+        if self.allocation_amount is None or not self.allocation_total:
+            return 1.0
+        return self.allocation_amount / self.allocation_total
 
 
 class Process(Base):

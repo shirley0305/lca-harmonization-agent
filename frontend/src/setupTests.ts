@@ -32,6 +32,9 @@ globalThis.ResizeObserver ??= ResizeObserverStub as unknown as typeof ResizeObse
 const originalGetComputedStyle = window.getComputedStyle.bind(window)
 window.getComputedStyle = (element: Element) => originalGetComputedStyle(element)
 
+// jsdom 没有实现 window.scrollTo（切换页面时回到顶部用），每调用一次就打印一行 “Not implemented” → 补一个空的
+window.scrollTo = () => {}
+
 // 每个测试结束后清掉渲染出来的页面（vitest 没开 globals 时 Testing Library 不会自动清理，
 // 否则上一个测试的页面还留着，同一个按钮会找到两个）
 afterEach(() => cleanup())
