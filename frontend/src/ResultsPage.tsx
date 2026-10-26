@@ -13,6 +13,7 @@ import { formatNumber, impactScale, LONG_NAMES, MISSING_TEXT, perUnit, SHORT_NAM
 import ExportButtons from './ExportButtons'
 import InterpretationPanel, { type FixStep, type View } from './InterpretationPanel'
 import type { Go } from './pages'
+import DataQualityPanel from './DataQualityPanel'
 import SensitivityPanel from './SensitivityPanel'
 import { C, FONT_DISPLAY, NUM } from './theme'
 import { ArrowLink, Bar, CalmNote, Card, Mono, PageHeader } from './ui'
@@ -20,10 +21,11 @@ import { ArrowLink, Bar, CalmNote, Card, Mono, PageHeader } from './ui'
 // ④ 结果页（M4 #11 + M6 #19 + S5；10/23 照“舒适版”效果图）：
 // 上面一张卡片四格——选影响指标 / 每功能单位的总量 / 覆盖率 / 还没算进去的条数；
 // 下面 Analysis 卡片分五个视图：Hotspots（阶段 × 类别 + 类别占比）/ Contributors / Completeness /
-// Sensitivity（换成 Agent 的其他建议，总量变多少）/ Raw data（按 阶段 → 过程 → flow 分组的清单）。
+// Sensitivity（换成 Agent 的其他建议，总量变多少）/ Data quality（S1：DQR 加权分 + 逐条打分，10/26）/
+// Raw data（按 阶段 → 过程 → flow 分组的清单）。
 // 算不出的 flow 不当 0：显示原因，并在覆盖率里说明有几条没算进去。kg 太大时整页改用 t。
 
-type Tab = View | 'sensitivity' | 'raw'
+type Tab = View | 'sensitivity' | 'quality' | 'raw'
 
 // 表格的一行：阶段、过程或 flow（阶段和过程用 children 展开成树）
 interface Row {
@@ -271,6 +273,7 @@ export default function ResultsPage({ datapoint, onOpenFlow, go }: Props) {
                 label: notCounted > 0 ? `Completeness ${notCounted}` : 'Completeness',
               },
               { value: 'sensitivity', label: 'Sensitivity' },
+              { value: 'quality', label: 'Data quality' },
               { value: 'raw', label: 'Raw data' },
             ]}
           />
@@ -282,6 +285,9 @@ export default function ResultsPage({ datapoint, onOpenFlow, go }: Props) {
         {tab === 'completeness' && panel('completeness')}
         {tab === 'sensitivity' && (
           <SensitivityPanel datapointId={results.datapoint_id} category={category.code} shortName={shortName} />
+        )}
+        {tab === 'quality' && (
+          <DataQualityPanel datapointId={results.datapoint_id} category={category.code} shortName={shortName} />
         )}
         {tab === 'raw' && (
           <Table<Row>

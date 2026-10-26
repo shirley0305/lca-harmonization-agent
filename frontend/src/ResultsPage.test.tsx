@@ -69,6 +69,10 @@ const INTERPRETATION = {
   // 敏感性面板（S5）另有测试
   'GET /api/v1/datapoints/3/sensitivity?category=gwp100': { datapoint_id: 3, category: 'gwp100', categories: [], flows: [] },
   'GET /api/v1/datapoints/3/sensitivity?category=ced_total': { datapoint_id: 3, category: 'ced_total', categories: [], flows: [] },
+  // 数据质量面板（S1）另有测试
+  'GET /api/v1/datapoints/3/data-quality?category=gwp100': {
+    datapoint_id: 3, dimensions: [], activities: [], summary: null, note: 'Complete the goal and scope first.',
+  },
 }
 
 afterEach(() => {
@@ -98,6 +102,9 @@ describe('ResultsPage', () => {
     // 没有 go（单独测这一页）时，Resolve in Review → Completeness 视图
     fireEvent.click(screen.getByRole('button', { name: /Resolve in Review/ }))
     expect(await screen.findByText('Every flow has a GWP100 value.')).toBeInTheDocument()
+    // Data quality 标签（S1）：整份研究的 DQR 和逐条打分
+    fireEvent.click(screen.getByText('Data quality'))
+    expect(await screen.findByText('Complete the goal and scope first.')).toBeInTheDocument()
     // 清单在 Raw data：阶段 → 过程 → flow，算不出的写原因
     fireEvent.click(screen.getByText('Raw data'))
     expect(await screen.findByText('Not counted: not reviewed')).toBeInTheDocument()

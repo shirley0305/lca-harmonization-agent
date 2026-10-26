@@ -50,6 +50,9 @@ class Rating:
     score: int | None  # 1–5；没法打分时为 None（理由里说明）
     reason: str
     by: str = "rule"  # "rule" = 规则建议；"researcher" = 研究员改过
+    # 研究员改过的维度：规则原本建议的分和理由（页面上显示，可以一键回到建议）
+    suggested_score: int | None = None
+    suggested_reason: str | None = None
 
 
 def study_country(dp: Datapoint) -> tuple[str, bool]:
@@ -178,7 +181,14 @@ def ratings(
     out = suggest(activity, factor, dp, kind)
     for dim, value in (activity.dqr or {}).items():
         if dim in out and value:
-            out[dim] = Rating(value["score"], value.get("reason") or "", "researcher")
+            rule = out[dim]
+            out[dim] = Rating(
+                value["score"],
+                value.get("reason") or "",
+                "researcher",
+                rule.score,
+                rule.reason,
+            )
     return out
 
 

@@ -173,7 +173,12 @@ def test_each_activity_gets_a_rule_based_rating_and_reason(client, engine):
             assert r["by"] == "rule" and len(r["reason"]) > 10  # 每个分都有理由
     laptop = next(a for a in data["activities"] if a["name"] == "Laptop")
     assert "global average" in laptop["ratings"]["geographical"]["reason"]
-    assert laptop["factor"] == "laptop"
+    assert laptop["factor"] == "laptop" and laptop["factor_geography"] == "GLO"
+    assert laptop["impact"] == pytest.approx(200 / 10)  # 每功能单位
+    assert laptop["share"] == pytest.approx(200 / 400)
+    paper = next(a for a in data["activities"] if a["name"] == "Paper")
+    assert paper["impact"] is None and paper["share"] is None
+    assert laptop["ratings"]["geographical"]["suggested_score"] == 4
 
 
 def test_the_study_rating_is_weighted_by_contribution(client, engine):
@@ -254,6 +259,8 @@ def test_a_researcher_can_override_and_undo_a_rating(client, engine):
         "score": 3,
         "reason": "Bought in 2021",
         "by": "researcher",
+        "suggested_score": 1,  # 页面据此显示规则原本的建议
+        "suggested_reason": "Factor year 2024, study year 2024: 0 year(s) apart.",
     }
     # 时间维度加权：(50×1 + 200×3 + 50×1 + 100×1) ÷ 400 = 2.0
     s = get(client, dp)["summary"]
