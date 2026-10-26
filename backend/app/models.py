@@ -264,7 +264,9 @@ class Activity(Base):
     process_id: Mapped[int | None] = mapped_column(ForeignKey("process.id"), index=True)
     flow_type: Mapped[str | None] = mapped_column(String(50))
     category: Mapped[str | None] = mapped_column(String(100))
-    data_quality: Mapped[str | None] = mapped_column(String(50))
+    # 研究员改过的数据质量分（S1，见 app/dqr.py）：维度 → {"score": 1–5, "reason": "…"}；
+    # 没改的维度不存，按规则现算。10/26 起替换原来没用过的 data_quality 文字列
+    dqr: Mapped[dict[str, Any] | None] = mapped_column(JSON)
 
     datapoint: Mapped[Datapoint] = relationship(back_populates="activities")
     # 一对一：每条活动最多一个最终映射

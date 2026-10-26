@@ -247,12 +247,24 @@ LCA 第 ④ 步，结果页 Analysis 卡片的 Hotspots、Contributors 和 Compl
 - 计算在 `backend/app/sensitivity.py`：换成某个候选后的总量 = 现在的总量 − 这条 flow 现在的影响 + 换成候选后的影响（其余 flow 不变，用和结果页同一套数量、单位换算、因子值）；
   单位对不上又没有换算、因子在该指标下没有值时写明原因，不当 0。只是“假如”，不改数据库；要换因子还是去审核页
 
+### 数据质量评分（S1，FR-17）
+
+每条活动在 5 个 DQR 维度上打 1（最好）– 5（最差）分，定义照专家 Matrix 的 DQR 表（PACT）：Technological、Temporal、Geographical、Completeness、Reliability。专家 Matrix 里只有专业服务的 3 个文件逐条打了分，所以系统**按规则自动建议**，研究员可以改。
+
+- 规则在 `backend/app/dqr.py`（确定性代码，每个分带一句理由）：地域看因子的地区（同一国家 1、其他国家 / 区域 3、全球 GLO 4、不知道 5）；时间看因子年份和研究年份差几年（ecoinvent 按版本发布年；文献 / 专家推导因子没有年份时 1；其他没有年份 3）；技术看因子来源（按金额算的 4、SEFR / 文献 2、ecoinvent 3）；完整性默认 2；可靠性看活动数据怎么来的（员工通勤、按距离计的运输 4，问卷式计算表 3，其他 2）。Goal & Scope 没写地域按新加坡、没写时间段按去年，理由里写明。还没选因子的活动，看因子的 3 个维度没有分
+- 只存研究员改过的分（`activity.dqr`，JSON），其余每次按规则现算（换了因子建议分跟着变）
+- **整份研究的 DQR** = 按每条 flow 对所选指标（默认 GWP100）贡献的绝对值加权平均（和专家 Matrix 汇总行的算法一样）；没算进结果的 flow 不参与
+- `GET /api/v1/datapoints/{id}/data-quality?category=gwp100`：逐条的分、理由、来自规则还是研究员 + 加权汇总（Goal & Scope 不完整时没有汇总）
+- `PUT /api/v1/activities/{id}/data-quality`：`{"temporal": {"score": 2, "reason": "…"}, "reliability": null}`，只改写到的维度，`null` = 回到规则建议；改分必须写理由；每次修改写审计日志
+- 导出：Activity Table 每条加 5 列 DQR 分（JSON 里还有理由），Summary 第 5 节写整份研究的加权 DQR
+- 对照专家（3 个专业服务 Matrix、75 条打过分的 flow）：逐条一致率 技术 68%、时间 64%、地域 84%、完整性 100%、可靠性 81%；按专家的贡献权重算整份研究的分，5 个维度和专家汇总行相差都不超过 0.01（主要贡献的 flow 都一致，不一致的多是员工通勤这类贡献很小的行）
+
 ### 导出（Issue #12，M5）
 
 结果页（和研究总览）右上角 **Export**，选 Excel 或 JSON：`GET /api/v1/datapoints/{id}/export?format=xlsx|json&allow_open=false`。每个 datapoint 一个 Excel，JSON 是同样的内容。
 
-- **Summary**：按 LCA 四步写的结果摘要——1 Goal and scope、2 Inventory overview（各阶段 flow 数、审核状态、因子来源）、3 各指标结果（每功能单位、总量、覆盖率）、4 热点（阶段 × Tier 1）和贡献最大的 flow、5 完整性（没算进去的 flow 和原因）、6 局限（线性模型、只算已接受的因子、SEFR / 文献只有 GWP、含 ecoinvent 时提醒许可、有未审核行时提醒）
-- **Activity Table**：每条 flow 的阶段、过程、类型、原始和标准化的数量 / 单位、类别（Tier 1 / 2）、来源文件和行号、审核状态
+- **Summary**：按 LCA 四步写的结果摘要——1 Goal and scope、2 Inventory overview（各阶段 flow 数、审核状态、因子来源）、3 各指标结果（每功能单位、总量、覆盖率）、4 热点（阶段 × Tier 1）和贡献最大的 flow、5 完整性（没算进去的 flow 和原因）+ 加权 DQR、6 局限（线性模型、只算已接受的因子、SEFR / 文献只有 GWP、含 ecoinvent 时提醒许可、有未审核行时提醒）
+- **Activity Table**：每条 flow 的阶段、过程、类型、原始和标准化的数量 / 单位、类别（Tier 1 / 2）、来源文件和行号、5 个 DQR 分、审核状态
 - **LCIA**：选的因子（编号、名称、参考产品、数据库、地区、单位）、单位换算和来源、每个指标的因子值、每功能单位结果、没算进去的原因
 - **Audit Log**：每条 flow 的 Agent Top-3（因子、置信度、理由）、最终因子、是否改了 Agent 的选择、谁、什么时间（UTC）
 - **Change History**：审计日志的每一条改动（前 → 后、谁、什么时间）

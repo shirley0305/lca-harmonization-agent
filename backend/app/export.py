@@ -24,7 +24,9 @@ from openpyxl.utils import get_column_letter
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.api.data_quality import activity_ratings
 from app.api.mappings import audit_log, conversion_for, latest_suggestions
+from app.dqr import DIMENSIONS, summarise
 from app.interpretation import interpret, tier1_of
 from app.lcia import LciaResult, calculate
 from app.models import (
@@ -116,6 +118,8 @@ def build_export(session: Session, dp: Datapoint) -> dict[str, Any]:
         )
     }
 
+    quality = activity_ratings(session, dp, [f.activity for f in flows])
+
     activities, lcia, audit = [], [], []
     for f in flows:
         a = f.activity
@@ -139,6 +143,13 @@ def build_export(session: Session, dp: Datapoint) -> dict[str, Any]:
                 "category_tier2": a.category,
                 "source_file": files.get(a.source_file_id),
                 "source_row": a.source_row,
+            }
+            | {f"dqr_{d}": quality[a.id][d].score for d in DIMENSIONS}
+            | {
+                "data_quality": {
+                    d: {"score": r.score, "reason": r.reason, "by": r.by}
+                    for d, r in quality[a.id].items()
+                },
                 "review_status": _status(m),
                 "flag": flag,
             }
@@ -201,7 +212,9 @@ def build_export(session: Session, dp: Datapoint) -> dict[str, Any]:
         "version": 1,
         "exported_at": _iso(datetime.now(UTC)),
         "datapoint": {"id": dp.id, "name": dp.name, "project": dp.project.name},
-        "summary": _summary(session, dp, result, mappings, factors_used=flows),
+        "summary": _summary(
+            session, dp, result, mappings, factors_used=flows, quality=quality
+        ),
         "activities": activities,
         "lcia": lcia,
         "audit": audit,
@@ -219,11 +232,23 @@ def build_export(session: Session, dp: Datapoint) -> dict[str, Any]:
     }
 
 
+def _quality_summary(result: LciaResult, quality) -> dict[str, Any] | None:
+    """整份研究的 DQR（按 GWP100 的贡献加权；没选 GWP100 时用第一个指标）。"""
+    codes = [c.category.code for c in result.categories]
+    if not codes:
+        return None
+    code = "gwp100" if "gwp100" in codes else codes[0]
+    dims = summarise(result, code, quality)
+    return {"category": code, "scores": {d: v.score for d, v in dims.items()}}
+
+
 def _basis(a: dict) -> str:
     return f" {a['basis']}" if a["basis"] else ""
 
 
-def _summary(session, dp, result: LciaResult, mappings, factors_used) -> dict[str, Any]:
+def _summary(
+    session, dp, result: LciaResult, mappings, factors_used, quality
+) -> dict[str, Any]:
     statuses: dict[str, int] = {}
     for f in result.flows:
         s = _status(mappings.get(f.activity.id))
@@ -344,6 +369,7 @@ def _summary(session, dp, result: LciaResult, mappings, factors_used) -> dict[st
         "results": results,
         "hotspots": hotspots,
         "completeness": completeness,
+        "data_quality": _quality_summary(result, quality),
         "limitations": limitations,
     }
 
@@ -383,7 +409,7 @@ def to_xlsx(data: dict[str, Any]) -> bytes:
     cols = [
         "stage", "process", "flow", "type", "quantity", "unit", "standard_quantity",
         "standard_unit", "category_tier1", "category_tier2", "source_file",
-        "source_row", "review_status", "flag",
+        "source_row", *(f"dqr_{d}" for d in DIMENSIONS), "review_status", "flag",
     ]  # fmt: skip
     _table(
         ws,
@@ -563,6 +589,16 @@ def _summary_sheet(ws, data: dict[str, Any]) -> None:
             pair(SHORT.get(c["code"], c["code"]), "every flow has a value")
         for reason, flows in c["not_counted"].items():
             pair(f"{SHORT.get(c['code'], c['code'])}: {reason}", f"{len(flows)} flows")
+
+    dq = s["data_quality"]
+    if dq:
+        pair(
+            f"Data quality (1 best – 5 worst, weighted by {SHORT.get(dq['category'], dq['category'])})",
+            "; ".join(
+                f"{d}: {v:.1f}" if v is not None else f"{d}: n/a"
+                for d, v in dq["scores"].items()
+            ),
+        )
 
     title("6. Limitations")
     for text in s["limitations"]:

@@ -18,8 +18,9 @@ outputs/
 # SIMTech 真实数据：放在 data/private/，不进仓库
 data/private/
 
-# 本地数据库文件（SQLite，开发用）
+# 本地数据库文件（SQLite，开发用）；-journal 是 SQLite 写到一半时的临时文件
 *.db
+*.db-journal
 
 # macOS
 .DS_Store
