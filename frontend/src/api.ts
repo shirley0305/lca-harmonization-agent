@@ -679,3 +679,47 @@ export const getFlowSensitivity = (datapointId: number, activityId: number) =>
   requestJson<FlowSensitivity & { categories: SensitivityCategory[] }>(
     `/api/v1/datapoints/${datapointId}/sensitivity/${activityId}`,
   )
+
+// ---- 数据质量（S1，FR-17）：GET /api/v1/datapoints/{id}/data-quality、PUT /api/v1/activities/{id}/data-quality ----
+
+export type DqrDimension = 'technological' | 'temporal' | 'geographical' | 'completeness' | 'reliability'
+
+export interface DqrRating {
+  score: number | null // 1 最好 – 5 最差；还没选因子时看因子的维度为 null
+  reason: string
+  by: 'rule' | 'researcher'
+  suggested_score: number | null // 规则建议的分（研究员改过时 = 改之前的建议）
+  suggested_reason: string
+}
+
+export interface ActivityQuality {
+  activity_id: number
+  name: string
+  stage: string | null
+  factor: string | null
+  factor_geography: string | null
+  impact: number | null // 所选指标下每功能单位的影响；没算进结果时为空
+  share: number | null // 占总量的比例
+  ratings: Record<DqrDimension, DqrRating>
+}
+
+export interface DataQuality {
+  datapoint_id: number
+  dimensions: DqrDimension[]
+  activities: ActivityQuality[]
+  summary: { category: string; dimensions: Record<DqrDimension, { score: number | null; flows: number }> } | null
+  note: string | null
+}
+
+export const getDataQuality = (datapointId: number, category: string) =>
+  requestJson<DataQuality>(`/api/v1/datapoints/${datapointId}/data-quality?category=${encodeURIComponent(category)}`)
+
+// 只发改动的维度：{score, reason} = 研究员的分；null = 回到规则建议
+export const setDataQuality = (
+  activityId: number,
+  changes: Partial<Record<DqrDimension, { score: number; reason: string } | null>>,
+) =>
+  requestJson<ActivityQuality>(`/api/v1/activities/${activityId}/data-quality`, {
+    method: 'PUT',
+    body: JSON.stringify(changes),
+  })

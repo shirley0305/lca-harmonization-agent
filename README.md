@@ -257,6 +257,7 @@ LCA 第 ④ 步，结果页 Analysis 卡片的 Hotspots、Contributors 和 Compl
 - `GET /api/v1/datapoints/{id}/data-quality?category=gwp100`：逐条的分、理由、来自规则还是研究员 + 加权汇总（Goal & Scope 不完整时没有汇总）
 - `PUT /api/v1/activities/{id}/data-quality`：`{"temporal": {"score": 2, "reason": "…"}, "reliability": null}`，只改写到的维度，`null` = 回到规则建议；改分必须写理由；每次修改写审计日志
 - 导出：Activity Table 每条加 5 列 DQR 分（JSON 里还有理由），Summary 第 5 节写整份研究的加权 DQR
+- 页面（`frontend/src/DataQualityPanel.tsx`，10/26 照用户确认的效果图）：结果页 Analysis 卡片的 **Data quality** 标签——上面一排 5 个维度的加权分（1–5 细线上一个小圆点），下面是算进结果的 flow，占比大的在前（先列 10 条，可展开），每个维度一个分：4–5 用琥珀色小字、研究员改过的旁边一个绿色小点；可只看 4–5 分或改过的。点一条 flow 打开抽屉：每个维度选 1–5，下面是规则的建议和理由；改了分必须写理由才能保存，“Use suggestion” 回到建议。接口另外返回每条 flow 的因子地区、影响、占比，和规则原本的建议（`suggested_score` / `suggested_reason`）
 - 对照专家（3 个专业服务 Matrix、75 条打过分的 flow）：逐条一致率 技术 68%、时间 64%、地域 84%、完整性 100%、可靠性 81%；按专家的贡献权重算整份研究的分，5 个维度和专家汇总行相差都不超过 0.01（主要贡献的 flow 都一致，不一致的多是员工通勤这类贡献很小的行）
 
 ### 导出（Issue #12，M5）

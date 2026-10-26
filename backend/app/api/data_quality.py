@@ -30,6 +30,9 @@ class RatingOut(BaseModel):
     score: int | None
     reason: str
     by: str  # rule / researcher
+    # 规则建议的分和理由：by = rule 时和上面相同；研究员改过时是改之前的建议
+    suggested_score: int | None
+    suggested_reason: str
 
 
 class ActivityQuality(BaseModel):
@@ -37,6 +40,10 @@ class ActivityQuality(BaseModel):
     name: str
     stage: str | None
     factor: str | None  # 现在选的因子名（看因子的 3 个维度据此打分）
+    factor_geography: str | None
+    # 这条 flow 在所选指标下的影响（每功能单位）和占总量的比例；没算进结果或 Goal & Scope 不完整时为空
+    impact: float | None = None
+    share: float | None = None
     ratings: dict[str, RatingOut]  # 维度 → 分
 
 
@@ -64,7 +71,14 @@ class RatingIn(BaseModel):
 
 
 def _out(r: Rating) -> RatingOut:
-    return RatingOut(score=r.score, reason=r.reason, by=r.by)
+    rule = r.by == "rule"
+    return RatingOut(
+        score=r.score,
+        reason=r.reason,
+        by=r.by,
+        suggested_score=r.score if rule else r.suggested_score,
+        suggested_reason=r.reason if rule else (r.suggested_reason or ""),
+    )
 
 
 def chosen_factors(
@@ -119,6 +133,7 @@ def _row(
         name=a.raw_name,
         stage=stage,
         factor=factor.name if factor else None,
+        factor_geography=factor.geography if factor else None,
         ratings={d: _out(x) for d, x in r.items()},
     )
 
@@ -143,6 +158,7 @@ def get_data_quality(
     factors = chosen_factors(session, activities)
 
     summary, note = None, None
+    rows = [_row(a, dp, factors[a.id], by_activity[a.id]) for a in activities]
     try:
         result = calculate(session, dp)
     except GoalScopeIncomplete:
@@ -159,6 +175,12 @@ def get_data_quality(
                 f"'{code}' is not one of the impact categories in the goal and scope.",
             )
         dims = summarise(result, code, by_activity)
+        total = next(c.per_fu for c in result.categories if c.category.code == code)
+        impacts = {f.activity.id: f.impacts.get(code) for f in result.flows}
+        for row in rows:
+            row.impact = impacts.get(row.activity_id)
+            if row.impact is not None and total:
+                row.share = row.impact / total
         summary = SummaryOut(
             category=code,
             dimensions={
@@ -169,7 +191,7 @@ def get_data_quality(
     return DataQualityOut(
         datapoint_id=dp.id,
         dimensions=list(DIMENSIONS),
-        activities=[_row(a, dp, factors[a.id], by_activity[a.id]) for a in activities],
+        activities=rows,
         summary=summary,
         note=note,
     )
