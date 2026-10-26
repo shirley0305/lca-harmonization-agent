@@ -9,6 +9,8 @@
 - 所有 flow 都按正数相加：导入时数量已取绝对值（Matrix 里输入为负、输出为正只是方向记号）；
   中间流（把阶段串成链的 +1 / −1）存在 process_link，不是活动，不会重复计算
 - 结果 ÷ Goal & Scope 的参考流数量 = 每功能单位（专家 Matrix 里是 ÷ Conversion 列的系数）
+- 分摊（10/26）：阶段设了分摊份额（如 合同人日 ÷ 全公司年人日）时，这个阶段的 flow 乘上份额——
+  全组织一年的总量只有这一份算给这份研究。没设 = 份额 1
 """
 
 from collections import Counter
@@ -52,6 +54,8 @@ class FlowImpact:
     missing: dict[str, str] = field(default_factory=dict)  # 指标代码 → 原因
     # 指标代码 → 选中因子在这个指标下的值（每 1 因子单位）；没有因子或没有值时为 None（导出用）
     factor_values: dict[str, float | None] = field(default_factory=dict)
+    # 所在阶段的分摊份额（全组织总量里算给这份研究的比例）；不分摊 = 1
+    allocation_share: float = 1.0
 
 
 @dataclass
@@ -110,6 +114,7 @@ def calculate(session: Session, dp: Datapoint) -> LciaResult:
     if not dp.reference_amount or not categories:
         raise GoalScopeIncomplete
     codes = [c.code for c in categories]
+    shares = {s.id: s.allocation_share for s in dp.stages}
 
     activities = list(
         session.scalars(
@@ -166,6 +171,7 @@ def calculate(session: Session, dp: Datapoint) -> LciaResult:
             else None
         )
         flow = FlowImpact(a, factor, quantity, unit, conversion, converted)
+        flow.allocation_share = shares.get(a.stage_id, 1.0)
         blocker = _blocker(m, quantity, conversion is not None)
         for code in codes:
             value = values.get((factor.id, code)) if factor else None
@@ -176,7 +182,7 @@ def calculate(session: Session, dp: Datapoint) -> LciaResult:
                 flow.missing[code] = reason
                 missing[code][reason] += 1
                 continue
-            impact = converted * value  # type: ignore[operator]  # 上面已排除 None
+            impact = converted * value * flow.allocation_share  # type: ignore[operator]
             totals[code] += impact
             flow.impacts[code] = impact / dp.reference_amount
             with_value[code] += 1

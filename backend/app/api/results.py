@@ -54,6 +54,7 @@ class FlowOut(BaseModel):
     factor: FactorBrief | None
     conversion_factor: float | None  # 1 活动单位 = ? 因子单位
     converted_quantity: float | None
+    allocation_share: float  # 所在阶段的分摊份额；不分摊 = 1
     impacts: dict[str, float | None]  # 指标代码 → 每功能单位；算不出为 None
     missing: dict[str, str]  # 指标代码 → 原因
 
@@ -104,6 +105,7 @@ def _flow_out(f: FlowImpact) -> FlowOut:
         ),
         conversion_factor=f.conversion_factor,
         converted_quantity=f.converted_quantity,
+        allocation_share=f.allocation_share,
         impacts=f.impacts,
         missing=f.missing,
     )

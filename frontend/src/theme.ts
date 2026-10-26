@@ -21,10 +21,12 @@ export const C = {
   amber: '#B5701C', // 需要注意（小字、圆点）
   amberTint: '#FBF1E3',
   red: '#B3261E', // 出错
-  redTint: '#FCEBEA',
   outBlue: '#2F6E8E', // 输出流（和 Process Map 一致）
   outTint: '#E8F1F6',
 }
+
+// 占比条 / 图表用：同一种绿由深到浅（第 1 个最深，给占比最大的类别）
+export const SHADES = ['#4E9A74', '#8CC3A6', C.leafPale, '#DCEDE3', '#E9F2ED']
 
 export const FONT_BODY = "Inter, system-ui, -apple-system, 'Segoe UI', sans-serif"
 export const FONT_DISPLAY = "Outfit, Inter, system-ui, sans-serif"
