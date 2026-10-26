@@ -12,6 +12,7 @@ from fastapi.exceptions import RequestValidationError
 from app.agent.runner import fail_interrupted_runs
 from app.api import (
     dashboard,
+    data_quality,
     export,
     factors,
     files,
@@ -54,6 +55,7 @@ app.include_router(interpretation.router)
 app.include_router(sensitivity.router)
 app.include_router(export.router)
 app.include_router(dashboard.router)
+app.include_router(data_quality.router)
 
 # 请求格式不对（缺字段、类型错）时也返回统一的 {code, message}
 app.add_exception_handler(RequestValidationError, validation_error_handler)

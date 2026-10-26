@@ -74,6 +74,7 @@ def test_summary_follows_the_four_lca_phases(client, engine):
         "results",
         "hotspots",
         "completeness",
+        "data_quality",  # S1：按 GWP100 贡献加权的 DQR（10/26）
         "limitations",
     ]
     assert s["goal_and_scope"]["system_boundary"] == ["Preparation", "Operations"]
