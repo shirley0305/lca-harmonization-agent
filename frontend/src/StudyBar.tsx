@@ -9,6 +9,7 @@ import {
   type Datapoint,
   type Project,
 } from './api'
+import { EditorOnly } from './ui'
 
 // 侧栏里的“当前研究”：选择 project 和 datapoint；新建时点 “+ New”，在对话框里输入名字。
 // 选中的 datapoint 通过 onSelect 交给 App，后面各步骤都针对它工作。
@@ -110,9 +111,11 @@ export default function StudyBar({ onSelect, refreshKey = 0, request = null }: P
       <Typography.Text type="secondary" style={{ fontSize: 12 }}>
         {text}
       </Typography.Text>
-      <Button type="link" size="small" style={{ padding: 0, height: 'auto' }} disabled={disabled} onClick={onNew}>
-        + New
-      </Button>
+      <EditorOnly>
+        <Button type="link" size="small" style={{ padding: 0, height: 'auto' }} disabled={disabled} onClick={onNew}>
+          + New
+        </Button>
+      </EditorOnly>
     </div>
   )
 

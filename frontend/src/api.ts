@@ -35,6 +35,12 @@ export interface FilePreview {
   truncated_cols: boolean
 }
 
+// 登录过期 / 被退出（后端回 401 not_signed_in）时通知页面回到登录页（见 AuthGate.tsx）
+export const SIGNED_OUT_EVENT = 'cradle:signed-out'
+function noticeSignedOut(status: number, code?: string) {
+  if (status === 401 && code === 'not_signed_in') window.dispatchEvent(new Event(SIGNED_OUT_EVENT))
+}
+
 // 后端出错时返回 {code, message}；把它包成一个 Error，页面直接显示 message
 export class ApiError extends Error {
   code: string
@@ -58,6 +64,7 @@ async function postFile<T>(url: string, file: File, fields?: Record<string, stri
   }
   const body = await response.json().catch(() => null)
   if (!response.ok) {
+    noticeSignedOut(response.status, body?.code)
     throw new ApiError(
       body?.code ?? 'http_error',
       body?.message ?? `Upload failed (HTTP ${response.status}).`,
@@ -85,6 +92,7 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   }
   const body = await response.json().catch(() => null)
   if (!response.ok) {
+    noticeSignedOut(response.status, body?.code)
     throw new ApiError(
       body?.code ?? 'http_error',
       body?.message ?? `Request failed (HTTP ${response.status}).`,
@@ -92,6 +100,70 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   }
   return body as T
 }
+
+// ---- 登录和用户（NFR-09）：/auth/*、/users（只有管理员）----
+
+export type Role = 'researcher' | 'reviewer' | 'admin'
+
+export interface User {
+  id: number
+  name: string
+  email: string
+  role: Role
+  must_change_password: boolean
+  is_active: boolean
+  last_login_at: string | null
+}
+
+export const ROLE_LABELS: Record<Role, string> = { researcher: 'Researcher', reviewer: 'Reviewer', admin: 'Admin' }
+
+export const getMe = () => requestJson<User>('/api/v1/auth/me')
+
+export const signIn = (email: string, password: string, remember: boolean) =>
+  requestJson<User>('/api/v1/auth/login', { method: 'POST', body: JSON.stringify({ email, password, remember }) })
+
+export const signOut = () => fetch('/api/v1/auth/logout', { method: 'POST' }).catch(() => undefined)
+
+export const changePassword = (currentPassword: string, newPassword: string) =>
+  requestJson<User>('/api/v1/auth/password', {
+    method: 'POST',
+    body: JSON.stringify({ current_password: currentPassword, new_password: newPassword }),
+  })
+
+// 注册、忘记密码（不需要登录）
+export const getAuthOptions = () => requestJson<{ allow_sign_up: boolean }>('/api/v1/auth/options')
+
+export const signUp = (name: string, email: string, password: string) =>
+  requestJson<User>('/api/v1/auth/signup', { method: 'POST', body: JSON.stringify({ name, email, password }) })
+
+export const requestPasswordReset = (email: string) =>
+  requestJson<{ sent: boolean }>('/api/v1/auth/forgot', { method: 'POST', body: JSON.stringify({ email }) })
+
+// 打开邮件里的链接时先核对：有效返回邮箱；过期或用过 → ApiError（code = reset_link_invalid）
+export const checkResetLink = (token: string) =>
+  requestJson<{ email: string }>('/api/v1/auth/reset/check', { method: 'POST', body: JSON.stringify({ token }) })
+
+export const resetPassword = (token: string, newPassword: string) =>
+  requestJson<User>('/api/v1/auth/reset', {
+    method: 'POST',
+    body: JSON.stringify({ token, new_password: newPassword }),
+  })
+
+export const listUsers = () => requestJson<User[]>('/api/v1/users')
+
+export interface NewPassword {
+  user: User
+  temporary_password: string // 只显示这一次
+}
+
+export const addUser = (name: string, email: string, role: Role) =>
+  requestJson<NewPassword>('/api/v1/users', { method: 'POST', body: JSON.stringify({ name, email, role }) })
+
+export const updateUser = (userId: number, patch: { role?: Role; is_active?: boolean; name?: string }) =>
+  requestJson<User>(`/api/v1/users/${userId}`, { method: 'PATCH', body: JSON.stringify(patch) })
+
+export const resetUserPassword = (userId: number) =>
+  requestJson<NewPassword>(`/api/v1/users/${userId}/reset-password`, { method: 'POST' })
 
 // ---- 项目和 datapoint（M0）----
 
@@ -588,6 +660,7 @@ export async function downloadExport(
   }
   if (!response.ok) {
     const body = await response.json().catch(() => null)
+    noticeSignedOut(response.status, body?.code)
     if (body?.code === 'unreviewed_rows') throw new UnreviewedRowsError(body.message, body.unreviewed)
     throw new ApiError(body?.code ?? 'http_error', body?.message ?? `Export failed (HTTP ${response.status}).`)
   }

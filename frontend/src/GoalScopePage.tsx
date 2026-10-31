@@ -3,7 +3,7 @@ import { Alert, Button, Form, Input, InputNumber, Select, Spin, Tooltip } from '
 import Icon from './Icon'
 import Status from './Status'
 import { C, FONT_DISPLAY, HELP_TIP, NUM } from './theme'
-import { Amp } from './ui'
+import { Amp, EditorOnly } from './ui'
 import {
   ApiError,
   type GoalScope,
@@ -281,9 +281,11 @@ export default function GoalScopePage({ datapointId, onSaved }: Props) {
           borderTop: `1px solid ${C.line}`,
         }}
       >
-        <Button type="primary" htmlType="submit" loading={saving}>
-          Save goal and scope
-        </Button>
+        <EditorOnly>
+          <Button type="primary" htmlType="submit" loading={saving}>
+            Save goal and scope
+          </Button>
+        </EditorOnly>
         {savedAt && <Status tone="done">Saved at {savedAt}</Status>}
       </div>
       {error && <Alert type="error" showIcon title={error} style={{ marginTop: 16 }} />}

@@ -78,6 +78,16 @@ const GUIDES: Record<Page, Section> = {
     what: 'Every datapoint of every project and how far it is through the four steps.',
     how: ['Open one to continue where it stopped.'],
   },
+  users: {
+    title: 'Users',
+    what: 'Who can sign in and with which role. Only admins see this page (account menu › Manage users).',
+    how: [
+      'Add user creates the account and shows a temporary password once; give it to the person, who changes it at the first sign-in.',
+      'Researchers do every LCA step; reviewers read everything, review factors and export, but cannot import, run the agent or change the goal and scope; admins also manage users.',
+      'Forgot password: Reset password gives a new temporary password and unlocks the account (after 5 wrong passwords it is locked for 15 minutes).',
+      'Disable instead of deleting: the person is signed out and cannot sign in, and their name stays in the audit log.',
+    ],
+  },
 }
 
 export default function Guide({ page }: { page: Page }) {

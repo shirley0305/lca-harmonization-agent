@@ -12,7 +12,7 @@ import {
 } from './api'
 import type { IconName } from './Icon'
 import { C } from './theme'
-import { StepCard } from './ui'
+import { EditorOnly, StepCard } from './ui'
 
 // 运行 Agent 的按钮 + 进度：分类（#7）和因子匹配（#8）共用。点按钮 → 后端建一条运行记录并在后台跑 →
 // 这里每隔 pollMs 问一次进度，跑完通知上层重新读活动清单。
@@ -137,20 +137,24 @@ export default function AgentRunPanel({
         actions={
           <>
             {run && missing > 0 && !running && (
-              <Button type="primary" onClick={() => start('missing')} disabled={disabled}>
-                {MISSING[kind](missing)}
-              </Button>
+              <EditorOnly>
+                <Button type="primary" onClick={() => start('missing')} disabled={disabled}>
+                  {MISSING[kind](missing)}
+                </Button>
+              </EditorOnly>
             )}
-            <Button
-              type={run ? 'default' : 'primary'}
-              aria-label={run ? text.again : text.start}
-              onClick={() => start('all')}
-              disabled={disabled || running}
-              loading={running}
-            >
-              {/* 卡片标题已经写了做什么，按钮只写 Run（10/26 修：长按钮把左边文字挤成一列） */}
-              {run ? 'Run again' : 'Run'}
-            </Button>
+            <EditorOnly>
+              <Button
+                type={run ? 'default' : 'primary'}
+                aria-label={run ? text.again : text.start}
+                onClick={() => start('all')}
+                disabled={disabled || running}
+                loading={running}
+              >
+                {/* 卡片标题已经写了做什么，按钮只写 Run（10/26 修：长按钮把左边文字挤成一列） */}
+                {run ? 'Run again' : 'Run'}
+              </Button>
+            </EditorOnly>
           </>
         }
         footer={
