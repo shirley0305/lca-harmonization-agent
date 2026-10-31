@@ -3,13 +3,12 @@
 datapoint = 一份 LCA（如一个合同）；之后上传的文件、抽取的活动、因子匹配、结果都挂在它下面。
 """
 
-from datetime import datetime
-
 from fastapi import APIRouter
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 
 from app.api.errors import api_error
+from app.api.types import UtcDatetime
 from app.db import SessionDep
 from app.models import Datapoint, Project
 
@@ -30,7 +29,7 @@ class NameIn(BaseModel):
 class ProjectOut(BaseModel):
     id: int
     name: str
-    created_at: datetime
+    created_at: UtcDatetime
     datapoint_count: int
 
 
