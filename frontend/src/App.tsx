@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Alert, Button, ConfigProvider, Drawer, Empty, Layout, Popover, Tooltip } from 'antd'
+import { Alert, ConfigProvider, Drawer, Layout, Tooltip } from 'antd'
 import { fetchHealth, getDashboard, type DashboardRow, type Datapoint, type HealthStatus } from './api'
 import CradleLogo from './CradleLogo'
 import DashboardPage from './DashboardPage'
@@ -15,13 +15,13 @@ import StudyBar from './StudyBar'
 import UploadPage from './UploadPage'
 import type { Page } from './pages'
 import { antdTheme, C, CARD } from './theme'
-import { Card, ContinueButton, PageHeader } from './ui'
+import { Card, ContinueButton, NoStudy, PageHeader } from './ui'
 
 const { Sider, Content } = Layout
 
 // 页面框架（系统名 CRADLE；10/23 照“舒适版”效果图）：
-// 左边白色侧栏——研究切换卡片、Overview、LCA 四步（带图标；完成打勾、Review 显示待审数）、Library、Guide；
-// 右边浅灰绿底——顶栏（面包屑 + 搜索 / 最近操作 / 头像），下面是各页（页头和内容由各页自己画）。
+// 左边白色侧栏——研究卡片（上层 All studies、下层当前研究，点开切换）、Overview、LCA 四步（带图标；完成打勾、Review 显示待审数）、Library（因子库）、Guide；
+// 右边浅灰绿底——顶栏（只有用户头像），下面是各页（页头和内容由各页自己画）。
 
 const TITLES: Record<Page, string> = {
   overview: 'Overview',
@@ -91,12 +91,12 @@ function NavItem({
         borderRadius: 10,
         background: active ? C.leafTint : 'transparent',
         color: active ? C.leaf : C.soft,
-        fontWeight: active ? 600 : 500,
+        fontFamily: 'inherit',
+        fontWeight: active ? 600 : 400,
         fontSize: 15,
         padding: '10px 12px',
         marginBottom: 2,
         cursor: 'pointer',
-        font: 'inherit',
       }}
     >
       <Icon name={icon} size={19} />
@@ -176,18 +176,25 @@ function StudySwitcher({
           width: '100%',
           textAlign: 'left',
           border: 0,
-          borderRadius: 12,
-          background: C.page,
-          padding: '11px 14px',
+          background: C.surface,
+          borderRadius: '0 0 13px 13px',
+          padding: '12px 11px',
           cursor: 'pointer',
-          font: 'inherit',
+          fontFamily: 'inherit',
+          fontSize: 'inherit',
         }}
       >
         <span style={{ flex: 1, minWidth: 0 }}>
-          <span style={{ display: 'block', fontWeight: 600, color: C.ink, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+          <span
+            title={datapoint?.name}
+            style={{ display: 'block', fontWeight: 600, color: C.ink, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+          >
             {datapoint?.name ?? 'Choose a study'}
           </span>
-          <span style={{ display: 'block', fontSize: 12.5, color: C.muted, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+          <span
+            title={projectName ?? undefined}
+            style={{ display: 'block', fontSize: 12.5, color: C.muted, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+          >
             {projectName ?? 'Project and datapoint'}
           </span>
         </span>
@@ -205,7 +212,7 @@ function StudySwitcher({
           left: 0,
           right: 0,
           zIndex: 20,
-          padding: 14,
+          padding: 12,
           borderRadius: 14,
           boxShadow: '0 0 0 1px rgba(20,32,26,.06), 0 12px 32px -8px rgba(20,32,26,.22)',
         }}
@@ -216,43 +223,7 @@ function StudySwitcher({
   )
 }
 
-function IconButton({
-  label,
-  icon,
-  onClick,
-  active,
-  tip = true,
-}: {
-  label: string
-  icon: IconName
-  onClick?: () => void
-  active?: boolean
-  tip?: boolean // 打开弹窗的按钮不再显示悬停提示（会盖住弹窗）
-}) {
-  return (
-    <Tooltip title={tip ? label : undefined}>
-      <button
-        type="button"
-        aria-label={label}
-        onClick={onClick}
-        className="cradle-icon-btn"
-        style={{
-          width: 36,
-          height: 36,
-          borderRadius: 10,
-          border: 0,
-          background: active ? C.surface : 'transparent',
-          color: C.soft,
-          display: 'grid',
-          placeItems: 'center',
-          cursor: 'pointer',
-        }}
-      >
-        <Icon name={icon} size={19} />
-      </button>
-    </Tooltip>
-  )
-}
+const OVERVIEW_SUBTITLE = 'Where the study stands: the next step, the four LCA steps and the main results.'
 
 function App() {
   // state：当前页面、选中的 datapoint、后端状态……state 一变，界面自动重新显示
@@ -307,21 +278,15 @@ function App() {
   }, [datapoint, page, refreshKey])
   const row = rows.find((r) => r.datapoint_id === datapoint?.id)
 
-  const library = page === 'factors' || page === 'studies'
-  const crumbs = library ? ['Library', TITLES[page]] : [row?.project_name, datapoint?.name, TITLES[page]]
-  const needStudy = (
-    <Empty
-      style={{ margin: '64px 0' }}
-      description="Create a project and a datapoint in the side bar (open the study card at the top) to start."
-    />
-  )
+  const needStudy = <NoStudy />
   const dpKey = datapoint?.id ?? 'none' // 换 datapoint 时整页重建，不残留上一个的内容
 
   return (
     <ConfigProvider theme={antdTheme}>
       <Layout style={{ minHeight: '100vh' }}>
         <Sider
-          width={264}
+          // 侧栏宽度随窗口变化：小窗口 240，大屏最宽 296（10/30：小屏和全屏比例都协调；加宽让研究下拉里的 project 名放得下）
+          width="clamp(240px, 17vw, 296px)"
           style={{ boxShadow: `1px 0 0 ${C.line}`, position: 'sticky', top: 0, height: '100vh', overflow: 'auto', zIndex: 5 }}
         >
           <div style={{ display: 'flex', flexDirection: 'column', minHeight: '100vh', padding: '0 16px 20px' }}>
@@ -329,10 +294,24 @@ function App() {
             <div style={{ padding: '24px 10px 22px' }}>
               <CradleLogo height={28} />
             </div>
-            <StudySwitcher datapoint={datapoint} projectName={row?.project_name}>
-              <StudyBar onSelect={handleSelect} refreshKey={refreshKey} request={openRequest} />
-            </StudySwitcher>
-            <SectionLabel>Study</SectionLabel>
+            {/* 10/30：研究卡片分两层——上层小字 All studies（上一级：全部研究），下层当前研究（点开切换）。上下级一眼看得出 */}
+            <div style={{ borderRadius: 14, boxShadow: `inset 0 0 0 1px ${C.line}`, padding: 1, background: C.surface }}>
+              <button
+                type="button"
+                onClick={() => go('studies')}
+                aria-current={page === 'studies' ? 'page' : undefined}
+                className="cradle-nav"
+                style={{ display: 'flex', alignItems: 'center', gap: 12, width: '100%', border: 0, background: page === 'studies' ? C.leafTint : C.canvas, cursor: 'pointer', padding: '8px 11px', borderRadius: '13px 13px 0 0', borderBottom: `1px solid ${C.lineSoft}`, fontFamily: 'inherit', fontSize: 13, fontWeight: page === 'studies' ? 600 : 500, color: page === 'studies' ? C.leaf : C.muted }}
+              >
+                {/* 10/30 用户：不要图标；文字和下面的研究名左对齐 */}
+                <span style={{ flex: 1, textAlign: 'left' }}>All studies</span>
+                <span style={{ display: 'flex', color: page === 'studies' ? C.leaf : C.faint }}><Icon name="arrow" size={12} /></span>
+              </button>
+              <StudySwitcher datapoint={datapoint} projectName={row?.project_name}>
+                <StudyBar onSelect={handleSelect} refreshKey={refreshKey} request={openRequest} />
+              </StudySwitcher>
+            </div>
+            <div style={{ height: 10 }} />
             <NavItem icon="home" title="Overview" active={page === 'overview'} onClick={() => go('overview')} />
             <SectionLabel>LCA steps</SectionLabel>
             <nav aria-label="LCA steps">
@@ -350,47 +329,16 @@ function App() {
             </nav>
             <SectionLabel>Library</SectionLabel>
             <NavItem icon="book" title="Emission factors" active={page === 'factors'} onClick={() => go('factors')} />
-            <NavItem icon="studies" title="All studies" active={page === 'studies'} onClick={() => go('studies')} />
             <div style={{ flex: 1, minHeight: 24 }} />
             <NavItem icon="help" title="Guide" active={guideOpen} onClick={() => setGuideOpen(true)} />
           </div>
         </Sider>
-        <Content style={{ padding: '0 36px 48px', flex: 1, minWidth: 0 }}>
-          <div style={{ maxWidth: 1400 }}>
-            {/* 顶栏：面包屑 + 搜索因子库 / 最近操作 / 用户 */}
+        {/* 左右留白随窗口变化（24–56 px）；内容区最宽 1440，在侧栏右边居中，全屏时左右留白一样（10/30） */}
+        <Content style={{ padding: '0 clamp(24px, 3.2vw, 56px) 48px', flex: 1, minWidth: 0 }}>
+          <div style={{ maxWidth: 1440, margin: '0 auto' }}>
+            {/* 顶栏：只有用户头像（10/28 去掉面包屑；10/31 去掉搜索和最近操作两个按钮——和侧栏 Emission factors、Overview 的 Recent activity 重复） */}
             <div style={{ height: 66, display: 'flex', alignItems: 'center', gap: 6 }}>
-              <nav aria-label="Breadcrumb" style={{ display: 'flex', gap: 10, fontSize: 14, color: C.muted, flex: 1, minWidth: 0 }}>
-                {crumbs
-                  .filter((c): c is string => Boolean(c))
-                  .map((c, i, all) => (
-                    <span key={`${c}-${i}`} style={{ display: 'flex', gap: 10, whiteSpace: 'nowrap' }}>
-                      {i > 0 && <span aria-hidden>/</span>}
-                      <span style={i === all.length - 1 ? { color: C.ink, fontWeight: 500 } : undefined}>{c}</span>
-                    </span>
-                  ))}
-              </nav>
-              <IconButton label="Search the emission factor library" icon="search" onClick={() => go('factors')} />
-              <Popover
-                trigger="click"
-                placement="bottomRight"
-                title="Recent activity"
-                content={
-                  datapoint ? (
-                    <div style={{ width: 380 }}>
-                      <RecentActivity datapointId={datapoint.id} refreshKey={refreshKey} limit={5} compact />
-                      <Button type="link" style={{ padding: 0 }} onClick={() => setActivityOpen(true)}>
-                        View all
-                      </Button>
-                    </div>
-                  ) : (
-                    'Choose a study first.'
-                  )
-                }
-              >
-                <span>
-                  <IconButton label="Recent activity" icon="bell" tip={false} />
-                </span>
-              </Popover>
+              <div style={{ flex: 1 }} />
               <Tooltip title="Local user — sign-in comes with the deployment">
                 <span
                   aria-label="User"
@@ -433,7 +381,7 @@ function App() {
                 />
               ) : (
                 <>
-                  <PageHeader title="Overview" />
+                  <PageHeader title="Overview" subtitle={OVERVIEW_SUBTITLE} />
                   {needStudy}
                 </>
               ))}
@@ -467,8 +415,9 @@ function App() {
                   title="All studies"
                   subtitle="Every datapoint and how far it is through the four LCA steps. Open one to continue where it stopped."
                 />
-                <Card padding="8px 24px 16px">
-                  <DashboardPage onOpen={openFromDashboard} />
+                {/* 10/30：上下左右留白一致（原来顶部只有 8，说明文字贴着卡片上边） */}
+                <Card padding="20px 24px 12px">
+                  <DashboardPage onOpen={openFromDashboard} refreshKey={`${refreshKey}-${datapoint?.id ?? ''}`} />
                 </Card>
               </>
             )}

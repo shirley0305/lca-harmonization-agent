@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { Alert, Button, Empty, Progress, Space, Spin, Table, Tooltip, Typography } from 'antd'
 import type { TableColumnsType } from 'antd'
 import { ApiError, getDashboard, type DashboardRow } from './api'
-import { formatNumber, NEXT_STEP, SHORT_NAMES } from './format'
+import { formatNumber, impactScale, NEXT_STEP, SHORT_NAMES } from './format'
 import Status from './Status'
 import { NUM } from './theme'
 
@@ -11,17 +11,27 @@ import { NUM } from './theme'
 
 interface Props {
   onOpen: (row: DashboardRow, step: number) => void
+  // 变了就重新读：在侧栏新建 / 切换 datapoint、保存或导入之后（10/26 修：以前新建后这页不更新）
+  refreshKey?: string | number
 }
 
-export default function DashboardPage({ onOpen }: Props) {
+export default function DashboardPage({ onOpen, refreshKey = 0 }: Props) {
   const [rows, setRows] = useState<DashboardRow[] | null>(null)
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
+    let active = true
     getDashboard()
-      .then(setRows)
-      .catch((e) => setError(e instanceof ApiError ? e.message : 'Could not load the dashboard.'))
-  }, [])
+      .then((r) => {
+        if (!active) return
+        setRows(r)
+        setError(null)
+      })
+      .catch((e) => active && setError(e instanceof ApiError ? e.message : 'Could not load the dashboard.'))
+    return () => {
+      active = false
+    }
+  }, [refreshKey])
 
   if (error) return <Alert style={{ marginTop: 24 }} type="error" showIcon title={error} />
   if (rows === null) return <Spin style={{ marginTop: 48, display: 'block' }} description="Loading…" />
@@ -29,7 +39,7 @@ export default function DashboardPage({ onOpen }: Props) {
     return (
       <Empty
         style={{ marginTop: 48 }}
-        description="No datapoints yet. Create a project and a datapoint in the side bar (+ New)."
+        description="No datapoints yet. Create a project and a datapoint in the side bar (open the study card at the top)."
       />
     )
 
@@ -37,17 +47,19 @@ export default function DashboardPage({ onOpen }: Props) {
     {
       title: 'Datapoint',
       key: 'name',
+      // 10/30：各列按比例分宽度（加起来 100%），多出来的空间平均分到每一列，列与列之间的间距才均匀
+      width: '15%',
       render: (_, r) => (
-        <Space orientation="vertical" size={0}>
-          <Typography.Text strong>{r.datapoint_name}</Typography.Text>
-          <Typography.Text type="secondary">{r.project_name}</Typography.Text>
+        <Space orientation="vertical" size={0} style={{ width: '100%' }}>
+          <Typography.Text strong ellipsis={{ tooltip: r.datapoint_name }}>{r.datapoint_name}</Typography.Text>
+          <Typography.Text type="secondary" ellipsis={{ tooltip: r.project_name }}>{r.project_name}</Typography.Text>
         </Space>
       ),
     },
     {
       title: 'Goal & scope',
       key: 'goal',
-      width: 130,
+      width: '13%',
       onHeaderCell: () => ({ style: { whiteSpace: 'nowrap' } }),
       render: (_, r) =>
         r.goal_scope_complete ? (
@@ -63,13 +75,13 @@ export default function DashboardPage({ onOpen }: Props) {
     {
       title: 'Inventory',
       key: 'inventory',
-      width: 170,
+      width: '13%',
       render: (_, r) =>
         r.activities ? (
-          <span style={{ whiteSpace: 'nowrap' }}>
-            {r.activities} activities
-            <Typography.Text type="secondary">
-              {' '}
+          // 10/30：窄的时候 “· 1 file” 换到第二行（只在这里断，不会拆开数字和单位）
+          <span>
+            <span style={{ whiteSpace: 'nowrap' }}>{r.activities} activities</span>{' '}
+            <Typography.Text type="secondary" style={{ whiteSpace: 'nowrap' }}>
               · {r.files} {r.files === 1 ? 'file' : 'files'}
             </Typography.Text>
           </span>
@@ -80,7 +92,7 @@ export default function DashboardPage({ onOpen }: Props) {
     {
       title: 'Factors reviewed',
       key: 'review',
-      width: 220,
+      width: '18%',
       render: (_, r) => {
         if (!r.activities) return <Typography.Text type="secondary">—</Typography.Text>
         const share = Math.round((r.reviewed / r.activities) * 100)
@@ -100,24 +112,34 @@ export default function DashboardPage({ onOpen }: Props) {
     {
       title: 'Result per functional unit',
       key: 'result',
+      width: '22%',
+      // 10/30 修：以前不设宽度，窗口不全屏时被挤成一词一行；数字太大时和结果页一样换成 t（828,200 kg → 828.2 t）
       render: (_, r) => {
         const h = r.headline
         if (!h) return <Typography.Text type="secondary">—</Typography.Text>
+        const counted = `${SHORT_NAMES[h.code] ?? h.name} · ${h.counted} of ${h.flows} flows counted`
         // 一条都没算进去时不显示 0（不是“排放为 0”，而是还没有结果）
         if (h.counted === 0)
           return (
-            <Typography.Text type="secondary">
-              No flows counted yet ({SHORT_NAMES[h.code] ?? h.name}, 0 of {h.flows})
-            </Typography.Text>
+            <Space orientation="vertical" size={0}>
+              <Typography.Text type="secondary">Not counted yet</Typography.Text>
+              <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                {counted}
+              </Typography.Text>
+            </Space>
           )
+        const scale = impactScale(h.unit, h.per_fu)
         return (
-          <Space orientation="vertical" size={0}>
-            <span>
-              <Typography.Text strong style={NUM}>{formatNumber(h.per_fu)}</Typography.Text> {h.unit}
+          <Space orientation="vertical" size={0} style={{ width: '100%' }}>
+            <Typography.Text ellipsis style={{ whiteSpace: 'nowrap' }}>
+              <Typography.Text strong style={NUM}>
+                {formatNumber(h.per_fu * scale.factor)}
+              </Typography.Text>{' '}
+              {scale.unit}
               {h.reference_unit ? ` / ${h.reference_unit}` : ''}
-            </span>
+            </Typography.Text>
             <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-              {SHORT_NAMES[h.code] ?? h.name} · {h.counted} of {h.flows} flows counted
+              {counted}
             </Typography.Text>
           </Space>
         )
@@ -126,27 +148,34 @@ export default function DashboardPage({ onOpen }: Props) {
     {
       title: 'Next',
       key: 'next',
+      width: '19%', // 10/28 修：以前不设宽度，被挤成一词一行；10/30 按钮文字改短（format.ts NEXT_STEP）
+      // 10/30：下一步本身就是按钮（原来是“文字 + Open”两样，窄窗口放不下）
       render: (_, r) => {
         const next = NEXT_STEP[r.next_step]
         return (
-          <Space>
-            <Typography.Text>{next.text}</Typography.Text>
-            <Button size="small" onClick={() => onOpen(r, next.step)} aria-label={`Open ${r.datapoint_name}`}>
-              Open
-            </Button>
-          </Space>
+          <Button size="small" onClick={() => onOpen(r, next.step)} aria-label={`Open ${r.datapoint_name}`}>
+            {next.text} →
+          </Button>
         )
       },
     },
   ]
 
   return (
-    <Space orientation="vertical" size="small" style={{ width: '100%' }}>
+    <Space orientation="vertical" size={12} style={{ width: '100%' }}>
       <Typography.Text type="secondary" style={{ fontSize: 12 }}>
         Results show GWP100 per functional unit (or the first impact category when GWP100 is not chosen), the same
         figure as on the results page.
       </Typography.Text>
-      <Table<DashboardRow> rowKey="datapoint_id" columns={columns} dataSource={rows} pagination={false} />
+      {/* 固定列宽，窗口放不下时左右滚动，不再把某一列挤窄（10/30） */}
+      <Table<DashboardRow>
+        rowKey="datapoint_id"
+        columns={columns}
+        dataSource={rows}
+        pagination={false}
+        tableLayout="fixed"
+        scroll={{ x: 880 }} // 10/30：1120 → 880，笔记本宽度下不用左右滚、按钮不被切（单元格边距保持默认，不挤）
+      />
     </Space>
   )
 }

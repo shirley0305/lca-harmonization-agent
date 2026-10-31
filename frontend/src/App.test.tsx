@@ -28,11 +28,9 @@ describe('App', () => {
     render(<App />)
     fireEvent.click(screen.getByRole('button', { name: 'Emission factors' }))
     expect(screen.getByRole('heading', { name: 'Emission factors' })).toBeInTheDocument()
-    expect(screen.getByRole('navigation', { name: 'Breadcrumb' })).toHaveTextContent('Library/Emission factors')
-    // 右上角的搜索也打开因子库
-    fireEvent.click(screen.getByRole('button', { name: 'All studies' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Search the emission factor library' }))
-    expect(screen.getByRole('heading', { name: 'Emission factors' })).toBeInTheDocument()
+    // 10/31：顶栏不再有搜索、最近操作按钮（和侧栏、Overview 重复）
+    expect(screen.queryByRole('button', { name: 'Search the emission factor library' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Recent activity' })).not.toBeInTheDocument()
     // Guide：当前这一页的说明
     fireEvent.click(screen.getByRole('button', { name: 'Guide' }))
     expect(await screen.findByText('How to use it')).toBeInTheDocument()

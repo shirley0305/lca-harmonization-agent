@@ -11,7 +11,6 @@ import {
   Space,
   Spin,
   Table,
-  Tooltip,
   Typography,
   Upload,
 } from 'antd'
@@ -45,7 +44,7 @@ import { columnLetter, formatCell } from './format'
 import Icon from './Icon'
 import type { Go } from './pages'
 import { C } from './theme'
-import { Card, ContinueButton, IconBox, PageHeader } from './ui'
+import { Card, ContinueButton, NoStudy, PageHeader, StepCard } from './ui'
 
 // 第 2 步 Inventory（Detailed Design 第 4 节 Page 1；10/23 照“舒适版”效果图）：
 // 顶部三张小卡片 Data → Classify → Match factors（状态 + 按钮）；下面一张 Activities 卡片：
@@ -71,12 +70,12 @@ function buildColumns(nCols: number): TableColumnsType<PreviewRow> {
 }
 
 interface Props {
-  datapoint?: Datapoint | null // 没选 datapoint 时只能预览，不能导入
+  datapoint?: Datapoint | null // 没选 datapoint 时只提示先选研究
   onImported?: () => void // 导入、分类、匹配后通知 App（侧栏状态、阶段可能变了）
   go?: Go
 }
 
-function ImportSummary({ result }: { result: ImportResult }) {
+function ImportSummary({ result, onClose }: { result: ImportResult; onClose?: () => void }) {
   const ref = result.reference_flow
   const isList = result.layout === 'activity_list'
   const isCalc = result.layout === 'calculation_sheet'
@@ -85,6 +84,8 @@ function ImportSummary({ result }: { result: ImportResult }) {
     <Alert
       type={result.warnings.length > 0 ? 'warning' : 'success'}
       showIcon
+      closable={onClose !== undefined}
+      onClose={onClose}
       title={
         isList || isMapped || (isCalc && result.links === 0)
           ? `Imported ${result.activities} activities from '${result.sheet}'.`
@@ -199,18 +200,7 @@ function needsAttention(a: Activity, m: Mapping | undefined) {
 
 // 顶部的一张小卡片（Data）：图标 + 名字 + 状态，右边一个按钮
 function DataCard({ status, onFiles }: { status: string; onFiles: () => void }) {
-  return (
-    <Card padding="18px 22px" ariaLabel="Data">
-      <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
-        <IconBox name="upload" />
-        <div style={{ flex: 1, minWidth: 0 }}>
-          <div style={{ fontWeight: 600 }}>Data</div>
-          <div style={{ color: C.muted, fontSize: 13.5 }}>{status}</div>
-        </div>
-        <Button onClick={onFiles}>Files</Button>
-      </div>
-    </Card>
-  )
+  return <StepCard icon="upload" title="Data" status={status} actions={<Button onClick={onFiles}>Files</Button>} />
 }
 
 export default function UploadPage({ datapoint, onImported, go }: Props) {
@@ -326,6 +316,11 @@ export default function UploadPage({ datapoint, onImported, go }: Props) {
       setResult(await importMatrix(datapointId, file, preview?.sheet, mapping))
       setDeleted(null)
       await reload(datapointId)
+      // 导入完成：文件预览和导入按钮收起（不再能重复导入），直接去看导入的活动；摘要显示在活动表上方
+      setFile(null)
+      setPreview(null)
+      setGuess(null)
+      setTab('activities')
       onImported?.()
     } catch (e) {
       setError(e instanceof ApiError ? e.message : 'Import failed.')
@@ -420,21 +415,11 @@ export default function UploadPage({ datapoint, onImported, go }: Props) {
               />
             )}
             {preview.file_type === 'xlsx' && !needsMapping && (
-              <Tooltip title={datapoint ? undefined : 'Choose a study in the side bar first'}>
-                <Button type="primary" disabled={!datapoint} loading={importing} onClick={() => runImport()}>
-                  Import activities{datapoint ? ` into ${datapoint.name}` : ''}
-                </Button>
-              </Tooltip>
+              <Button type="primary" loading={importing} onClick={() => runImport()}>
+                Import activities{datapoint ? ` into ${datapoint.name}` : ''}
+              </Button>
             )}
           </Space>
-          {result && (
-            <>
-              <ImportSummary result={result} />
-              <div>
-                <Button onClick={() => setTab('activities')}>View the activities</Button>
-              </div>
-            </>
-          )}
           {needsMapping && guess && (
             <ColumnMappingCard
               key={`${guess.sheet}-${guess.header_row}`}
@@ -485,22 +470,23 @@ export default function UploadPage({ datapoint, onImported, go }: Props) {
       subtitle="The activity data of this study, classified and matched to emission factors."
       actions={
         <>
-          <Button icon={<Icon name="upload" size={17} />} onClick={() => setTab('files')}>
-            Import file
-          </Button>
+          {datapoint && (
+            <Button icon={<Icon name="upload" size={17} />} onClick={() => setTab('files')}>
+              Import file
+            </Button>
+          )}
           <ContinueButton label="Continue to Review" onClick={() => go?.('review')} disabled={!datapoint} />
         </>
       }
     />
   )
 
-  // 没选 datapoint：只能预览文件
+  // 没选 datapoint：和其他页一样提示先选研究（10/26 修：以前还显示拖放区和导入按钮，但导入不了）
   if (!datapoint) {
     return (
       <div>
-        {toastHolder}
         {header}
-        <Card title="Files">{filesPane}</Card>
+        <NoStudy />
       </div>
     )
   }
@@ -625,6 +611,11 @@ export default function UploadPage({ datapoint, onImported, go }: Props) {
             />
           }
         >
+          {result && (
+            <div style={{ marginBottom: 16 }}>
+              <ImportSummary result={result} onClose={() => setResult(null)} />
+            </div>
+          )}
           {tab === 'map' ? <ProcessMapView datapointId={datapoint.id} /> : activitiesPane}
         </Card>
       )}

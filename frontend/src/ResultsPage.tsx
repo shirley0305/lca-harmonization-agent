@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Alert, Empty, Segmented, Select, Spin, Table, Tooltip, Typography } from 'antd'
+import { Alert, Segmented, Select, Spin, Table, Tooltip, Typography } from 'antd'
 import type { TableColumnsType } from 'antd'
 import {
   ApiError,
@@ -16,7 +16,7 @@ import type { Go } from './pages'
 import DataQualityPanel from './DataQualityPanel'
 import SensitivityPanel from './SensitivityPanel'
 import { C, FONT_DISPLAY, NUM } from './theme'
-import { ArrowLink, Bar, CalmNote, Card, Mono, PageHeader } from './ui'
+import { ArrowLink, Bar, CalmNote, Card, Mono, NoStudy, PageHeader } from './ui'
 
 // ④ 结果页（M4 #11 + M6 #19 + S5；10/23 照“舒适版”效果图）：
 // 上面一张卡片四格——选影响指标 / 每功能单位的总量 / 覆盖率 / 还没算进去的条数；
@@ -50,9 +50,24 @@ interface Props {
 }
 
 // 上面那张卡片的一格
-function Cell({ label, children, last }: { label: string; children: React.ReactNode; last?: boolean }) {
+// 顶部四格：宽时一行四格；卡片窄（< 860 px，如 1024 宽的窗口）时变成两行两格，数字和单位不再被挤成一列（10/28 修）
+const SUMMARY_CSS = `
+.rs-wrap { container-type: inline-size; }
+/* 10/30：第二格多分一点宽度，大数字随卡片宽度在 30–40 px 之间缩放，单位始终和数字同一行（原来窄窗口时单位掉到下一行） */
+.rs-grid { display: grid; grid-template-columns: minmax(250px, 1fr) minmax(0, 1.4fr) minmax(0, 0.85fr) minmax(0, 0.85fr); align-items: stretch; }
+.rs-big { font-size: clamp(30px, 3.2cqi, 40px); }
+.rs-cell { padding: 20px 26px; min-width: 0; border-right: 1px solid ${C.lineSoft}; }
+.rs-cell:last-child { border-right: 0; }
+@container (max-width: 860px) {
+  .rs-grid { grid-template-columns: 1fr 1fr; }
+  .rs-cell:nth-child(2n) { border-right: 0; }
+  .rs-cell:nth-child(-n + 2) { border-bottom: 1px solid ${C.lineSoft}; }
+}
+`
+
+function Cell({ label, children }: { label: string; children: React.ReactNode }) {
   return (
-    <div style={{ padding: '20px 26px', borderRight: last ? undefined : `1px solid ${C.lineSoft}`, minWidth: 0 }}>
+    <div className="rs-cell">
       <div style={{ fontSize: 13, fontWeight: 600, color: C.soft, marginBottom: 6 }}>{label}</div>
       {children}
     </div>
@@ -79,23 +94,23 @@ export default function ResultsPage({ datapoint, onOpenFlow, go }: Props) {
 
   const rows = useMemo<Row[]>(() => {
     if (!results || !code) return []
+    const flowRows = (flows: ResultFlow[]): Row[] =>
+      flows.map((f) => ({ key: `f${f.activity_id}`, level: 'flow', name: f.name, value: f.impacts[code], flow: f }))
     return results.stages.map((s) => ({
       key: `s${s.id ?? 'none'}`,
       level: 'stage',
       name: s.name,
       value: s.totals[code],
-      children: s.processes.map((p) => ({
+      // 阶段里只有一个过程、而且和阶段同名（专家 Matrix 常见）：不再重复一层，flow 直接挂在阶段下（10/28 修）
+      children:
+        s.processes.length === 1 && s.processes[0].name === s.name
+          ? flowRows(s.processes[0].flows)
+          : s.processes.map((p) => ({
         key: `s${s.id ?? 'none'}-p${p.id ?? 'none'}`,
         level: 'process',
         name: p.name,
         value: p.totals[code],
-        children: p.flows.map((f) => ({
-          key: `f${f.activity_id}`,
-          level: 'flow',
-          name: f.name,
-          value: f.impacts[code],
-          flow: f,
-        })),
+        children: flowRows(p.flows),
       })),
     }))
   }, [results, code])
@@ -107,7 +122,7 @@ export default function ResultsPage({ datapoint, onOpenFlow, go }: Props) {
     return (
       <>
         {header()}
-        <Empty style={{ marginTop: 48 }} description="Choose a datapoint in the side bar to see its results." />
+        <NoStudy />
       </>
     )
   }
@@ -134,16 +149,28 @@ export default function ResultsPage({ datapoint, onOpenFlow, go }: Props) {
     {
       title: 'Stage / process / flow',
       dataIndex: 'name',
-      render: (name: string, r) =>
-        r.level === 'flow' ? name : <Typography.Text strong={r.level === 'stage'}>{name}</Typography.Text>,
+      width: 320,
+      // 名字放在 inline-block 里：长名字折行时和第一行对齐，不会折回到最左边
+      render: (name: string, r) => (
+        <span style={{ display: 'inline-block', verticalAlign: 'top', width: 'calc(100% - 64px)' }}>
+          {r.level === 'flow' ? (
+            // flow 名最多两行，再长显示省略号，悬停看全名
+            <Typography.Paragraph ellipsis={{ rows: 2, tooltip: name }} style={{ margin: 0 }}>
+              {name}
+            </Typography.Paragraph>
+          ) : (
+            <Typography.Text strong={r.level === 'stage'}>{name}</Typography.Text>
+          )}
+        </span>
+      ),
     },
     {
       title: 'Quantity',
-      width: 150,
+      width: 180,
       render: (_, r) => {
         const f = r.flow
         if (!f || f.quantity === null) return null
-        return <Mono>{`${formatNumber(f.quantity)} ${f.unit ?? ''}`}</Mono>
+        return <Mono style={{ whiteSpace: 'nowrap' }}>{`${formatNumber(f.quantity)} ${f.unit ?? ''}`}</Mono>
       },
     },
     {
@@ -175,8 +202,13 @@ export default function ResultsPage({ datapoint, onOpenFlow, go }: Props) {
           return <Mono style={{ fontWeight: r.level !== 'flow' ? 600 : 400 }}>{formatNumber(r.value * k)}</Mono>
         }
         const reason = r.flow?.missing[category.code]
-        return (
-          <span style={{ color: C.amber, fontSize: 12.5 }}>{reason ? `Not counted: ${MISSING_TEXT[reason]}` : '—'}</span>
+        // 一行短字 “Not counted”，原因放到悬停提示里（10/28 修：以前每行折成两行琥珀字）
+        return reason ? (
+          <Tooltip title={`Not counted: ${MISSING_TEXT[reason]}`}>
+            <span style={{ color: C.amber, fontSize: 12.5, whiteSpace: 'nowrap' }}>Not counted</span>
+          </Tooltip>
+        ) : (
+          <span style={{ color: C.faint }}>—</span>
         )
       },
     },
@@ -200,13 +232,19 @@ export default function ResultsPage({ datapoint, onOpenFlow, go }: Props) {
 
       {/* 四格：指标 / 每功能单位 / 覆盖率 / 还没算进去的 */}
       <Card padding={0} style={{ marginBottom: 18 }}>
-        <div style={{ display: 'grid', gridTemplateColumns: 'minmax(300px, 1.05fr) minmax(0, 1.25fr) minmax(0, 0.9fr) minmax(0, 0.9fr)', alignItems: 'stretch' }}>
+        <style>{SUMMARY_CSS}</style>
+        <div className="rs-wrap">
+        <div className="rs-grid">
           <Cell label="Impact category">
             <Select
               aria-label="Impact category"
               value={category.code}
               onChange={(v) => setCode(String(v))}
               style={{ width: '100%' }}
+              // 框里只显示短名字（GWP100），下拉列表里仍是完整的 “GWP100 · climate change”（10/30：第一格变窄后不再被截断）
+              labelRender={({ value }) => SHORT_NAMES[String(value)] ?? String(value)}
+              // 下拉列表按内容宽度展开，完整名字（GWP100 · climate change）不被截断
+              popupMatchSelectWidth={false}
               options={results.categories.map((c) => ({
                 value: c.code,
                 label: `${SHORT_NAMES[c.code] ?? c.name}${LONG_NAMES[c.code] ? ` · ${LONG_NAMES[c.code]}` : ''}`,
@@ -215,27 +253,29 @@ export default function ResultsPage({ datapoint, onOpenFlow, go }: Props) {
             />
           </Cell>
           <Cell label="Per functional unit">
-            <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, whiteSpace: 'nowrap' }}>
               <span
                 data-testid="total-per-fu"
-                style={{ fontFamily: FONT_DISPLAY, fontSize: 40, fontWeight: 600, letterSpacing: -0.6, lineHeight: 1.1, color: C.ink, ...NUM }}
+                className="rs-big"
+                style={{ fontFamily: FONT_DISPLAY, fontWeight: 600, letterSpacing: -0.6, lineHeight: 1.1, color: C.ink, ...NUM }}
               >
                 {/* 一条都没算进去时不显示 0（不是“排放为 0”，而是还没有结果） */}
                 {coverage.with_value === 0 ? '—' : formatNumber(category.per_fu * k)}
               </span>
-              <span style={{ color: C.soft }}>{coverage.with_value === 0 ? 'No flows counted yet' : `${scale.unit} / ${fu}`}</span>
+              <span style={{ color: C.soft, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}>{/* 连字符换成不断行的连字符：man-day、CO2-eq 不会拆到两行 */}
+                {coverage.with_value === 0 ? 'No flows counted yet' : `${scale.unit} / ${fu}`.replace(/-/g, '\u2011')}</span>
             </div>
           </Cell>
           <Cell label="Coverage">
             <div style={{ display: 'flex', alignItems: 'baseline', gap: 6 }}>
               <span style={{ fontFamily: FONT_DISPLAY, fontSize: 28, fontWeight: 600, ...NUM }}>{coverage.with_value}</span>
-              <span style={{ color: C.muted }}>of {coverage.flows} flows</span>
+              <span style={{ color: C.muted, whiteSpace: 'nowrap' }}>of {coverage.flows} flows</span>
             </div>
             <div style={{ marginTop: 8 }}>
               <Bar share={coverage.share} height={8} color={C.leaf} />
             </div>
           </Cell>
-          <Cell label="Not counted yet" last>
+          <Cell label="Not counted yet">
             {notCounted > 0 ? (
               <>
                 <Tooltip title={missingSummary(coverage.missing)}>
@@ -251,6 +291,7 @@ export default function ResultsPage({ datapoint, onOpenFlow, go }: Props) {
             )}
           </Cell>
         </div>
+        </div>
       </Card>
 
       {results.warnings.map((w) => (
@@ -265,6 +306,7 @@ export default function ResultsPage({ datapoint, onOpenFlow, go }: Props) {
           <Segmented<Tab>
             value={tab}
             onChange={setTab}
+            style={{ maxWidth: '100%', overflowX: 'auto' }} // 再窄也不超出卡片：可以左右滑
             options={[
               { value: 'hotspots', label: 'Hotspots' },
               { value: 'contributors', label: 'Contributors' },
@@ -296,6 +338,9 @@ export default function ResultsPage({ datapoint, onOpenFlow, go }: Props) {
             columns={columns}
             dataSource={rows}
             pagination={false}
+            // 固定列宽：窗口变窄时不再把第一列挤成一个字一行（10/30 修），放不下就左右滚动
+            tableLayout="fixed"
+            scroll={{ x: 990 }}
             // 默认全部展开（阶段和过程）；研究员可以收起不看的
             expandable={{
               defaultExpandedRowKeys: rows.flatMap((r) => [r.key, ...(r.children ?? []).map((c) => c.key)]),

@@ -10,7 +10,7 @@ import {
   type DqrRating,
 } from './api'
 import { C, FONT_DISPLAY, NUM } from './theme'
-import { ArrowLink } from './ui'
+import { ArrowLink, Mono } from './ui'
 
 // 数据质量（S1，FR-17），结果页的 Data quality 标签（10/26 照用户确认的效果图）：
 // 上面一排是整份研究的 5 个 DQR 维度（按每条 flow 占所选指标的比例加权，1 最好 – 5 最差）；
@@ -84,8 +84,9 @@ function ScoreCell({ r }: { r: DqrRating }) {
   if (r.score === null) return <span style={{ color: C.faint }}>—</span>
   return (
     <Tooltip title={r.by === 'researcher' ? `Edited: ${r.reason}` : r.reason}>
-      <span style={{ color: r.score >= 4 ? C.amber : undefined, fontWeight: r.score >= 4 ? 600 : undefined, ...NUM }}>
-        {r.score}
+      {/* 表格里的数字统一用等宽字体（和热点、贡献、Raw data 表一样，10/28） */}
+      <span style={{ color: r.score >= 4 ? C.amber : undefined, fontWeight: r.score >= 4 ? 600 : undefined }}>
+        <Mono>{r.score}</Mono>
         {r.by === 'researcher' && (
           <span
             aria-label="edited"
@@ -368,7 +369,7 @@ export default function DataQualityPanel({ datapointId, category, shortName }: P
             title: 'Share',
             align: 'right',
             width: 100,
-            render: (_, a) => <span style={NUM}>{a.share === null ? '—' : pct(a.share)}</span>,
+            render: (_, a) => <Mono>{a.share === null ? '—' : pct(a.share)}</Mono>,
           },
           ...dims.map((d) => ({
             title: SHORT[d],

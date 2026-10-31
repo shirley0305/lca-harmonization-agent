@@ -1,5 +1,6 @@
 import type { Page } from './pages'
 import { C, FONT_DISPLAY } from './theme'
+import { Amp } from './ui'
 
 // 侧栏底部 Guide：打开当前这一页的说明（这一步是什么、怎么做、要注意什么）。
 // 给不熟 LCA 的使用者看；原来散在各页的大段说明文字以后可以挪到这里。
@@ -39,16 +40,18 @@ const GUIDES: Record<Page, Section> = {
       'Import a file (Matrix, activity list or calculation sheet). Unknown layouts ask you to confirm the columns.',
       'Classify: the agent gives each activity a hotspot category; you can change any of them in the table.',
       'Match factors: the agent suggests up to three emission factors per activity, with its reasons.',
+      'Table or Process map: the same activities as a list, or as a diagram of processes and the flows between them.',
     ],
-    note: 'Only the activity names, units and candidate factor names are sent to the language model.',
+    note: 'Only the activity names, units and candidate factor names are sent to the language model. Company-wide yearly totals in a professional-services file are shared out to the contract by man-days automatically.',
   },
   review: {
     title: 'Review',
     what: 'Step 3: nothing counts in the results until you accept a factor for it.',
     how: [
-      'Items that need a look come first: low confidence, a different unit, or no suitable factor.',
-      'Accept the suggestion, use one of the other suggestions, search the library, or mark that none fits.',
-      '“Accept … high-confidence” accepts every open suggestion at 90% or more with no other issue.',
+      'Each row shows the agent’s first choice. Rows that need a look come first: low confidence, a different unit, or no suitable factor.',
+      'Tick rows and press “Accept suggested factor” to accept them together; “Select all ≥ 90%” ticks every open suggestion at 90% or more with no other issue.',
+      'Open a row with “Other options” to compare the agent’s top three: “Use this” switches to another one, or search the library and pick a factor.',
+      'Rows whose unit needs a conversion are skipped in bulk; open them to add the conversion.',
     ],
     note: 'Every decision is logged and can be undone.',
   },
@@ -57,8 +60,11 @@ const GUIDES: Record<Page, Section> = {
     what: 'Step 4: impacts per functional unit and where they come from.',
     how: [
       'Hotspots: stage × category, the same view as the expert’s Hotspot sheet.',
+      'Contributors: the flows that add the most to the total, largest first.',
       'Completeness: flows not counted yet and why; click one to fix it.',
       'Sensitivity: how much the total would change with the agent’s other suggestions.',
+      'Data quality: a 1 (best) to 5 (worst) rating per flow in five dimensions, suggested from the factor and the data source; click a flow to change a rating with a reason.',
+      'Raw data: every flow by stage and process, with its quantity, factor and result; flows not counted say so (point at it to see why).',
       'Export the dataset (Excel or JSON) with the audit log.',
     ],
   },
@@ -78,7 +84,7 @@ export default function Guide({ page }: { page: Page }) {
   const g = GUIDES[page]
   return (
     <div style={{ color: C.soft, lineHeight: 1.6 }}>
-      <h3 style={{ fontFamily: FONT_DISPLAY, fontSize: 20, fontWeight: 600, color: C.ink, margin: '0 0 8px' }}>{g.title}</h3>
+      <h3 style={{ fontFamily: FONT_DISPLAY, fontSize: 20, fontWeight: 600, color: C.ink, margin: '0 0 8px' }}><Amp>{g.title}</Amp></h3>
       <p style={{ margin: '0 0 16px' }}>{g.what}</p>
       <div style={{ fontWeight: 600, color: C.ink, marginBottom: 6 }}>How to use it</div>
       <ul style={{ margin: '0 0 16px', paddingLeft: 20 }}>

@@ -50,11 +50,12 @@ export const SHORT_NAMES: Record<string, string> = {
 
 // Dashboard 的“下一步” → 显示的文字和要打开的步骤（App 的步骤：0 Goal & Scope、1 Upload、2 Review、3 Results）
 export const NEXT_STEP: Record<NextStep, { text: string; step: number }> = {
-  goal_scope: { text: 'Define the goal and scope', step: 0 },
-  upload: { text: 'Import activity data', step: 1 },
-  match: { text: 'Match emission factors', step: 1 },
+  // 10/30：All studies 表里的按钮文字，改短（窗口不宽时最后一列放得下，不被切掉）
+  goal_scope: { text: 'Set goal & scope', step: 0 },
+  upload: { text: 'Import data', step: 1 },
+  match: { text: 'Match factors', step: 1 },
   review: { text: 'Review factors', step: 2 },
-  results: { text: 'Results ready', step: 3 },
+  results: { text: 'See results', step: 3 },
 }
 
 
@@ -65,7 +66,8 @@ export function categoryLabel(c: string | null): string {
   if (!c) return ''
   const m = /^(.*?)\s*\((.*)\)$/.exec(c)
   if (!m) return c
-  const scope = m[2] === 'Employee Commute' ? 'Commute' : m[2]
+  // 短写：表格和下拉框里放得下（下拉选项里仍是全名）
+  const scope = m[2] === 'Employee Commute' ? 'Commute' : m[2] === 'Service related' ? 'Service' : m[2]
   const main = m[1] === 'Materials and equipment' ? 'Materials' : m[1]
   return `${main} · ${scope}`
 }

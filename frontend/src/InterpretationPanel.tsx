@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react'
-import { Alert, Segmented, Table, Typography } from 'antd'
+import { Alert, Segmented, Table, Tooltip, Typography } from 'antd'
 import type { TableColumnsType } from 'antd'
 import { ApiError, getInterpretation, type FlowRef, type Hotspot, type Interpretation, type MissingReason } from './api'
-import { categoryLabel, formatImpact, MISSING_TEXT } from './format'
+import { categoryLabel, formatImpact, MISSING_TEXT, SHORT_NAMES } from './format'
 import { C, SHADES } from './theme'
 import { Bar, Mono, SectionLabel } from './ui'
 
@@ -25,6 +25,9 @@ const REASONS: MissingReason[] = [
 ]
 export type FixStep = 'upload' | 'review'
 const fixStep = (r: MissingReason): FixStep => (r === 'not_matched' ? 'upload' : 'review')
+
+// 阶段简写：“Organization Level (Overhead)” → “Organization”、“Contract Level” → “Contract”（完整名字在悬停提示里）
+const stageShort = (stage: string) => stage.split(/\s+Level\b/)[0] || stage
 
 const pct = (x: number) => `${Math.round(x * 1000) / 10}%`
 const pct0 = (x: number) => `${Math.round(x * 100)}%`
@@ -62,11 +65,11 @@ function HotspotTable({ rows, stages, total, k }: { rows: HotspotRow[]; stages: 
   const columns: TableColumnsType<HotspotRow> = [
     { title: 'Category', dataIndex: 'category', fixed: 'left', width: 190, render: (c: string) => <span style={{ fontWeight: 500 }}>{categoryLabel(c)}</span> },
     ...stages.map((s) => ({
-      title: s,
       key: s,
       align: 'right' as const,
-      width: 130,
-      ellipsis: { showTitle: true },
+      width: 140,
+      // 阶段名完整显示（可以折成两行），不再截成 “Pre-engage…”
+      title: <span style={{ whiteSpace: 'normal', display: 'block', wordBreak: 'normal', overflowWrap: 'normal' }}>{s.replace(/-/g, '\u2011')}</span>, // 连字符处不断行
       onCell: (r: HotspotRow) => ({ style: shade(r.values[s]) }),
       render: (_: unknown, r: HotspotRow) => <Mono>{r.values[s] === undefined ? '–' : formatImpact(r.values[s] * k)}</Mono>,
     })),
@@ -91,7 +94,7 @@ function HotspotTable({ rows, stages, total, k }: { rows: HotspotRow[]; stages: 
       columns={columns}
       dataSource={rows}
       pagination={false}
-      scroll={{ x: 190 + 130 * stages.length + 120 }}
+      scroll={{ x: 190 + 140 * stages.length + 120 }}
     />
   )
 }
@@ -123,9 +126,20 @@ export default function InterpretationPanel({
 
   const k = scale.factor
   const unit = scale.unit || data.unit
-  const link = (f: FlowRef, step: FixStep) =>
+  // 10/30：鼠标放到名字上时提示点了会去哪一页（名字被省略时提示里也写全名）
+  const link = (f: FlowRef, step: FixStep, showName = false) =>
     onOpenFlow ? (
-      <Typography.Link onClick={() => onOpenFlow(f.activity_id, step)}>{f.name}</Typography.Link>
+      <Tooltip
+        mouseEnterDelay={0.3}
+        title={
+          <div>
+            {showName && <div>{f.name}</div>}
+            <div style={{ opacity: showName ? 0.75 : 1 }}>Open in {step === 'upload' ? 'Inventory' : 'Review'} →</div>
+          </div>
+        }
+      >
+        <Typography.Link onClick={() => onOpenFlow(f.activity_id, step)}>{f.name}</Typography.Link>
+      </Tooltip>
     ) : (
       f.name
     )
@@ -136,7 +150,8 @@ export default function InterpretationPanel({
       return <p style={{ color: C.muted, margin: 0 }}>Nothing is counted yet: accept factors on the Review page first.</p>
     }
     return (
-      <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1.4fr) minmax(0, 1fr)', gap: 28 }}>
+      // 10/26 修：热点表单独占整行（以前在左边 60% 宽，后面的阶段列和 Total 被裁掉），各类别占比放在表下面
+      <div style={{ display: 'grid', gap: 28 }}>
         <div style={{ minWidth: 0 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, marginBottom: 10 }}>
             <SectionLabel style={{ margin: 0 }}>
@@ -155,7 +170,7 @@ export default function InterpretationPanel({
           </div>
           <HotspotTable rows={rows} stages={stages} total={data.total} k={k} />
         </div>
-        <div style={{ minWidth: 0 }}>
+        <div style={{ minWidth: 0, maxWidth: 640 }}>
           <SectionLabel>Share by category</SectionLabel>
           <div style={{ display: 'flex', height: 14, borderRadius: 7, overflow: 'hidden', gap: 2, margin: '6px 0 14px' }}>
             {rows.map((r, i) => (
@@ -232,7 +247,8 @@ export default function InterpretationPanel({
         {data.coverage.map((c) => (
           <div key={c.code}>
             <div style={{ color: C.soft, fontSize: 14, marginBottom: 6 }}>
-              {c.name}: {c.coverage.with_value} of {c.coverage.flows} flows ({Math.round(c.coverage.share * 100)}%)
+              {/* 10/30：短名字（GWP100 · 8 of 26 flows），原来 “climate change: GWP100: …” 两个冒号很绕 */}
+              {SHORT_NAMES[c.code] ?? c.name} · {c.coverage.with_value} of {c.coverage.flows} flows ({Math.round(c.coverage.share * 100)}%)
             </div>
             <Bar share={c.coverage.share} height={6} />
           </div>
@@ -257,12 +273,22 @@ export default function InterpretationPanel({
                     : 'fix in Review'}
               </span>
             </div>
-            {/* 一条 flow 一行，两栏排；点名字跳到能处理它的那一步 */}
-            <ul style={{ columns: '2 320px', columnGap: 32, margin: 0, padding: 0, listStyle: 'none' }}>
+            {/* 10/30 整理：单栏，一条 flow 一行（名字太长显示省略号），右边一列对齐的阶段简写；点名字跳到能处理它的那一步 */}
+            {/* 两栏排满整行；每栏里一条 flow 一行，名字后面紧跟一列对齐的阶段简写，不留大块空白（10/30） */}
+            <ul style={{ margin: 0, padding: 0, listStyle: 'none', columns: '2 420px', columnGap: 48 }}>
               {data.missing[r]!.map((f) => (
-                <li key={f.activity_id} style={{ breakInside: 'avoid', padding: '3px 0' }}>
-                  {link(f, fixStep(r))}
-                  {f.stage && <span style={{ color: C.muted, fontSize: 13 }}> · {f.stage}</span>}
+                <li
+                  key={f.activity_id}
+                  style={{ display: 'flex', alignItems: 'baseline', gap: 16, padding: '5px 0', borderBottom: `1px solid ${C.lineSoft}`, breakInside: 'avoid' }}
+                >
+                  <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {link(f, fixStep(r), true)}
+                  </span>
+                  {f.stage && (
+                    <Tooltip title={f.stage}>
+                      <span style={{ flex: 'none', width: 110, color: C.muted, fontSize: 13 }}>{stageShort(f.stage)}</span>
+                    </Tooltip>
+                  )}
                 </li>
               ))}
             </ul>

@@ -52,6 +52,18 @@ export const antdTheme: ThemeConfig = {
     colorSuccess: C.leaf,
     colorWarning: C.amber,
     colorError: C.red,
+    // 提示条（Alert）：成功 / 提醒 / 信息都用浅底 + 细边，只有开头的小图标带颜色（10/26 修：
+    // antd 按深绿自动算出的成功底色是一大块暗灰绿，违反“不用大块颜色”）；出错仍是浅红
+    // 下拉框、菜单里的选项：选中浅绿、经过浅灰、选中又经过稍深一点的浅绿（10/28 修：antd 按深绿自动算出的是一块暗灰绿）
+    controlItemBgActive: C.leafTint,
+    controlItemBgHover: C.canvas,
+    controlItemBgActiveHover: '#DCEDE3',
+    colorSuccessBg: C.canvas,
+    colorSuccessBorder: C.line,
+    colorWarningBg: C.canvas,
+    colorWarningBorder: C.line,
+    colorInfoBg: C.canvas,
+    colorInfoBorder: C.line,
     colorText: C.ink,
     colorTextHeading: C.ink,
     colorTextSecondary: C.muted,
@@ -95,5 +107,23 @@ export const antdTheme: ThemeConfig = {
     Typography: { titleMarginBottom: 0, titleMarginTop: 0 },
     Form: { labelColor: C.ink, labelFontSize: 14, verticalLabelPadding: '0 0 6px' },
     Select: { optionSelectedBg: C.leafTint },
+  },
+}
+
+// “?” 说明用的悬停卡片：白底、细边、柔和阴影，宽度有上限（10/28 统一：以前字段旁是 antd 默认黑底，节标题旁是白色弹出卡片）
+export const HELP_TIP = {
+  color: C.surface,
+  placement: 'bottomLeft' as const,
+  styles: {
+    container: {
+      color: C.soft,
+      fontSize: 13.5,
+      lineHeight: 1.6,
+      maxWidth: 340,
+      padding: '10px 14px',
+      border: `1px solid ${C.line}`,
+      borderRadius: 10,
+      boxShadow: '0 6px 16px rgba(20, 61, 51, 0.08)',
+    },
   },
 }

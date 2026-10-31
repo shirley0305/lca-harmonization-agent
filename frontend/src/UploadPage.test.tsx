@@ -20,13 +20,6 @@ const PREVIEW: FilePreview = {
   truncated_cols: false,
 }
 
-function jsonResponse(body: unknown, status = 200) {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { 'Content-Type': 'application/json' },
-  })
-}
-
 // 模拟用户选了一个文件：找到页面上的 <input type="file">，触发 change
 function chooseFile(name = 'sample.xlsx') {
   const input = document.querySelector('input[type="file"]') as HTMLInputElement
@@ -38,6 +31,10 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+const DP = { id: 3, project_id: 1, name: 'D1', goal_scope_complete: false }
+// 一个还没有导入过文件的 datapoint
+const EMPTY_DP = { 'GET /api/v1/datapoints/3/files': [], 'GET /api/v1/datapoints/3/activities': [] }
+
 describe('columnLetter', () => {
   it('names columns like Excel', () => {
     expect([0, 1, 25, 26, 27, 51, 52].map(columnLetter)).toEqual([
@@ -48,9 +45,8 @@ describe('columnLetter', () => {
 
 describe('UploadPage', () => {
   it('uploads the file and shows the rows with Excel row numbers', async () => {
-    const fetchMock = vi.fn(() => Promise.resolve(jsonResponse(PREVIEW)))
-    vi.stubGlobal('fetch', fetchMock)
-    render(<UploadPage />)
+    const calls = fakeBackend({ ...EMPTY_DP, 'POST /api/v1/files/preview': PREVIEW })
+    render(<UploadPage datapoint={DP} />)
 
     chooseFile()
 
@@ -58,16 +54,18 @@ describe('UploadPage', () => {
     expect(screen.getByText('0.539983')).toBeInTheDocument() // 长小数显示 6 位有效数字
     expect(screen.getByText(/Showing the first 2 rows/)).toBeInTheDocument()
     // 发出的请求：POST 到预览接口，body 是 FormData（multipart）
-    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
-    expect(url).toBe('/api/v1/files/preview')
-    expect(init.method).toBe('POST')
-    expect(init.body).toBeInstanceOf(FormData)
+    const post = calls.find((c) => c.url === '/api/v1/files/preview')
+    expect(post?.method).toBe('POST')
+    expect(post?.body).toBeInstanceOf(FormData)
   })
 
   it('asks the backend again when another sheet is chosen', async () => {
-    const fetchMock = vi.fn(() => Promise.resolve(jsonResponse(PREVIEW)))
-    vi.stubGlobal('fetch', fetchMock)
-    render(<UploadPage />)
+    const calls = fakeBackend({
+      ...EMPTY_DP,
+      'POST /api/v1/files/preview': PREVIEW,
+      'POST /api/v1/files/preview?sheet=EF': PREVIEW,
+    })
+    render(<UploadPage datapoint={DP} />)
     chooseFile()
     await screen.findByText('Electricity')
 
@@ -76,39 +74,33 @@ describe('UploadPage', () => {
     fireEvent.click(await screen.findByTitle('EF'))
 
     // 每次预览后还会问一次“认不认得这张表”（/files/columns），这里只看预览请求
-    const previews = () =>
-      (fetchMock.mock.calls as unknown as [string][]).map(([u]) => u).filter((u) => u.includes('/preview'))
+    const previews = () => calls.map((c) => c.url).filter((u) => u.includes('/preview'))
     await waitFor(() => expect(previews()).toHaveLength(2))
     expect(previews()[1]).toBe('/api/v1/files/preview?sheet=EF')
   })
 
   it('shows the message from the backend when the file is rejected', async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(() =>
-        Promise.resolve(
-          jsonResponse(
-            { code: 'unsupported_file_type', message: "Unsupported file type '.txt'." },
-            422,
-          ),
-        ),
-      ),
-    )
-    render(<UploadPage />)
+    fakeBackend({
+      ...EMPTY_DP,
+      'POST /api/v1/files/preview': () => ({
+        status: 422,
+        body: { code: 'unsupported_file_type', message: "Unsupported file type '.txt'." },
+      }),
+    })
+    render(<UploadPage datapoint={DP} />)
     chooseFile('notes.txt')
     expect(await screen.findByText("Unsupported file type '.txt'.")).toBeInTheDocument()
   })
 
   it('says so when the backend is not reachable', async () => {
     vi.stubGlobal('fetch', vi.fn(() => Promise.reject(new Error('connection refused'))))
-    render(<UploadPage />)
+    render(<UploadPage datapoint={DP} />)
     chooseFile()
     expect(await screen.findByText('Backend not reachable.')).toBeInTheDocument()
   })
 })
 
 describe('UploadPage import (#7)', () => {
-  const DP = { id: 3, project_id: 1, name: 'D1', goal_scope_complete: false }
   const ACTIVITIES = [
     {
       id: 1, source_file_id: 1, source_row: 7, name: 'Laptop', quantity: 0.5, unit: 'unit',
@@ -137,12 +129,13 @@ describe('UploadPage import (#7)', () => {
     },
   ]
 
-  it('cannot import without a datapoint', async () => {
-    fakeBackend({ 'POST /api/v1/files/preview': PREVIEW })
+  it('asks to choose a study first when there is no datapoint', () => {
+    fakeBackend({})
     render(<UploadPage datapoint={null} />)
-    chooseFile()
-    await screen.findByText('Electricity')
-    expect(screen.getByRole('button', { name: /Import activities/ })).toBeDisabled()
+    // 和其他页一样的提示；不显示拖放区和 Import file（反正导入不了）
+    expect(screen.getByText(/Create a project and a datapoint in the side bar/)).toBeInTheDocument()
+    expect(document.querySelector('input[type="file"]')).toBeNull()
+    expect(screen.queryByRole('button', { name: /Import file/ })).not.toBeInTheDocument()
   })
 
   it('imports the matrix, shows the summary and the activity list', async () => {
@@ -170,9 +163,10 @@ describe('UploadPage import (#7)', () => {
     expect(screen.getByText(/1 unit = 500 m2\*man-day/)).toBeInTheDocument()
     expect(screen.getByText(/not in the goal and scope: Demobilisation/)).toBeInTheDocument()
     expect(await screen.findByText('1 file · 2 activities')).toBeInTheDocument()
-    // 导入后留在 Files 看摘要；点按钮去看活动清单
-    fireEvent.click(screen.getByRole('button', { name: 'View the activities' }))
+    // 导入后直接看活动清单，摘要在上方；预览和导入按钮收起，不会重复导入
     expect(await screen.findByText('Waste (laptop)')).toBeInTheDocument()
+    expect(screen.queryByText('Electricity')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Import activities/ })).not.toBeInTheDocument()
     expect(onImported).toHaveBeenCalledOnce()
     const post = calls.find((c) => c.method === 'POST' && c.url === '/api/v1/datapoints/3/files?sheet=Inventory')
     expect(post?.body).toBeInstanceOf(FormData)
