@@ -59,8 +59,11 @@ class SourceKind(enum.StrEnum):
 
 
 class UserRole(enum.StrEnum):
-    RESEARCHER = "researcher"
-    REVIEWER = "reviewer"
+    RESEARCHER = "researcher"  # LCA 四步全部能做
+    REVIEWER = (
+        "reviewer"  # 看全部、审核因子、导出；不能导入、运行 Agent、改 Goal & Scope
+    )
+    ADMIN = "admin"  # 研究员能做的全部 + 管理用户（10/31 加）
 
 
 class MappingStatus(enum.StrEnum):
@@ -289,16 +292,31 @@ class QualityFlag(Base):
 
 
 class AppUser(Base):
-    """一个登录用户（登录功能 Week 12–13 才做，表先建好）。"""
+    """一个登录用户（NFR-09；表 10/1 建好，登录功能 10/31 做）。"""
 
     __tablename__ = "app_user"
     __table_args__ = (enum_check("role", UserRole),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(100))
-    email: Mapped[str] = mapped_column(String(255), unique=True)
+    email: Mapped[str] = mapped_column(
+        String(255), unique=True
+    )  # 存小写，登录时也转小写再比
     role: Mapped[UserRole] = mapped_column(str_enum(UserRole))
-    password_hash: Mapped[str | None] = mapped_column(String(255))
+    password_hash: Mapped[str | None] = mapped_column(
+        String(255)
+    )  # Argon2 哈希，不存原文
+    is_active: Mapped[bool] = mapped_column(
+        default=True
+    )  # 停用后不能登录（不删人，审计记录还指向他）
+    must_change_password: Mapped[bool] = mapped_column(
+        default=False
+    )  # 管理员给的临时密码，第一次登录必须改
+    last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    failed_logins: Mapped[int] = mapped_column(default=0)  # 连续输错次数，到 5 次锁定
+    locked_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # 改密码、重置、停用时加 1：浏览器里旧的登录 token 带的是旧版本号，马上失效
+    session_version: Mapped[int] = mapped_column(default=0)
 
 
 class UnitConversion(Base):

@@ -22,5 +22,8 @@ data/private/
 *.db
 *.db-journal
 
+# 登录 token 的签名密钥（本机自动生成；部署时用环境变量 SESSION_SECRET）
+data/session_secret
+
 # macOS
 .DS_Store

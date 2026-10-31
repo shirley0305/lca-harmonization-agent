@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 
 from app.models import AuditLog
 
-# 登录功能 Week 12–13 才做（NFR-09）；在那之前所有操作都记成同一个“研究员”
+# 没有登录用户时（后台任务、命令行脚本）记成这个名字；接口请求记登录用户的姓名（见 app/auth.py）
 DEFAULT_ACTOR = "researcher"
 
 
@@ -23,8 +23,10 @@ def record(
     action: str,
     before: dict[str, Any] | None,
     after: dict[str, Any] | None,
-    actor: str = DEFAULT_ACTOR,
+    actor: str | None = None,
 ) -> None:
+    # 不传 actor 时用这次请求的登录用户（app/auth.py 把姓名记在 session.info 上）
+    actor = actor or session.info.get("actor", DEFAULT_ACTOR)
     session.add(
         AuditLog(
             entity=entity,

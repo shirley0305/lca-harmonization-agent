@@ -3,12 +3,13 @@
 datapoint = 一份 LCA（如一个合同）；之后上传的文件、抽取的活动、因子匹配、结果都挂在它下面。
 """
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 
 from app.api.errors import api_error
 from app.api.types import UtcDatetime
+from app.auth import require_editor
 from app.db import SessionDep
 from app.models import Datapoint, Project
 
@@ -79,7 +80,12 @@ def list_projects(session: SessionDep):
     ]
 
 
-@router.post("/projects", response_model=ProjectOut, status_code=201)
+@router.post(
+    "/projects",
+    response_model=ProjectOut,
+    status_code=201,
+    dependencies=[Depends(require_editor)],
+)
 def create_project(body: NameIn, session: SessionDep):
     if not body.clean_name():
         return blank_name()
@@ -108,7 +114,10 @@ def list_datapoints(project_id: int, session: SessionDep):
 
 
 @router.post(
-    "/projects/{project_id}/datapoints", response_model=DatapointOut, status_code=201
+    "/projects/{project_id}/datapoints",
+    response_model=DatapointOut,
+    status_code=201,
+    dependencies=[Depends(require_editor)],
 )
 def create_datapoint(project_id: int, body: NameIn, session: SessionDep):
     if session.get(Project, project_id) is None:

@@ -6,11 +6,12 @@
 
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 
 from app.agent.runner import fail_interrupted_runs
 from app.api import (
+    auth,
     dashboard,
     data_quality,
     export,
@@ -25,8 +26,10 @@ from app.api import (
     results,
     runs,
     sensitivity,
+    users,
 )
-from app.api.errors import validation_error_handler
+from app.api.errors import api_error, validation_error_handler
+from app.auth import AuthError, current_user
 from app.db import SessionLocal
 
 
@@ -42,23 +45,37 @@ async def lifespan(_app: FastAPI):
 app = FastAPI(title="CRADLE API", version="0.1.0", lifespan=lifespan)
 
 # 挂上各组接口（每组写在 app/api/ 下的一个文件里）
-app.include_router(files.router)
-app.include_router(projects.router)
-app.include_router(goal_scope.router)
-app.include_router(inventory.router)
-app.include_router(process_map.router)
-app.include_router(runs.router)
-app.include_router(mappings.router)
-app.include_router(factors.router)
-app.include_router(results.router)
-app.include_router(interpretation.router)
-app.include_router(sensitivity.router)
-app.include_router(export.router)
-app.include_router(dashboard.router)
-app.include_router(data_quality.router)
+# 登录接口自己管登录检查（/auth/login 不用登录）；用户管理只给管理员（见 app/api/users.py）
+app.include_router(auth.router)
+app.include_router(users.router)
+# 其余接口都要先登录（NFR-09）；审核人不能做的写操作在各接口上另加 require_editor
+SIGNED_IN = [Depends(current_user)]
+for module in (
+    files,
+    projects,
+    goal_scope,
+    inventory,
+    process_map,
+    runs,
+    mappings,
+    factors,
+    results,
+    interpretation,
+    sensitivity,
+    export,
+    dashboard,
+    data_quality,
+):
+    app.include_router(module.router, dependencies=SIGNED_IN)
 
 # 请求格式不对（缺字段、类型错）时也返回统一的 {code, message}
 app.add_exception_handler(RequestValidationError, validation_error_handler)
+
+
+@app.exception_handler(AuthError)
+async def auth_error_handler(_request: Request, exc: AuthError):
+    """没登录（401）、没权限（403）、账号锁定（423）等也按 {code, message} 返回。"""
+    return api_error(exc.status, exc.code, exc.message)
 
 
 @app.get("/api/v1/health")
