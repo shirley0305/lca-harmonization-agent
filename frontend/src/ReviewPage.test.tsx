@@ -59,36 +59,65 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-// 左栏里的一条（role=option，名字是活动名 + 状态行）
-const item = (name: string) => screen.getByRole('option', { name: new RegExp(`^${name}`) })
-// 右栏（选中那一条的审核内容）
-const detail = () => screen.getByRole('region', { name: /^Review of / })
+// 表格里的一行（按活动名找）
+const row = (name: string) => screen.getByText(name).closest('tr') as HTMLElement
+// 展开那一行的选项（Agent 的建议、搜索）
+const openOptions = (name: string) => fireEvent.click(screen.getByRole('button', { name: `Options for ${name}` }))
 
 describe('ReviewPage', () => {
-  it('lists the activities with their status and shows the first one in detail', async () => {
+  it('lists every activity with the agent\'s first choice, its confidence and status', async () => {
     backend()
     render(<ReviewPage datapoint={DP} />)
-    // 需要注意的排在前面、默认选中；右栏写明原因和 Agent 选的因子
-    expect(await screen.findByRole('region', { name: 'Review of Electricity' })).toBeInTheDocument()
-    expect(item('Electricity')).toHaveAttribute('aria-selected', 'true')
-    expect(within(item('Electricity')).getByText('Low confidence')).toBeInTheDocument()
-    expect(within(item('Paper')).getByText('To review')).toBeInTheDocument()
-    expect(within(detail()).getByText('Grid electricity')).toBeInTheDocument() // Agent 选的因子
-    expect(within(detail()).getByText(/Confidence is below 90%/)).toBeInTheDocument()
-    expect(within(detail()).getAllByText('reason for Grid electricity').length).toBeGreaterThan(0)
+    expect(await screen.findByText('Grid electricity')).toBeInTheDocument()
+    expect(within(row('Electricity')).getByText('Low confidence')).toBeInTheDocument()
+    expect(within(row('Electricity')).getByText('60%')).toBeInTheDocument()
+    expect(within(row('Paper')).getByText('To review')).toBeInTheDocument()
     expect(screen.getByText('0 of 2 reviewed')).toBeInTheDocument()
-
-    // 点左栏另一条 → 右栏换成它
-    fireEvent.click(item('Paper'))
-    expect(screen.getByRole('region', { name: 'Review of Paper' })).toBeInTheDocument()
-
-    fireEvent.click(screen.getByText('Attention 1'))
-    expect(screen.queryByRole('option', { name: /^Paper/ })).not.toBeInTheDocument()
-    // Paper 被筛掉了 → 右栏回到清单里第一条
-    expect(screen.getByRole('region', { name: 'Review of Electricity' })).toBeInTheDocument()
+    // 筛选：只看要注意的
+    fireEvent.click(screen.getByText('Needs a look 1'))
+    expect(screen.queryByText('Paper')).not.toBeInTheDocument()
   })
 
-  it('accepts one activity, says it was saved and moves on to the next one to review', async () => {
+  it('accepts the first choice of the selected rows in one go', async () => {
+    const calls = backend({
+      'POST /api/v1/datapoints/3/mappings/confirm': () => ({ status: 200, body: { confirmed: 2, skipped: [] } }),
+    })
+    render(<ReviewPage datapoint={DP} />)
+    await screen.findByText('Grid electricity')
+    fireEvent.click(screen.getByLabelText('Select Electricity'))
+    fireEvent.click(screen.getByLabelText('Select Paper'))
+    expect(screen.getByText('2 selected')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /Accept suggested factor/ }))
+    expect(await screen.findByText('Accepted 2 suggestions')).toBeInTheDocument()
+    expect(calls.find((c) => c.method === 'POST')?.body).toEqual({ mapping_ids: [101, 102] })
+  })
+
+  it('selects every routine suggestion (confidence of 90% or more) with one button', async () => {
+    const calls = backend({
+      'POST /api/v1/datapoints/3/mappings/confirm': () => ({ status: 200, body: { confirmed: 1, skipped: [] } }),
+    })
+    render(<ReviewPage datapoint={DP} />)
+    // 只有 Paper（95%）算常规；Electricity（60%）要单独看
+    fireEvent.click(await screen.findByRole('button', { name: /Select all ≥ 90% \(1\)/ }))
+    expect(screen.getByText('1 selected')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /Accept suggested factor/ }))
+    expect(await screen.findByText('Accepted 1 suggestion')).toBeInTheDocument()
+    expect(calls.find((c) => c.method === 'POST')?.body).toEqual({ mapping_ids: [102] })
+  })
+
+  it('marks the selected rows as having no suitable factor', async () => {
+    const calls = backend({
+      'PATCH /api/v1/mappings/101': () => ({ status: 200, body: { ...MAPPINGS[0], status: 'rejected', chosen: null, attention: [] } }),
+    })
+    render(<ReviewPage datapoint={DP} />)
+    await screen.findByText('Grid electricity')
+    fireEvent.click(screen.getByLabelText('Select Electricity'))
+    fireEvent.click(screen.getByRole('button', { name: 'Mark no suitable factor' }))
+    expect(await screen.findByText('Marked 1 as no suitable factor')).toBeInTheDocument()
+    expect(calls.find((c) => c.method === 'PATCH')?.body).toEqual({ action: 'no_suitable' })
+  })
+
+  it('accepts the first choice from the opened row', async () => {
     const calls = backend({
       'PATCH /api/v1/mappings/101': () => ({
         status: 200,
@@ -96,51 +125,37 @@ describe('ReviewPage', () => {
       }),
     })
     render(<ReviewPage datapoint={DP} />)
-    await screen.findByRole('region', { name: 'Review of Electricity' })
-    fireEvent.click(within(detail()).getByRole('button', { name: 'Accept' }))
+    await screen.findByText('Grid electricity')
+    openOptions('Electricity')
+    const cards = await screen.findByRole('list', { name: 'Agent suggestions' })
+    expect(within(cards).getByText('reason for Grid electricity')).toBeInTheDocument()
+    expect(screen.getByText(/Confidence is below 90%/)).toBeInTheDocument()
+    fireEvent.click(within(cards).getByRole('button', { name: 'Accept' }))
     expect(await screen.findByText('Saved: Electricity → Grid electricity')).toBeInTheDocument()
     expect(calls.find((c) => c.method === 'PATCH')?.body).toEqual({ action: 'accept' })
-    expect(within(item('Electricity')).getByText('Accepted')).toBeInTheDocument()
+    expect(within(row('Electricity')).getByText('Accepted')).toBeInTheDocument()
     expect(screen.getByText('1 of 2 reviewed')).toBeInTheDocument()
-    // 自动跳到下一条待审的
-    expect(screen.getByRole('region', { name: 'Review of Paper' })).toBeInTheDocument()
   })
 
-  it('accepts every routine suggestion (confidence of 90% or more) in one go', async () => {
-    const calls = backend({
-      'POST /api/v1/datapoints/3/mappings/confirm': () => ({ status: 200, body: { confirmed: 1, skipped: [] } }),
-    })
-    render(<ReviewPage datapoint={DP} />)
-    // 只有 Paper（95%）算常规；Electricity（60%）要单独看
-    fireEvent.click(await screen.findByRole('button', { name: /Accept 1 high-confidence/ }))
-    expect(await screen.findByText('Accept 1 suggestions?')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Accept all' }))
-    expect(await screen.findByText('Accepted 1 suggestion')).toBeInTheDocument()
-    const post = calls.find((c) => c.method === 'POST')
-    expect(post?.body).toEqual({ mapping_ids: [102] })
-  })
-
-  it('switches to another of the agent\'s suggestions', async () => {
+  it('switches to the agent\'s second suggestion', async () => {
     const second = { rank: 2, confidence: 0.3, reason: 'Also electricity', factor: MARKET }
-    const row = { ...MAPPINGS[0], suggestions: [...MAPPINGS[0].suggestions, second] }
+    const r = { ...MAPPINGS[0], suggestions: [...MAPPINGS[0].suggestions, second] }
     const calls = backend({
-      'GET /api/v1/datapoints/3/mappings?sort=attention': [row, MAPPINGS[1]],
+      'GET /api/v1/datapoints/3/mappings?sort=attention': [r, MAPPINGS[1]],
       'PATCH /api/v1/mappings/101': () => ({
         status: 200,
-        body: { ...row, status: 'approved', chosen: MARKET, confidence: 0.3, attention: ['low_confidence'], changed_from_agent: true },
+        body: { ...r, status: 'approved', chosen: MARKET, confidence: 0.3, attention: ['low_confidence'], changed_from_agent: true },
       }),
     })
     render(<ReviewPage datapoint={DP} />)
-    // Agent 选的第 1 名在上面的框里；其他建议列在下面
-    const others = await screen.findByRole('list', { name: 'Other suggestions' })
-    const items = within(others).getAllByRole('listitem')
-    expect(items).toHaveLength(1)
-    fireEvent.click(within(items[0]).getByRole('button', { name: 'Use this' }))
+    await screen.findByText('Grid electricity')
+    openOptions('Electricity')
+    const cards = await screen.findByRole('list', { name: 'Agent suggestions' })
+    expect(within(cards).getAllByRole('listitem')).toHaveLength(2)
+    fireEvent.click(within(screen.getByRole('listitem', { name: '#2 market for electricity' })).getByRole('button', { name: 'Use this' }))
     expect(await screen.findByText('Saved: Electricity → market for electricity')).toBeInTheDocument()
     expect(calls.find((c) => c.method === 'PATCH')?.body).toEqual({ action: 'choose', factor_id: 12 })
-    // 还有问题（置信度低）→ 留在这一条，不自动跳走
-    expect(screen.getByRole('region', { name: 'Review of Electricity' })).toBeInTheDocument()
-    expect(within(detail()).getByText('Changed')).toBeInTheDocument()
+    expect(within(row('Electricity')).getByText('Changed')).toBeInTheDocument()
   })
 
   it('changes a factor through the library search', async () => {
@@ -152,38 +167,38 @@ describe('ReviewPage', () => {
       }),
     })
     render(<ReviewPage datapoint={DP} />)
-    await screen.findByRole('region', { name: 'Review of Electricity' })
-    fireEvent.click(within(detail()).getByRole('button', { name: 'Choose another' })) // 打开搜索
+    await screen.findByText('Grid electricity')
+    openOptions('Electricity')
     const box = await screen.findByLabelText('Search the factor library')
     fireEvent.change(box, { target: { value: 'market electricity' } })
     fireEvent.keyDown(box, { key: 'Enter', code: 'Enter', keyCode: 13 })
-    const results = await screen.findByRole('list', { name: 'Search results' })
-    fireEvent.click(within(results).getByRole('button', { name: 'Use this' }))
+    // 结果出现在搜索框下面的下拉列表里；点一条 = 换上并接受，下拉关闭、搜索框清空
+    fireEvent.click(await screen.findByText('market for electricity'))
     expect(await screen.findByText('Saved: Electricity → market for electricity')).toBeInTheDocument()
+    expect(box).toHaveValue('')
     expect(calls.find((c) => c.method === 'PATCH')?.body).toEqual({ action: 'choose', factor_id: 12 })
-    // 决定做完、没有遗留问题 → 跳到下一条；回去看 Electricity，标着 Changed
-    fireEvent.click(item('Electricity'))
-    await waitFor(() => expect(within(detail()).getByText('Changed')).toBeInTheDocument())
+    await waitFor(() => expect(within(row('Electricity')).getByText('Changed')).toBeInTheDocument())
   })
 
-  it('marks an activity as having no suitable factor', async () => {
-    const calls = backend({
-      'PATCH /api/v1/mappings/101': () => ({
-        status: 200,
-        body: { ...MAPPINGS[0], status: 'rejected', chosen: null, attention: [] },
-      }),
-    })
+  it('closes the search dropdown with the × in the search box', async () => {
+    backend({ 'GET /api/v1/factors?q=market%20electricity': [MARKET] })
     render(<ReviewPage datapoint={DP} />)
-    await screen.findByRole('region', { name: 'Review of Electricity' })
-    fireEvent.click(within(detail()).getByRole('button', { name: 'No suitable factor' }))
-    expect(await screen.findByText('Saved: Electricity → no suitable factor')).toBeInTheDocument()
-    expect(calls.find((c) => c.method === 'PATCH')?.body).toEqual({ action: 'no_suitable' })
-    expect(within(item('Electricity')).getByText('No factor (confirmed)')).toBeInTheDocument()
+    await screen.findByText('Grid electricity')
+    openOptions('Electricity')
+    const box = await screen.findByLabelText('Search the factor library')
+    fireEvent.change(box, { target: { value: 'market electricity' } })
+    fireEvent.keyDown(box, { key: 'Enter', code: 'Enter', keyCode: 13 })
+    expect(await screen.findByText('market for electricity')).toBeInTheDocument()
+    expect(box).toHaveAttribute('aria-expanded', 'true')
+    fireEvent.click(document.querySelector('.ant-input-clear-icon')!)
+    // 下拉关闭（antd 关闭后会留着隐藏的列表节点，所以看输入框的 aria-expanded）
+    await waitFor(() => expect(box).toHaveAttribute('aria-expanded', 'false'))
+    expect(box).toHaveValue('')
   })
 
   it('adds a unit conversion with its source when the factor uses another kind of unit', async () => {
     const DIESEL: Factor = { id: 14, code: 'E00010', name: 'diesel, burned', unit: 'MJ', geography: 'GLO', source: 'ecoinvent' }
-    const row: Mapping = {
+    const r: Mapping = {
       ...mapping(103, 3, DIESEL, 0.95),
       unit: 'l',
       converted_quantity: null,
@@ -191,12 +206,12 @@ describe('ReviewPage', () => {
     }
     const calls = fakeBackend({
       'GET /api/v1/datapoints/3/activities': [activity(3, 'Diesel', 'l')],
-      'GET /api/v1/datapoints/3/mappings?sort=attention': [row],
+      'GET /api/v1/datapoints/3/mappings?sort=attention': [r],
       'GET /api/v1/datapoints/3/audit-log': [],
       'PUT /api/v1/mappings/103/conversion': () => ({
         status: 200,
         body: {
-          ...row,
+          ...r,
           attention: [],
           converted_quantity: 72,
           conversion: { from_unit: 'l', to_unit: 'MJ', factor: 36, source: 'Datasheet', automatic: false },
@@ -204,9 +219,11 @@ describe('ReviewPage', () => {
       }),
     })
     render(<ReviewPage datapoint={DP} />)
+    expect(await screen.findByText('unit differs')).toBeInTheDocument()
+    // 单位不同 → 不算常规：没有可一键勾选的
+    expect(screen.queryByRole('button', { name: /Select all ≥ 90%/ })).not.toBeInTheDocument()
+    openOptions('Diesel')
     expect(await screen.findByText('l → MJ: add a conversion')).toBeInTheDocument()
-    // 单位不同 → 不算常规，一键接受不包括它
-    expect(screen.getByRole('button', { name: /Accept 0 high-confidence/ })).toBeDisabled()
     fireEvent.click(screen.getByRole('button', { name: 'Add conversion' }))
     fireEvent.change(await screen.findByLabelText('Conversion factor'), { target: { value: '36' } })
     fireEvent.change(screen.getByLabelText('Source or assumption'), { target: { value: 'Datasheet' } })
@@ -216,12 +233,46 @@ describe('ReviewPage', () => {
     expect(screen.getByText('= 72 MJ')).toBeInTheDocument()
   })
 
+  it('skips rows that still need a unit conversion when accepting in bulk', async () => {
+    const DIESEL: Factor = { id: 14, code: 'E00010', name: 'diesel, burned', unit: 'MJ', geography: 'GLO', source: 'ecoinvent' }
+    const diesel: Mapping = { ...mapping(103, 3, DIESEL, 0.95), unit: 'l', converted_quantity: null, attention: ['unit_mismatch'] }
+    const calls = fakeBackend({
+      'GET /api/v1/datapoints/3/activities': [...ACTIVITIES, activity(3, 'Diesel', 'l')],
+      'GET /api/v1/datapoints/3/mappings?sort=attention': [...MAPPINGS, diesel],
+      'POST /api/v1/datapoints/3/mappings/confirm': () => ({ status: 200, body: { confirmed: 1, skipped: [] } }),
+    })
+    render(<ReviewPage datapoint={DP} />)
+    await screen.findByText('Grid electricity')
+    fireEvent.click(screen.getByLabelText('Select Paper'))
+    // 只勾了不用换算的行：操作条不提示
+    expect(screen.queryByText(/will stay open/)).not.toBeInTheDocument()
+    fireEvent.click(screen.getByLabelText('Select Diesel'))
+    // 勾了要先填换算的行：说明它会被跳过
+    expect(screen.getByText('1 of 2 needs a unit conversion and will stay open')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /Accept suggested factor/ }))
+    expect(await screen.findByText(/Accepted 1 suggestion; 1 skipped/)).toBeInTheDocument()
+    expect(calls.find((c) => c.method === 'POST')?.body).toEqual({ mapping_ids: [102] })
+  })
+
+  it('says before accepting when a selected row has no suggested factor and will stay open', async () => {
+    const none: Mapping = { ...mapping(104, 4, MAPPINGS[0].chosen!, 0.5), chosen: null, confidence: null, no_suitable_factor: true, attention: ['no_suitable_factor'] }
+    fakeBackend({
+      'GET /api/v1/datapoints/3/activities': [...ACTIVITIES, activity(4, 'No transport', 'person*km')],
+      'GET /api/v1/datapoints/3/mappings?sort=attention': [...MAPPINGS, none],
+    })
+    render(<ReviewPage datapoint={DP} />)
+    await screen.findByText('Grid electricity')
+    fireEvent.click(screen.getByLabelText('Select Paper'))
+    fireEvent.click(screen.getByLabelText('Select No transport'))
+    expect(screen.getByText('1 of 2 has no suggested factor and will stay open')).toBeInTheDocument()
+  })
+
   it('opens the activity chosen on the results page', async () => {
     backend()
     render(<ReviewPage datapoint={DP} focusActivityId={2} />)
-    expect(await screen.findByRole('region', { name: 'Review of Paper' })).toBeInTheDocument()
-    expect(item('Paper')).toHaveAttribute('aria-selected', 'true')
-    expect(item('Electricity')).toHaveAttribute('aria-selected', 'false')
+    expect(await screen.findByRole('list', { name: 'Agent suggestions' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Options for Paper' })).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByRole('button', { name: 'Options for Electricity' })).toHaveAttribute('aria-expanded', 'false')
   })
 
   it('explains what to do when nothing has been matched yet', async () => {

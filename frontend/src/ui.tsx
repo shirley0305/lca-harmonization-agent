@@ -1,9 +1,21 @@
-import { Button } from 'antd'
+import { Button, Empty } from 'antd'
 import Icon, { type IconName } from './Icon'
-import { C, CARD, FONT_DISPLAY, FONT_MONO, NUM } from './theme'
+import { C, CARD, FONT_BODY, FONT_DISPLAY, FONT_MONO, NUM } from './theme'
 
 // 页面上反复用到的几个小组件（10/23 照“舒适版”效果图）：页头、白色卡片、类型小标签、图标方块、
 // 浅灰提示条、“Continue to …”主按钮。颜色和尺寸都取自 theme.ts。
+
+// 标题字体 Outfit 的 “&” 是右下角开口的写法，看起来像缺了一块（10/30 用户反馈）→ 标题里的 & 单独用正文字体 Inter
+export function Amp({ children }: { children: React.ReactNode }) {
+  if (typeof children !== 'string' || !children.includes('&')) return <>{children}</>
+  return (
+    <>
+      {children.split('&').flatMap((part, i) =>
+        i === 0 ? [part] : [<span key={i} style={{ fontFamily: FONT_BODY }}>&amp;</span>, part],
+      )}
+    </>
+  )
+}
 
 // 页头：大标题 + 一句说明，右边放这一页的操作按钮
 export function PageHeader({
@@ -29,7 +41,7 @@ export function PageHeader({
             margin: 0,
           }}
         >
-          {title}
+          <Amp>{title}</Amp>
         </h1>
         {subtitle && <p style={{ margin: '6px 0 0', color: C.soft, fontSize: 15 }}>{subtitle}</p>}
       </div>
@@ -60,15 +72,16 @@ export function Card({
         <div
           style={{
             display: 'flex',
+            flexWrap: 'wrap', // 放不下时右边的控件（如结果页的分析标签）换到标题下面，不超出卡片
             justifyContent: 'space-between',
             alignItems: 'center',
-            gap: 16,
+            gap: '12px 16px',
             padding: '20px 24px 0',
           }}
         >
           {title && (
             <h2 style={{ fontFamily: FONT_DISPLAY, fontSize: 19, fontWeight: 600, letterSpacing: -0.2, margin: 0, color: C.ink }}>
-              {title}
+              <Amp>{title}</Amp>
             </h2>
           )}
           {extra}
@@ -193,11 +206,12 @@ export function ArrowLink({ children, onClick }: { children: React.ReactNode; on
         padding: 0,
         background: 'transparent',
         color: C.leaf,
-        fontWeight: 500,
-        fontSize: 14,
+        // 跟随外面文字的字体（以前写成 font: 'inherit' 会和 fontWeight 冲突，React 有警告）
+        fontFamily: 'inherit',
+        fontSize: 'inherit',
+        fontWeight: 'inherit',
         whiteSpace: 'nowrap',
         cursor: 'pointer',
-        font: 'inherit',
       }}
     >
       {children}
@@ -231,4 +245,62 @@ export function Mono({ children, muted, style }: { children: React.ReactNode; mu
       {children}
     </span>
   )
+}
+
+// Inventory 顶部三张步骤卡片（Data / Classify / Match factors）共用：图标 + 名字 + 状态，右边按钮，一行。
+// 10/26 修“挤”（用户选“保持原样，只修挤”）：三张用同一个组件、宽度一样，所以一起变；卡片本身变窄时
+// 先藏起图标给文字和按钮让位，再窄才让按钮换到下一行——不再把文字挤成一词一行
+// 宽度按最长的一张（“73 of 73 classified” + Run again）量出来：放不下图标 → 藏图标；连按钮都放不下 → 按钮换到下一行
+const STEP_CARD_CSS = `
+.step-card { container-type: inline-size; }
+.step-card .step-icon { display: flex; }
+.step-card .step-row { display: flex; align-items: center; gap: 16px; }
+@container (max-width: 308px) { .step-card .step-icon { display: none; } }
+@container (max-width: 240px) {
+  .step-card .step-row { flex-direction: column; align-items: stretch; gap: 10px; }
+  .step-card .step-actions { justify-content: flex-end; }
+}
+`
+export function StepCard({
+  icon,
+  title,
+  status,
+  actions,
+  footer,
+}: {
+  icon: IconName
+  title: string
+  status: React.ReactNode
+  actions: React.ReactNode
+  footer?: React.ReactNode
+}) {
+  const ellipsis: React.CSSProperties = { whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }
+  return (
+    <Card padding="18px 22px" ariaLabel={title} style={{ minWidth: 0 }}>
+      <style>{STEP_CARD_CSS}</style>
+      <div className="step-card">
+        <div className="step-row">
+          <span className="step-icon">
+            <IconBox name={icon} />
+          </span>
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <div style={{ fontWeight: 600, ...ellipsis }}>{title}</div>
+            <div title={typeof status === 'string' ? status : undefined} style={{ color: C.muted, fontSize: 13.5, ...ellipsis }}>
+              {status}
+            </div>
+          </div>
+          <div className="step-actions" style={{ display: 'flex', gap: 8, flex: 'none' }}>
+            {actions}
+          </div>
+        </div>
+        {footer}
+      </div>
+    </Card>
+  )
+}
+
+// 还没选研究时各页面共用的提示（10/28 修：以前各页写法不一样、位置也不一样）
+export const NO_STUDY_TEXT = 'Create a project and a datapoint in the side bar (open the study card at the top) to start.'
+export function NoStudy() {
+  return <Empty style={{ margin: '64px 0' }} description={NO_STUDY_TEXT} />
 }

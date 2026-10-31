@@ -108,8 +108,9 @@ describe('OverviewPage', () => {
     expect(go).toHaveBeenCalledWith('review')
 
     const goal = screen.getByRole('region', { name: 'Goal & Scope' })
-    expect(within(goal).getByText('1 contract')).toBeInTheDocument()
-    expect(await within(goal).findByText('2 stages · 3 impact categories')).toBeInTheDocument()
+    // 大字是阶段数（功能单位在页面标题下面）
+    expect(await within(goal).findByText('2 stages')).toBeInTheDocument()
+    expect(within(goal).getByText('3 impact categories')).toBeInTheDocument()
     const review = screen.getByRole('region', { name: 'Review' })
     expect(within(review).getByText('1 / 4')).toBeInTheDocument()
     expect(within(review).getByText('In progress')).toBeInTheDocument()

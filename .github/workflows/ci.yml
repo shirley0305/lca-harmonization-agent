@@ -1,5 +1,5 @@
 # CI：每次推送到 main、或提 / 更新 Pull Request 时，GitHub 自动运行下面的检查
-# 四个 job（backend、frontend、security、docker）同时在四台电脑上跑，互不影响
+# 五个 job（backend、frontend、e2e、security、docker）同时在五台电脑上跑，互不影响
 name: CI
 
 on:
@@ -62,6 +62,44 @@ jobs:
       # 类型检查（tsc）+ 打包，确认能成功构建出上线用的文件
       - name: Build
         run: npm run build
+
+  # 端到端测试（Week 8）：真的浏览器（Chromium）打开真的前端和后端，走完一个研究的四步
+  # 后端用临时数据库 + 样例因子库 + 不联网的假 LLM（backend/tests/e2e_server.py），不需要任何 key
+  e2e:
+    name: End-to-end (browser)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v9.0.0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Install dependencies
+        run: |
+          uv sync --locked
+          npm ci
+
+      # 下载 Playwright 对应版本的 Chromium 和它需要的系统库
+      - name: Install browser
+        run: npx playwright install --with-deps chromium
+
+      # Playwright 自己启动后端（8000）和前端（5173），测试完关掉
+      - name: Run
+        run: npx playwright test
+
+      # 失败时把报告（每一步的截图、网络请求）留下来，在 Actions 页面下载查看
+      - name: Upload report on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: frontend/playwright-report
+          retention-days: 7
 
   # 安全扫描（需求规格 NFR-08、NFR-09）：依赖包有没有已知漏洞、代码里有没有常见的不安全写法
   # 发现高危问题就失败；漏洞库每天更新，所以代码没改也可能某天突然报出新问题——这正是要它提醒的

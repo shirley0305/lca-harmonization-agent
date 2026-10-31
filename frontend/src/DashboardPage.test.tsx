@@ -64,12 +64,12 @@ describe('DashboardPage', () => {
     expect(within(a).getByText('0.6888')).toBeInTheDocument()
     expect(within(a).getByText(/kg CO2-eq \/ m2\*man-day/)).toBeInTheDocument()
     expect(within(a).getByText('GWP100 · 5 of 10 flows counted')).toBeInTheDocument()
-    expect(within(a).getByText('Review factors')).toBeInTheDocument()
+    expect(within(a).getByRole('button', { name: 'Open Contract A' })).toHaveTextContent('Review factors →')
 
     const b = screen.getByText('Contract B').closest('tr') as HTMLElement
     expect(within(b).getByText('Not set')).toBeInTheDocument()
     expect(within(b).getByText('No activities')).toBeInTheDocument()
-    expect(within(b).getByText('Define the goal and scope')).toBeInTheDocument()
+    expect(within(b).getByRole('button', { name: 'Open Contract B' })).toHaveTextContent('Set goal & scope →')
 
     fireEvent.click(within(a).getByRole('button', { name: 'Open Contract A' }))
     expect(onOpen).toHaveBeenCalledWith(ROWS[0], 2) // 审核页
@@ -79,7 +79,8 @@ describe('DashboardPage', () => {
     const row = { ...ROWS[0], reviewed: 0, headline: { ...ROWS[0].headline!, per_fu: 0, counted: 0 } }
     fakeBackend({ 'GET /api/v1/dashboard': [row] })
     render(<DashboardPage onOpen={vi.fn()} />)
-    expect(await screen.findByText('No flows counted yet (GWP100, 0 of 10)')).toBeInTheDocument()
+    expect(await screen.findByText('Not counted yet')).toBeInTheDocument()
+    expect(screen.getByText('GWP100 · 0 of 10 flows counted')).toBeInTheDocument()
     expect(screen.queryByText('0')).not.toBeInTheDocument()
   })
 

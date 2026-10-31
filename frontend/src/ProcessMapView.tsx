@@ -395,7 +395,7 @@ function Legend({
         style={{
           display: 'flex',
           alignItems: 'center',
-          gap: 8,
+          gap: 6,
           fontSize: 12,
           color: '#343a40',
           fontWeight: active ? 600 : 400,
@@ -403,7 +403,7 @@ function Legend({
           border: 'none',
           borderRadius: 6,
           padding: '3px 6px',
-          margin: '0 -6px',
+          whiteSpace: 'nowrap',
           cursor: 'pointer',
           textAlign: 'left',
           opacity: selected !== null && !active ? 0.5 : 1,
@@ -415,47 +415,64 @@ function Legend({
       </button>
     )
   }
+  // 10/28 修：图例以前浮在画布左下角，阶段多了会压住节点；现在是画布上方的一条横栏，永远不挡图
+  const label = { fontSize: 12, fontWeight: 600, color: '#343a40', whiteSpace: 'nowrap' as const }
   return (
-    <Panel
-      position="bottom-left"
-      style={{ background: '#fff', borderRadius: 8, boxShadow: '0 2px 8px rgba(16, 24, 40, 0.12)', padding: '10px 14px', display: 'grid', gap: 4 }}
+    <div
+      aria-label="Legend"
+      // 固定两行：第一行阶段，第二行 “Colour flows by”（10/28 修：以前按宽度自动排，
+      // 选 Type 时在右边、选 Status 时说明变长掉到下一行，切换时跳来跳去）
+      style={{
+        display: 'flex',
+        flexDirection: 'column',
+        alignItems: 'flex-start',
+        gap: 8,
+        padding: '10px 14px',
+        borderBottom: '1px solid #e9ecef',
+        background: '#fff',
+      }}
     >
-      <div style={{ fontSize: 12, fontWeight: 600 }}>Stages</div>
-      {map.stages.map((s) => item(s.id, stageColour(s.seq), s.name))}
-      {unmatched && item('none', NO_STAGE_COLOUR, 'Not in the goal and scope')}
-      <div style={{ fontSize: 11, color: '#868e96', marginTop: 2 }}>
-        {map.stages.length} Stages • {map.processes.length} Processes • {map.flows.length} Flows
+      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '2px 4px' }}>
+        <span style={{ ...label, marginRight: 4 }}>Stages</span>
+        {map.stages.map((s) => item(s.id, stageColour(s.seq), s.name))}
+        {unmatched && item('none', NO_STAGE_COLOUR, 'Not in the goal and scope')}
+        <span style={{ fontSize: 11, color: '#868e96', marginLeft: 6, whiteSpace: 'nowrap' }}>
+          {map.stages.length} Stages • {map.processes.length} Processes • {map.flows.length} Flows
+        </span>
       </div>
-      <div style={{ borderTop: '1px solid #e9ecef', margin: '6px 0 2px' }} />
-      <div style={{ fontSize: 12, fontWeight: 600 }}>Colour flows by</div>
-      <Segmented<ColourBy>
-        size="small"
-        block // 两个选项等宽
-        value={colourBy}
-        onChange={onColourBy}
-        options={[
-          { value: 'type', label: 'Type' },
-          { value: 'status', label: 'Status' },
-        ]}
-      />
-      {/* 两种上色方式都有同样格式的说明：色块 + 含义 + 条数 */}
-      {(colourBy === 'type' ? typeKey(map) : statusKey(map)).map((k) => (
-        <div key={k.label} style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, color: '#343a40' }}>
+      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '4px 12px' }}>
+        <span style={label}>Colour flows by</span>
+        <Segmented<ColourBy>
+          size="small"
+          value={colourBy}
+          onChange={onColourBy}
+          options={[
+            { value: 'type', label: 'Type' },
+            { value: 'status', label: 'Status' },
+          ]}
+        />
+        {/* 两种上色方式都有同样格式的说明：色块 + 含义 + 条数 */}
+        {(colourBy === 'type' ? typeKey(map) : statusKey(map)).map((k) => (
           <span
-            style={{
-              width: 14,
-              height: 14,
-              borderRadius: 7,
-              border: `2px ${k.dashed ? 'dashed' : 'solid'} ${k.colour}`,
-              background: k.tint,
-              boxSizing: 'border-box',
-              flex: 'none',
-            }}
-          />
-          {k.label} ({k.count})
-        </div>
-      ))}
-    </Panel>
+            key={k.label}
+            style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: '#343a40', whiteSpace: 'nowrap' }}
+          >
+            <span
+              style={{
+                width: 14,
+                height: 14,
+                borderRadius: 7,
+                border: `2px ${k.dashed ? 'dashed' : 'solid'} ${k.colour}`,
+                background: k.tint,
+                boxSizing: 'border-box',
+                flex: 'none',
+              }}
+            />
+            {k.label} ({k.count})
+          </span>
+        ))}
+      </div>
+    </div>
   )
 }
 
@@ -575,6 +592,7 @@ export default function ProcessMapView({ datapointId }: { datapointId: number })
         ...(full ? { height: '100vh', display: 'flex', flexDirection: 'column' } : {}),
       }}
     >
+      <Legend map={map} selected={stage} onSelect={setStage} colourBy={colourBy} onColourBy={setColourBy} />
       <div style={full ? { flex: 1, minHeight: 0 } : { height: 620 }}>
         <ColourByContext.Provider value={colourBy}>
           <ReactFlow
@@ -612,7 +630,6 @@ export default function ProcessMapView({ datapointId }: { datapointId: number })
               clearHighlight={clearHighlight}
               full={full}
             />
-            <Legend map={map} selected={stage} onSelect={setStage} colourBy={colourBy} onColourBy={setColourBy} />
             <FocusOn ids={view.group} />
             <Controls showInteractive={false} position="bottom-right" />
           </ReactFlow>

@@ -180,3 +180,11 @@ def test_runs_left_running_by_a_restart_are_marked_failed(engine):
         fail_interrupted_runs(s)
         run = s.scalars(select(AgentRun)).one()
         assert run.status == RunStatus.FAILED and "restarted" in run.error
+
+
+def test_run_times_are_returned_as_utc(client):
+    # SQLite 读回来没有时区；不带 Z 的话浏览器会当成本地时间，新加坡就早 8 小时
+    dp = new_datapoint(client)
+    upload(client, dp)
+    run = client.get(f"/api/v1/runs/{start(client, dp).json()['id']}").json()
+    assert run["started_at"].endswith("Z") and run["finished_at"].endswith("Z")

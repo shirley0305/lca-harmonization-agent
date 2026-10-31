@@ -8,7 +8,6 @@ PATCH /api/v1/activities/{id}            研究员手动改一条活动的类别
 """
 
 from collections.abc import Callable
-from datetime import datetime
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, BackgroundTasks, Depends
@@ -21,6 +20,7 @@ from app.agent.graph import UNCLASSIFIED
 from app.agent.llm import LLMClient, LLMError, llm_from_env
 from app.agent.runner import active_run, execute_run
 from app.api.errors import api_error
+from app.api.types import UtcDatetime
 from app.audit import record
 from app.db import SessionDep, SessionLocal
 from app.models import Activity, AgentRun, Datapoint, QualityFlag, RunStatus
@@ -60,8 +60,8 @@ class RunOut(BaseModel):
     processed: int
     tokens: int
     error: str | None
-    started_at: datetime
-    finished_at: datetime | None
+    started_at: UtcDatetime
+    finished_at: UtcDatetime | None
 
 
 def run_out(run: AgentRun) -> RunOut:

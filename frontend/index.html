@@ -17,10 +17,17 @@
         -webkit-font-smoothing: antialiased;
       }
       .cradle-nav:not([aria-current]):hover { background: #f3f6f4 !important; color: #17211c !important; }
-      .cradle-icon-btn:hover { background: #ffffff !important; color: #17211c !important; }
       .cradle-row:hover { background: #f7f9f8; }
       .cradle-nav:focus-visible, .cradle-row:focus-visible { outline: 2px solid #1f6b4e; outline-offset: -2px; }
       @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+      /* 栅格随窗口宽度调整（10/30）：四步卡片 4 列 → 窄时 2×2；总览下面两张卡片 左右并排 → 窄时上下排 */
+      .cradle-grid-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+      .cradle-grid-2 { grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); }
+      @media (max-width: 1279px) { .cradle-grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+      @media (max-width: 1099px) { .cradle-grid-2 { grid-template-columns: minmax(0, 1fr); } }
+      /* 10/30：审核页操作条的提示——宽窗口显示完整一句，窄窗口只显示短的 + 悬停提示 */
+      .cradle-narrow-only { display: none; }
+      @media (max-width: 1439px) { .cradle-wide-only { display: none; } .cradle-narrow-only { display: inline-flex; } }
     </style>
   </head>
   <body>

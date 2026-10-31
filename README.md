@@ -170,7 +170,7 @@ uv run uvicorn app.main:app --reload --app-dir backend     # 启动后端（改�
 - `llm.py`：调用 LLM 的薄客户端（读 `.env` 的 LLM_BASE_URL / LLM_API_KEY / LLM_MODEL）和测试用的 `FakeLLM`；测试不联网
 - `scrub.py`：发给 LLM 前把 `data/private/company_names.txt` 里的公司名换成 `[company]`
 
-在网页上运行：Inventory 页顶部 Classify 卡片点 **Classify activities**（跑过之后是 **Run again**）。后端 `POST /api/v1/datapoints/{id}/runs`（`{"kind": "classify"}`）建一条 `agent_run` 立刻返回 202，流水线在后台跑（`app/agent/runner.py`，自己开数据库会话）；前端每秒 `GET /api/v1/runs/{id}` 显示进度，跑完刷新清单。同一个 datapoint 同时只能有一次运行（409 `run_in_progress`）；没配置 LLM 返回 503 `llm_not_configured`；出错的运行标为 failed 并记下原因，已写的分类全部撤销；服务器重启时没跑完的运行标为 failed。活动清单的 Category 列可以手动改（`GET /api/v1/categories`、`PATCH /api/v1/activities/{id}`），改了就去掉“分不出来”的标记。
+在网页上运行：Inventory 页顶部 Classify 卡片点 **Run**（跑过之后是 **Run again**）。后端 `POST /api/v1/datapoints/{id}/runs`（`{"kind": "classify"}`）建一条 `agent_run` 立刻返回 202，流水线在后台跑（`app/agent/runner.py`，自己开数据库会话）；前端每秒 `GET /api/v1/runs/{id}` 显示进度，跑完刷新清单。同一个 datapoint 同时只能有一次运行（409 `run_in_progress`）；没配置 LLM 返回 503 `llm_not_configured`；出错的运行标为 failed 并记下原因，已写的分类全部撤销；服务器重启时没跑完的运行标为 failed。活动清单的 Category 列可以手动改（`GET /api/v1/categories`、`PATCH /api/v1/activities/{id}`），改了就去掉“分不出来”的标记。
 
 评估（答案 = 专家标的类别，只在本机）：
 ```bash
@@ -188,7 +188,7 @@ uv run scripts/evaluate_classification.py               # 全部；逐条结果�
 - `match.py`：两次 LLM 判断的 prompt 和检查——查询扩展（每次 20 条，每条最多 6 个关键词：活动本身、按重量计的物品的主要材料、没有专门数据集的设备的代用产品、货运车型）；排序（候选编成 C01…，只能回这些编号，编造的一律丢掉；每个候选附来源，文献 / SEFR 因子再附 about = 它代表什么产品；prompt 写明新加坡的通行做法：用电用新加坡电网因子、一般废弃物按新加坡焚烧（回收的、车辆和电池除外）、通用产品优先用通用数据集而不是某个品牌型号的研究、清洁化学品用 cleaning consumables、没写车型的货运按轻型商用车、包车按 coach；可以选相近的代用品并注明；连代用品都没有时如实说明）
 - `match_graph.py`：prepare → expand → retrieve → rank（同时发 4 个请求）→ validate →（不合法的重试一次）→ save。结果存 `ef_mapping`（预填第 1 名，状态 suggested）和 `mapping_suggestion`（Top-3，每次运行都保留）；请求失败的加 `no_suggestion` 标记，重新运行会再试；**已审核过的活动不动**
 
-在网页上运行：Inventory 页顶部 Match factors 卡片点 **Match emission factors**（和分类共用同一套后台运行和进度条：`POST /api/v1/datapoints/{id}/runs`，`{"kind": "match"}`；`GET .../runs/latest?kind=match`）。结果用 `GET /api/v1/datapoints/{id}/mappings` 读（每条活动的预填因子、最近一次运行的 Top-3 和理由、是否“没有合适因子 / 没给出建议”），活动表的 **Factor** 列显示 Matched / No suitable factor / No suggestion，悬停看 Agent 选的因子、Top-3 和理由。逐条确认 / 改选在审核页（#9）。跑过之后如果还有没结果的活动（请求失败的、后来新导入的），卡片上会出现 “Match N without suggestions” / “Classify N unclassified”：只处理这些（`{"scope": "missing"}`），已有结果的不动、不再花 token；“Run again” 是全部重跑。
+在网页上运行：Inventory 页顶部 Match factors 卡片点 **Run**（和分类共用同一套后台运行和进度条：`POST /api/v1/datapoints/{id}/runs`，`{"kind": "match"}`；`GET .../runs/latest?kind=match`）。结果用 `GET /api/v1/datapoints/{id}/mappings` 读（每条活动的预填因子、最近一次运行的 Top-3 和理由、是否“没有合适因子 / 没给出建议”），活动表的 **Factor** 列显示 Matched / No suitable factor / No suggestion，悬停看 Agent 选的因子、Top-3 和理由。逐条确认 / 改选在审核页（#9）。跑过之后如果还有没结果的活动（请求失败的、后来新导入的），卡片上会出现 “Match N without suggestions” / “Classify N unclassified”：只处理这些（`{"scope": "missing"}`），已有结果的不动、不再花 token；“Run again” 是全部重跑。
 
 评估（答案 = 专家在 Matrix 里选的因子，只在本机；在内存数据库里跑，不改动 `data/app.db`；LLM 回答缓存在 `outputs/match_llm_cache.json`）：
 ```bash
@@ -205,13 +205,12 @@ uv run scripts/evaluate_matching.py                                # 全部 362 
 
 ### 审核页（Issue #9）
 
-网页第 3 步 **Review**，左右两张卡片：左边是活动清单（一行状态如 Low confidence / To review / Accepted、置信度，需要注意的排在最前；筛选 All / To review / Attention），右边是选中那条的全部内容（类型、阶段、类别、需要注意的原因、Agent 建议的因子和理由、置信度、单位换算、操作、Agent 的其他建议、搜索因子库）。需要注意的原因：请求失败没有建议、Agent 说没有合适因子、置信度低于 90%、因子的单位和活动不同又没有换算。90% 的依据：10/18 全量评估里置信度 ≥ 0.9 的第 1 名 83% 和专家一致，0.8–0.9 只有 47%；10/21 改进排序后分别是 95% 和 72%，0.9 以下仍明显更容易错，门槛不变。
+网页第 3 步 **Review**，一张表（10/30 改版，不用逐条点开）：每行一条活动——活动名、阶段和数量、Agent 的第 1 个建议（因子、来源、地区、单位）、置信度、状态（Low confidence / To review / Accepted 等）；需要注意的排在最前；筛选 All / To review / Needs a look / Reviewed。需要注意的原因：请求失败没有建议、Agent 说没有合适因子、置信度低于 90%、因子的单位和活动不同又没有换算。90% 的依据：10/18 全量评估里置信度 ≥ 0.9 的第 1 名 83% 和专家一致，0.8–0.9 只有 47%；10/21 改进排序后分别是 95% 和 72%，0.9 以下仍明显更容易错，门槛不变。
 
-- **Accept**：接受预填的因子（Agent 说没有合适因子时按钮是 **Confirm no suitable factor**）；**Undo** 撤销，回到待审；做完一条（且没有遗留问题）自动跳到下一条待审的
-- 改选：**Other suggestions** 里点 **Use this**，或点 **Choose another** 搜索因子库（每个词都要出现在因子名里，也可以输编号；所有地区版本都列出）；或点 **No suitable factor**
-- 页头 **Accept N high-confidence**：一次接受所有待审、置信度 ≥ 90%、没有其他问题（如单位不同）的建议，先确认（批量确认接口，已审核的、没有建议的跳过）
-- **单位换算**（因子框里的 Unit conversion 一行，FR-07）：活动和因子单位相同直接用；同一种量（kWh ↔ MJ、kg ↔ metric ton、l ↔ m3、m ↔ km、m2 ↔ ha；因子按 Wh、g 等非标准写法给值时也一样）按单位定义自动换算；不同的量（升柴油 → MJ 要热值、m3 水 → kg 要密度）不能猜，点 **Add conversion** 填“1 l = ? MJ”和来源 / 假设（必填）。缺换算的行一直标橙色（已审核的也是），因为算不出结果
-- **审计日志**：每个决定（和类别的手动修改）一条记录：前后的因子、当时 Agent 的 Top-3、谁、什么时间。页面上在顶栏铃铛（最近操作）→ **View all** 里逐条看；导出文件的 Audit Log 表有全部字段。登录功能做好之前，“谁”都记为 researcher
+- **批量**：勾选多行（只有待审的能勾）→ **Accept suggested factor** 一次接受第 1 个建议（批量确认接口；单位不同又没填换算的、没有因子的跳过、留着待审，提示跳过了几条），或 **Mark no suitable factor**；**Select all ≥ 90%** 一键勾选所有待审、置信度 ≥ 90%、没有其他问题的行
+- **逐条**：点一行的 **Other options**（已审核的是 **Change**）原地展开——Agent 的 #1–#3 三张卡片并排（因子、来源、单位、置信度、理由）；当前这个点 **Accept**，另一个点 **Use this** 直接换上并接受；都不对就在 **None fits?** 搜因子库（每个词都要出现在因子名里，也可以输编号；所有地区版本都列出）——结果出现在搜索框下面的下拉列表里，点一条就换上并接受，下拉自动关闭；点搜索框的 × 清空——或 **Mark no suitable factor**；已审核的可以 **Undo review** 回到待审
+- **单位换算**（展开后 Unit conversion 一行，FR-07）：活动和因子单位相同直接用；同一种量（kWh ↔ MJ、kg ↔ metric ton、l ↔ m3、m ↔ km、m2 ↔ ha；因子按 Wh、g 等非标准写法给值时也一样）按单位定义自动换算；不同的量（升柴油 → MJ 要热值、m3 水 → kg 要密度）不能猜，点 **Add conversion** 填“1 l = ? MJ”和来源 / 假设（必填）。缺换算的行一直标橙色（已审核的也是），因为算不出结果
+- **审计日志**：每个决定（和类别的手动修改）一条记录：前后的因子、当时 Agent 的 Top-3、谁、什么时间。页面上在 Overview 的 Recent activity → **View all** 里逐条看；导出文件的 Audit Log 表有全部字段。登录功能做好之前，“谁”都记为 researcher
 
 接口：`PATCH /api/v1/mappings/{id}`（`{"action": "accept" | "choose" | "no_suitable" | "reopen", "factor_id"}`）、`POST /api/v1/datapoints/{id}/mappings/confirm`、`GET /api/v1/factors?q=`、`GET /api/v1/datapoints/{id}/audit-log`、`GET /api/v1/datapoints/{id}/mappings?sort=attention`、`PUT / DELETE /api/v1/mappings/{id}/conversion`（`{"factor", "source"}`）。改动和它的审计日志在同一个数据库事务里保存，不会出现“改了却没记录”。
 
@@ -242,6 +241,7 @@ LCA 第 ④ 步，结果页 Analysis 卡片的 Hotspots、Contributors 和 Compl
 
 结果页 Analysis 卡片的 Sensitivity：**如果某条 flow 不用现在的因子、改用 Agent 的第 2 / 第 3 个建议，总量会变多少？**
 变化大的 flow 值得多核对一下，变化小的可以放心接受——这是因子匹配 Agent（第 ③ 步）和结果解读（第 ④ 步）的结合点。
+- 页面上每条 flow 一行：现在用的因子、换成变化最大的那个建议后总量变多少（如 “+8.2% total GWP100 / with …”）和一句结论——变化 ≥ 5% **Worth checking**、1–5% **Small effect**、< 1% **Almost no effect**；算不出时写 “Can’t compare”，原因在悬停提示里
 - `GET /api/v1/datapoints/{id}/sensitivity?category=gwp100&top=10`：已算进结果的 flow 里，换成其他建议后总量变化最大的 N 条
 - `GET /api/v1/datapoints/{id}/sensitivity/{activity_id}`：一条 flow 的每个候选在每个指标下的 flow 影响、总量和变化（页面上点 flow 名字打开）
 - 计算在 `backend/app/sensitivity.py`：换成某个候选后的总量 = 现在的总量 − 这条 flow 现在的影响 + 换成候选后的影响（其余 flow 不变，用和结果页同一套数量、单位换算、因子值）；
@@ -274,7 +274,7 @@ LCA 第 ④ 步，结果页 Analysis 卡片的 Hotspots、Contributors 和 Compl
 
 ### Dashboard（M7，FR-32）
 
-左侧导航 Library 下点 **All studies**：每个 datapoint 一行——① Goal & Scope 是否设置、② 活动条数和导入的文件数、③ 已审核的比例（已审核 / 待审 / 还没匹配）、④ 主要结果（GWP100 的每功能单位值和覆盖率；Goal & Scope 没选 GWP100 时用第一个指标），以及下一步该做什么；点 **Open** 选中这个 datapoint 并打开那一步。
+左侧研究卡片上层点 **All studies**：每个 datapoint 一行——① Goal & Scope 是否设置、② 活动条数和导入的文件数、③ 已审核的比例（已审核 / 待审 / 还没匹配）、④ 主要结果（GWP100 的每功能单位值和覆盖率；Goal & Scope 没选 GWP100 时用第一个指标），以及下一步该做的事——它本身就是按钮（如 **Review factors →**），点它选中这个 datapoint 并打开那一步。
 
 - `GET /api/v1/dashboard`（`app/api/dashboard.py`）：数字不另算——结果直接调用结果页用的 `lcia.calculate`，审核计数和审核页同一个定义（approved / rejected = 已审核，suggested = 待审），Goal & Scope 和 StudyBar 的“已设置”同一个判断 → FR-32 验收“和各页面上的一致”由构造保证，测试逐项对照
 - 一条 flow 都没算进去时不显示 0（那不是排放为 0，是还没有结果）
@@ -310,9 +310,9 @@ uv run alembic downgrade -1                                  # 撤销最近一�
 需要：Node 24 LTS。以下命令都在 `frontend/` 里运行。
 
 ```
-frontend/src/App.tsx            页面框架：左侧白色侧栏（logo、研究切换卡片、Overview、LCA 四步（完成打勾、Review 显示待审数）、Library、Guide）+ 顶栏（面包屑、搜索因子库、最近操作、用户）；后端连不上时显示提示
+frontend/src/App.tsx            页面框架：左侧白色侧栏（logo、研究卡片（上层 All studies、下层当前研究）、Overview、LCA 四步（完成打勾、Review 显示待审数）、Library、Guide）+ 顶栏（用户头像）；后端连不上时显示提示
 frontend/src/OverviewPage.tsx   研究总览：下一步该做什么、四步各自的状态、影响主要来自哪里、最近操作
-frontend/src/RecentActivity.tsx 最近操作（导入、Agent 运行、审核决定；总览、铃铛、View all 共用）
+frontend/src/RecentActivity.tsx 最近操作（导入、Agent 运行、审核决定；Overview 卡片、View all 抽屉共用）
 frontend/src/FactorsPage.tsx    Library → Emission factors：搜索因子库
 frontend/src/Guide.tsx          侧栏 Guide：当前这一页的说明
 frontend/src/theme.ts           设计规则：颜色、字体、尺寸（antd 主题也用它）
@@ -325,7 +325,7 @@ frontend/src/GoalScopePage.tsx  ① Goal & Scope 表单（每个字段有说明�
 frontend/src/UploadPage.tsx     ② Inventory 页：Data / Classify / Match 三张卡片 + Activities 卡片（Table / Process map）+ 文件视图
 frontend/src/ActivityTable.tsx  Inventory 页的活动表（类型、阶段、类别下拉框、数量、单位、因子状态）
 frontend/src/AgentRunPanel.tsx  运行分类 / 匹配的卡片：按钮、进度和上次运行
-frontend/src/ReviewPage.tsx     ③ 审核页：左边清单 + 右边选中那条的因子、换算、其他建议、搜索；一键接受 ≥ 90%
+frontend/src/ReviewPage.tsx     ③ 审核页：一张表，勾选批量接受；展开一行看 Top-3、换一个、搜索、单位换算
 frontend/src/ResultsPage.tsx    ④ 结果页：四格概要（指标、每功能单位总量、覆盖率、未计入）+ Analysis（Hotspots / Contributors / Completeness / Sensitivity / Raw data）
 frontend/src/InterpretationPanel.tsx 结果页的热点表和类别占比、贡献最大的 flow、完整性（点 flow 跳到审核页 / Inventory 页）
 frontend/src/SensitivityPanel.tsx 结果页的敏感性分析
@@ -377,6 +377,7 @@ DATABASE_URL=postgresql+psycopg://lca:lca@localhost:5432/lca uv run scripts/impo
 每次推送到 main 或提 Pull Request，GitHub Actions 会自动运行（`.github/workflows/ci.yml`），结果显示在 PR 页面的 Checks 里：
 - 后端：ruff lint + 格式检查（`backend/`）+ pytest + **测试覆盖率**（只算 `backend/app`，低于 70% 失败；10/21 为 97%）
 - 前端：oxlint + vitest + **测试覆盖率**（行覆盖率低于 70% 失败；10/21 约 91%）+ 构建
+- **端到端测试（UI，10/26）**：Playwright 用真的 Chromium 打开真的前端和后端，走完一个研究的四步——新建 project / datapoint → 填 Goal & Scope → 导入演示文件（`data/demo/`，73 条）→ 分类 → 匹配因子 → 审核页勾选 ≥ 90% 批量接受 → 结果页有总量 → Data quality 改一个分 → 导出 Excel（`frontend/e2e/workflow.spec.ts`）。后端由 `backend/tests/e2e_server.py` 启动：全新的临时数据库、样例因子库（`backend/tests/data/`）、不联网的假 LLM（规则很简单，只为走通流程），所以 CI 不需要 key、结果固定；失败时在 Actions 页面下载 playwright-report（每一步的截图和网络请求）
 - **安全扫描**：pip-audit（Python 依赖的已知漏洞，按 uv.lock 导出的部署依赖）、Bandit（Python 代码里的常见不安全写法）、npm audit（前端依赖，高危及以上失败）
 - Docker：构建三个镜像、启动整个系统，访问 http://localhost:8080/api/v1/health 做冒烟测试；再用 **Trivy** 扫后端和前端镜像（已有修复版的高危漏洞才算失败）和仓库里误提交的密钥
 
@@ -386,6 +387,7 @@ DATABASE_URL=postgresql+psycopg://lca:lca@localhost:5432/lca uv run scripts/impo
 ```bash
 uv run pytest --cov --cov-report=term-missing          # 后端测试 + 覆盖率（列出没测到的行）
 cd frontend && npm run coverage && cd ..                # 前端测试 + 覆盖率
+cd frontend && npx playwright install chromium && npm run e2e && cd ..   # 端到端测试（第一次要先下载浏览器；会自己启动 8000 / 5173，先关掉本机开着的后端和前端）
 uv export --no-dev --no-emit-project --format requirements-txt -o /tmp/req.txt && uvx --from pip-audit==2.10.1 pip-audit -r /tmp/req.txt --disable-pip
 uvx bandit==1.9.4 -r backend/app
 cd frontend && npm audit --audit-level=high && cd ..

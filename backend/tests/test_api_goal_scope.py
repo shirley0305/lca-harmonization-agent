@@ -65,6 +65,11 @@ def new_datapoint(client) -> int:
 # ---- 项目和 datapoint ----
 
 
+def test_project_created_at_is_returned_as_utc(client):
+    client.post("/api/v1/projects", json={"name": "Security services"})
+    assert client.get("/api/v1/projects").json()[0]["created_at"].endswith("Z")
+
+
 def test_create_and_list_projects_and_datapoints(client):
     r = client.post("/api/v1/projects", json={"name": "  Security services  "})
     assert r.status_code == 201

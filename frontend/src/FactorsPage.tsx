@@ -37,13 +37,12 @@ export default function FactorsPage() {
       <Card padding="22px 24px 24px">
         <Input.Search
           autoFocus
-          size="large"
           allowClear
           aria-label="Search emission factors"
           placeholder="Words in the factor name, or a code such as S0299"
           prefix={
             <span style={{ color: C.muted, display: 'flex' }}>
-              <Icon name="search" size={17} />
+              <Icon name="search" size={16} />
             </span>
           }
           value={q}
@@ -51,12 +50,12 @@ export default function FactorsPage() {
           onSearch={search}
           enterButton="Search"
           loading={loading}
-          style={{ maxWidth: 640 }}
+          style={{ maxWidth: 520 }} // 10/28 用户：搜索框小一点——和其他页的输入框同高（不再用 large），宽度 640 → 520
         />
         {error && <Alert style={{ marginTop: 16 }} type="error" showIcon title={error} />}
         <div style={{ marginTop: 20 }}>
           {results === null ? (
-            <p style={{ color: C.muted, margin: 0 }}>
+            <p style={{ color: C.muted, margin: 0, fontSize: 13.5 }}>
               Every word must appear in the factor name. Up to 30 matches are shown, all regions of a dataset included.
             </p>
           ) : (
@@ -64,16 +63,19 @@ export default function FactorsPage() {
               rowKey="id"
               dataSource={results}
               pagination={false}
+              // 10/30：名字列用剩下的空间（其他列收窄），窗口窄时整表左右滚动，名字不再折成三行
+              tableLayout="fixed"
+              scroll={{ x: 780 }}
               locale={{ emptyText: 'No factor contains all of these words.' }}
               columns={[
                 { title: 'Code', dataIndex: 'code', width: 110, render: (c: string) => <Mono muted>{c}</Mono> },
                 { title: 'Name', dataIndex: 'name', render: (n: string) => <span style={{ fontWeight: 500 }}>{n}</span> },
-                { title: 'Unit', dataIndex: 'unit', width: 130, render: (u: string) => <Mono muted>{u}</Mono> },
-                { title: 'Region', dataIndex: 'geography', width: 170, render: (g: string | null) => geographyLabel(g) },
+                { title: 'Unit', dataIndex: 'unit', width: 100, render: (u: string) => <Mono muted>{u}</Mono> },
+                { title: 'Region', dataIndex: 'geography', width: 130, render: (g: string | null) => geographyLabel(g) },
                 {
                   title: 'Source',
                   dataIndex: 'source',
-                  width: 140,
+                  width: 120,
                   render: (s: string) => <Badge kind="grey">{sourceLabel(s)}</Badge>,
                 },
               ]}

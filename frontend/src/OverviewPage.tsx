@@ -17,7 +17,7 @@ import type { Go, Page } from './pages'
 import RecentActivity from './RecentActivity'
 import Status, { type Tone } from './Status'
 import { C, FONT_DISPLAY } from './theme'
-import { ArrowLink, Bar, Card, IconBox, Mono, PageHeader } from './ui'
+import { Amp, ArrowLink, Bar, Card, IconBox, Mono, PageHeader } from './ui'
 
 // 研究总览（10/23 新增，照“舒适版”效果图）：打开一个研究先看到——
 // 下一步该做什么（一张提示卡 + 直达按钮）、四步各自的状态、影响主要来自哪里、最近操作。
@@ -106,8 +106,9 @@ function StepCard({
   return (
     <Card padding="20px 22px" style={{ display: 'flex', flexDirection: 'column' }} ariaLabel={title}>
       <div style={{ display: 'flex', flexDirection: 'column', minHeight: 130, height: '100%' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-          <span style={{ display: 'flex', alignItems: 'center', gap: 8, color: C.soft, fontWeight: 600, fontSize: 14 }}>
+        {/* 10/30：标题不折行（侧栏加宽后 1280 宽时 "Goal & Scope" 会被拆成两行） */}
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+          <span style={{ display: 'flex', alignItems: 'center', gap: 8, color: C.soft, fontWeight: 600, fontSize: 14, whiteSpace: 'nowrap' }}>
             <span style={{ color: C.muted, display: 'flex' }}>
               <Icon name={icon} size={18} />
             </span>
@@ -116,6 +117,7 @@ function StepCard({
           <Status tone={tone}>{status}</Status>
         </div>
         <div
+          title={value} // 太长被截断时（如功能单位）悬停看全文
           style={{
             fontFamily: FONT_DISPLAY,
             fontSize: 30,
@@ -203,7 +205,7 @@ export default function OverviewPage({ datapoint, row, refreshKey, go, onViewAct
         <div style={{ display: 'flex', alignItems: 'center', gap: 20 }}>
           <IconBox name={next.icon} size={48} />
           <div style={{ flex: 1, minWidth: 0 }}>
-            <div style={{ fontFamily: FONT_DISPLAY, fontSize: 20, fontWeight: 600 }}>{next.title}</div>
+            <div style={{ fontFamily: FONT_DISPLAY, fontSize: 20, fontWeight: 600 }}><Amp>{next.title}</Amp></div>
             <div style={{ color: C.soft, marginTop: 3 }}>{next.text}</div>
           </div>
           <Button type="primary" onClick={() => go(next.page)} icon={<Icon name="arrow" size={17} />} iconPlacement="end">
@@ -213,14 +215,15 @@ export default function OverviewPage({ datapoint, row, refreshKey, go, onViewAct
       </Card>
 
       {/* 四步各自的状态 */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 18, marginBottom: 18 }}>
+      <div className="cradle-grid-4" style={{ display: 'grid', gap: 18, marginBottom: 18 }}>
         <StepCard
           icon="target"
           title="Goal & Scope"
           tone={row.goal_scope_complete ? 'done' : 'attention'}
           status={row.goal_scope_complete ? 'Done' : 'Not set'}
-          value={row.functional_unit ?? '—'}
-          text={`${stageCount} ${stageCount === 1 ? 'stage' : 'stages'} · ${catCount} impact ${catCount === 1 ? 'category' : 'categories'}`}
+          // 10/30：大字写 “4 stages”（只写数字看不懂）；功能单位在页面标题下面已经写了，不再重复、也不会被截断
+          value={row.goal_scope_complete ? `${stageCount} ${stageCount === 1 ? 'stage' : 'stages'}` : '—'}
+          text={`${catCount} impact ${catCount === 1 ? 'category' : 'categories'}`}
           link="Edit"
           onOpen={() => go('goal')}
         />
@@ -265,7 +268,7 @@ export default function OverviewPage({ datapoint, row, refreshKey, go, onViewAct
         />
       </div>
 
-      <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1.25fr) minmax(0, 1fr)', gap: 18 }}>
+      <div className="cradle-grid-2" style={{ display: 'grid', gap: 18 }}>
         <Card
           title="Where the impact comes from"
           extra={

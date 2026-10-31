@@ -66,14 +66,17 @@ afterEach(() => {
 })
 
 describe('SensitivityPanel', () => {
-  it('lists the flows whose result changes most with the other suggestions', async () => {
+  it('says for each flow how much the total would change with another suggestion, and whether to check it', async () => {
     fakeBackend({ 'GET /api/v1/datapoints/3/sensitivity?category=gwp100': DATA })
     render(<SensitivityPanel datapointId={3} category="gwp100" shortName="GWP100" />)
     expect(await screen.findByText('Electricity (scrubber)')).toBeInTheDocument()
-    expect(screen.getByText('Singapore grid')).toBeInTheDocument()
+    expect(screen.getByText('Singapore grid')).toBeInTheDocument() // 现在用的因子
+    // 只列变化最大的那个建议（#2 +14.5%，不列 #3 −9.9%）
     expect(screen.getByText('+14.5%')).toBeInTheDocument()
-    expect(screen.getByText('−9.9%')).toBeInTheDocument()
-    expect(screen.getByText('14.5%')).toBeInTheDocument() // 最大变化
+    expect(screen.queryByText('−9.9%')).not.toBeInTheDocument()
+    expect(screen.getByText('with market for electricity, low voltage')).toBeInTheDocument()
+    // ≥ 5% → 值得再看
+    expect(screen.getByText('Worth checking')).toBeInTheDocument()
   })
 
   it('opens a flow to show every impact category and says why a value is missing', async () => {

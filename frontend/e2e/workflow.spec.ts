@@ -1,0 +1,86 @@
+import { fileURLToPath } from 'node:url'
+import { expect, test } from '@playwright/test'
+
+// 一个研究从头到尾：新建 → ① Goal & Scope → ② 导入演示文件、分类、匹配因子 → ③ 审核 → ④ 结果、数据质量、导出。
+// 数量是演示文件（data/demo，数字虚构）的；因子来自样例库，分类和匹配来自假 LLM（见 backend/tests/e2e_server.py）。
+const DEMO = fileURLToPath(new URL('../../data/demo/demo_security_services.xlsx', import.meta.url))
+
+test('a study goes through all four steps in the browser', async ({ page }) => {
+  // 浏览器控制台的报错（包括 React 的警告）都记下来，最后应该一条都没有。
+  // 网络请求失败不算：导出前的 409（还有没审核的行）是预期的；CI 里外部字体可能连不上
+  const consoleErrors: string[] = []
+  page.on('console', (m) => {
+    if (m.type() === 'error' && !m.text().startsWith('Failed to load resource')) consoleErrors.push(m.text())
+  })
+  page.on('pageerror', (e) => consoleErrors.push(e.message))
+  await page.goto('/')
+
+  // ---- 还没有研究：Inventory 只提示先建研究，不给导入入口 ----
+  await page.getByText('Inventory', { exact: true }).first().click()
+  await expect(page.getByText(/Create a project and a datapoint in the side bar/)).toBeVisible()
+  await expect(page.getByRole('button', { name: /Import file/ })).toHaveCount(0)
+
+  // ---- 新建 project 和 datapoint（侧栏的研究卡片）；停在 All studies，新建后列表要马上出现它 ----
+  await page.getByText('All studies', { exact: true }).first().click()
+  await expect(page.getByText(/No datapoints yet/)).toBeVisible()
+  await page.getByText('Choose a study').click()
+  await page.getByRole('button', { name: '+ New' }).first().click()
+  await page.getByLabel('New project name').fill('E2E project')
+  await page.getByRole('button', { name: 'Create' }).click()
+  await page.getByRole('button', { name: '+ New' }).nth(1).click()
+  await page.getByLabel('New datapoint name').fill('E2E contract')
+  await page.getByRole('button', { name: 'Create' }).click()
+  await expect(page.getByText('E2E contract').first()).toBeVisible()
+  await expect(page.getByRole('main').getByText('E2E contract')).toBeVisible()
+
+  // ---- ① Goal & Scope ----
+  await page.getByRole('link', { name: 'Goal & Scope' }).or(page.getByText('Goal & Scope', { exact: true })).first().click()
+  await page.getByLabel('Functional unit', { exact: true }).fill('1 m2 secured for one man-day')
+  await page.getByLabel('Reference flow amount').fill('1000')
+  await page.getByLabel('Unit', { exact: true }).fill('m2*man-day')
+  await page.getByLabel('Impact categories', { exact: true }).click()
+  await page.getByTitle(/GWP100/).first().click()
+  await page.keyboard.press('Escape')
+  await page.getByRole('button', { name: 'Save goal and scope' }).click()
+  await expect(page.getByText(/Saved at/)).toBeVisible()
+
+  // ---- ② Inventory：导入演示文件 → 分类 → 匹配因子 ----
+  await page.getByText('Inventory', { exact: true }).first().click()
+  await page.getByRole('button', { name: /Import file/ }).click()
+  await page.locator('input[type=file]').setInputFiles(DEMO)
+  await page.getByRole('button', { name: /Import activities/ }).click()
+  await expect(page.getByText('0 of 73 classified')).toBeVisible()
+  // 导入后直接看活动表：预览和导入按钮收起，不会重复导入
+  await expect(page.getByRole('heading', { name: 'Activities' })).toBeVisible()
+  await expect(page.getByRole('button', { name: /Import activities/ })).toHaveCount(0)
+  await page.getByRole('button', { name: 'Classify activities' }).click()
+  await expect(page.getByText('73 of 73 classified')).toBeVisible()
+  await page.getByRole('button', { name: 'Match emission factors' }).click()
+  await expect(page.getByText(/^[1-9]\d* of 73 matched$/)).toBeVisible()
+
+  // ---- ③ Review：勾选所有 ≥ 90% 的，一次接受 ----
+  await page.getByRole('button', { name: 'Continue to Review' }).click()
+  await page.getByRole('button', { name: /Select all ≥ 90%/ }).click()
+  await page.getByRole('button', { name: /Accept suggested factor/ }).click()
+  await expect(page.getByText(/Accepted \d+ suggestions?/)).toBeVisible()
+
+  // ---- ④ Results：总量、数据质量（改一个分）、导出 ----
+  await page.getByRole('button', { name: 'Continue to Results' }).click()
+  await expect(page.getByTestId('total-per-fu')).not.toHaveText('—')
+  await page.getByText('Data quality', { exact: true }).click()
+  await expect(page.getByText('Technological', { exact: true })).toBeVisible()
+  await page.locator('tbody tr').first().click()
+  const drawer = page.getByRole('dialog')
+  await drawer.getByLabel('Temporal').getByText('3', { exact: true }).click()
+  await drawer.getByLabel('Reason for Temporal').fill('Bill from two years before the study')
+  await drawer.getByRole('button', { name: 'Save' }).click()
+  await expect(page.getByText('Edited (1)')).toBeVisible()
+
+  await page.getByRole('button', { name: 'Export' }).click()
+  await page.getByText('Excel', { exact: true }).click()
+  const download = page.waitForEvent('download')
+  await page.getByRole('button', { name: 'Export anyway' }).click() // 还有没审核的行：确认后照样导出
+  expect((await download).suggestedFilename()).toMatch(/\.xlsx$/)
+
+  expect(consoleErrors).toEqual([])
+})

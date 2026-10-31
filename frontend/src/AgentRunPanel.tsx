@@ -12,7 +12,7 @@ import {
 } from './api'
 import type { IconName } from './Icon'
 import { C } from './theme'
-import { Card, IconBox } from './ui'
+import { StepCard } from './ui'
 
 // 运行 Agent 的按钮 + 进度：分类（#7）和因子匹配（#8）共用。点按钮 → 后端建一条运行记录并在后台跑 →
 // 这里每隔 pollMs 问一次进度，跑完通知上层重新读活动清单。
@@ -120,30 +120,22 @@ export default function AgentRunPanel({
     run?.status === 'succeeded' ? `${text.done} ${run.model} (${run.tokens} tokens).` + (run.error ? ` Some requests failed: ${run.error}` : '') : null
   if (card) {
     return (
-      <Card padding="18px 22px" ariaLabel={card.title}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
-          <IconBox name={card.icon} />
-          <div style={{ flex: 1, minWidth: 0 }}>
-            <div style={{ fontWeight: 600 }}>{card.title}</div>
-            {running && run ? (
-              <div aria-label={`${text.start} progress`} style={{ color: C.muted, fontSize: 13.5 }}>
-                {run.total > 0 ? `${text.progress} ${run.processed} / ${run.total}` : 'Starting…'}
-              </div>
-            ) : (
-              <Tooltip title={lastRun ?? text.hint}>
-                <div style={{ color: run?.error && run.status === 'succeeded' ? C.amber : C.muted, fontSize: 13.5 }}>
-                  {card.status}
-                </div>
-              </Tooltip>
-            )}
-            {run?.status === 'failed' && (
-              <Tooltip title={run.error}>
-                <div style={{ color: C.red, fontSize: 13 }}>{text.failed}</div>
-              </Tooltip>
-            )}
-            {error && <div style={{ color: C.red, fontSize: 13 }}>{error}</div>}
-          </div>
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+      <StepCard
+        icon={card.icon}
+        title={card.title}
+        status={
+          running && run ? (
+            <span aria-label={`${text.start} progress`}>
+              {run.total > 0 ? `${text.progress} ${run.processed} / ${run.total}` : 'Starting…'}
+            </span>
+          ) : (
+            <Tooltip title={lastRun ?? text.hint}>
+              <span style={{ color: run?.error && run.status === 'succeeded' ? C.amber : undefined }}>{card.status}</span>
+            </Tooltip>
+          )
+        }
+        actions={
+          <>
             {run && missing > 0 && !running && (
               <Button type="primary" onClick={() => start('missing')} disabled={disabled}>
                 {MISSING[kind](missing)}
@@ -156,16 +148,27 @@ export default function AgentRunPanel({
               disabled={disabled || running}
               loading={running}
             >
-              {run ? 'Run again' : text.start}
+              {/* 卡片标题已经写了做什么，按钮只写 Run（10/26 修：长按钮把左边文字挤成一列） */}
+              {run ? 'Run again' : 'Run'}
             </Button>
-          </div>
-        </div>
-        {running && run && run.total > 0 && (
-          <div style={{ marginTop: 10 }}>
-            <Progress percent={percent} size="small" status="active" showInfo={false} />
-          </div>
-        )}
-      </Card>
+          </>
+        }
+        footer={
+          <>
+            {run?.status === 'failed' && (
+              <Tooltip title={run.error}>
+                <div style={{ color: C.red, fontSize: 13, marginTop: 8 }}>{text.failed}</div>
+              </Tooltip>
+            )}
+            {error && <div style={{ color: C.red, fontSize: 13, marginTop: 8 }}>{error}</div>}
+            {running && run && run.total > 0 && (
+              <div style={{ marginTop: 10 }}>
+                <Progress percent={percent} size="small" status="active" showInfo={false} />
+              </div>
+            )}
+          </>
+        }
+      />
     )
   }
   // 紧凑版（10/22 页面优化）：放进 Inventory 页顶部流水线的一栏里——按钮在上，上次运行的情况一行小字在下；

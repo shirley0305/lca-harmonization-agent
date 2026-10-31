@@ -15,6 +15,7 @@ export default defineConfig({
   test: {
     environment: 'jsdom', // 在模拟的浏览器环境里跑测试
     setupFiles: './src/setupTests.ts',
+    include: ['src/**/*.test.{ts,tsx}'], // e2e/ 是 Playwright 的浏览器测试，不由 vitest 跑
     // 测试覆盖率（npm run coverage）：只算 src/ 里的系统代码，不算测试文件和测试工具
     coverage: {
       provider: 'v8',

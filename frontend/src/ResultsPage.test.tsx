@@ -79,6 +79,9 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+// 页面上单位里的连字符是“不断行的连字符”（U+2011，man-day 不会拆到两行）；比较时当普通连字符
+const plainHyphen = (text: string) => text.replace(/\u2011/g, '-').replace(/\s+/g, ' ').trim()
+
 describe('ResultsPage', () => {
   it('shows no result instead of 0 when no flow is counted yet', async () => {
     const none = { flows: 2, with_value: 0, share: 0, missing: { not_matched: 2 } }
@@ -93,7 +96,7 @@ describe('ResultsPage', () => {
     fakeBackend({ 'GET /api/v1/datapoints/3/results': RESULTS, ...INTERPRETATION })
     render(<ResultsPage datapoint={DP} />)
     expect(await screen.findByTestId('total-per-fu')).toHaveTextContent('0.004')
-    expect(screen.getByText('kg CO2-eq / m2 secured for one man-day')).toBeInTheDocument()
+    expect(screen.getByText('kg CO2-eq / m2 secured for one man-day', { normalizer: plainHyphen })).toBeInTheDocument()
     expect(screen.getByText('of 2 flows')).toBeInTheDocument() // 覆盖率：1 of 2
     expect(screen.getByText('Not counted yet')).toBeInTheDocument()
     expect(screen.getByText(/converts one service into 2500/)).toBeInTheDocument()
@@ -105,12 +108,27 @@ describe('ResultsPage', () => {
     // Data quality 标签（S1）：整份研究的 DQR 和逐条打分
     fireEvent.click(screen.getByText('Data quality'))
     expect(await screen.findByText('Complete the goal and scope first.')).toBeInTheDocument()
-    // 清单在 Raw data：阶段 → 过程 → flow，算不出的写原因
+    // 清单在 Raw data：阶段 → 过程 → flow，算不出的标 “Not counted”，原因在悬停提示里
     fireEvent.click(screen.getByText('Raw data'))
+    expect(await screen.findByText('Not counted')).toBeInTheDocument()
+    fireEvent.mouseEnter(screen.getByText('Not counted'))
     expect(await screen.findByText('Not counted: not reviewed')).toBeInTheDocument()
     expect(screen.getByText('Operations')).toBeInTheDocument()
     expect(screen.getByText('Ops')).toBeInTheDocument()
     expect(screen.getByText('Electricity')).toBeInTheDocument()
+  })
+
+  it('does not repeat a process that has the same name as its stage', async () => {
+    // 专家 Matrix 常见：阶段里只有一个过程，名字和阶段一样 → Raw data 只显示一层
+    const same = {
+      ...RESULTS,
+      stages: [{ ...RESULTS.stages[0], processes: [{ ...RESULTS.stages[0].processes[0], name: 'Operations' }] }],
+    }
+    fakeBackend({ 'GET /api/v1/datapoints/3/results': same, ...INTERPRETATION })
+    render(<ResultsPage datapoint={DP} />)
+    fireEvent.click(await screen.findByText('Raw data'))
+    expect(await screen.findByText('Laptop')).toBeInTheDocument()
+    expect(screen.getAllByText('Operations')).toHaveLength(1)
   })
 
   it('goes to the review page from “Resolve in Review”', async () => {
@@ -128,7 +146,7 @@ describe('ResultsPage', () => {
     fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Impact category' }))
     fireEvent.click(await screen.findByTitle('CED — total (MJ-eq)'))
     expect(screen.getByTestId('total-per-fu')).toHaveTextContent('0.098')
-    expect(screen.getByText('MJ-eq / m2 secured for one man-day')).toBeInTheDocument()
+    expect(screen.getByText('MJ-eq / m2 secured for one man-day', { normalizer: plainHyphen })).toBeInTheDocument()
   })
 
   it('says what to do when the goal and scope is not complete', async () => {
@@ -144,6 +162,6 @@ describe('ResultsPage', () => {
 
   it('asks for a datapoint when none is chosen', () => {
     render(<ResultsPage datapoint={null} />)
-    expect(screen.getByText('Choose a datapoint in the side bar to see its results.')).toBeInTheDocument()
+    expect(screen.getByText(/Create a project and a datapoint in the side bar/)).toBeInTheDocument()
   })
 })

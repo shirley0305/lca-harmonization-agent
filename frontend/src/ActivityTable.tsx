@@ -4,6 +4,7 @@ import type { Activity, Mapping } from './api'
 import { categoryLabel, formatAmount, formatCell } from './format'
 import Status from './Status'
 import { C } from './theme'
+import Icon from './Icon'
 import { FlowTypeBadge, Mono } from './ui'
 
 // 导入后的活动清单（#7；10/23 照“舒适版”效果图）：Type / Activity / Stage / Category / Amount / Unit / Factor。
@@ -32,7 +33,7 @@ function Amount({ a }: { a: Activity }) {
   const value = a.std_unit === null ? a.quantity : a.std_quantity
   const original = `${formatCell(a.quantity)} ${a.unit ?? ''}`.trim()
   const shown = `${formatCell(value)} ${a.std_unit ?? a.unit ?? ''}`.trim()
-  const text = <Mono>{formatAmount(value)}</Mono>
+  const text = <Mono style={{ whiteSpace: 'nowrap' }}>{formatAmount(value)}</Mono> // 数字不折行
   return original !== shown ? <Tooltip title={`In the file: ${original}`}>{text}</Tooltip> : text
 }
 
@@ -48,7 +49,8 @@ function UnitCell({ a }: { a: Activity }) {
       </Tooltip>
     )
   }
-  return <Mono muted style={{ whiteSpace: 'nowrap' }}>{(a.std_unit ?? a.unit ?? '').replace('*', '·')}</Mono>
+  // 长单位（如 metric ton·km）在空格处折成两行，完整显示（10/28 修：以前被截成 “metric t…”，悬停也看不到）
+  return <Mono muted style={{ display: 'inline-block', lineHeight: 1.35 }}>{(a.std_unit ?? a.unit ?? '').replace('*', '·')}</Mono>
 }
 
 // 因子：状态（Matched / No factor / Failed / Not matched）；悬停看 Agent 选的因子、Top-3 和理由
@@ -109,55 +111,57 @@ export default function ActivityTable({ activities, categories, onCategoryChange
     {
       title: 'Type',
       dataIndex: 'flow_type',
-      width: 100,
+      width: 92,
       render: (t: string | null) => <FlowTypeBadge type={t} />,
     },
     {
       title: 'Activity',
       dataIndex: 'name',
-      // 太长显示省略号；只有真被截断时，鼠标移上去才显示全名（Typography 会自己检测）
+      // 第一行活动名（最多两行，再长显示省略号，悬停看全名）；下面一行浅灰阶段名
+      // 10/28 修：阶段以前单独一列，挤得类别、单位都显示不全；现在放到活动名下面（和审核页列表一样）
       render: (name: string, a) => (
-        <Typography.Text
-          strong
-          style={{ fontWeight: 500 }}
-          ellipsis={{ tooltip: { title: a.source_row ? `${name} (row ${a.source_row} in the file)` : name, ...card } }}
-        >
-          {name}
-        </Typography.Text>
+        <div>
+          <Typography.Paragraph
+            strong
+            style={{ fontWeight: 500, margin: 0, wordBreak: 'normal', overflowWrap: 'normal' }}
+            ellipsis={{ rows: 2, tooltip: { title: a.source_row ? `${name} (row ${a.source_row} in the file)` : name, ...card } }}
+          >
+            {name}
+          </Typography.Paragraph>
+          {a.stage_id === null ? (
+            <Tooltip title="Not one of the stages in the goal and scope">
+              <span>
+                <Status tone="attention" size={12.5} weight={500}>
+                  {a.stage ?? 'No stage'}
+                </Status>
+              </span>
+            </Tooltip>
+          ) : (
+            <Typography.Text type="secondary" ellipsis={{ tooltip: a.stage }} style={{ fontSize: 13, display: 'block' }}>
+              {a.stage}
+            </Typography.Text>
+          )}
+        </div>
       ),
-    },
-    {
-      title: 'Stage',
-      dataIndex: 'stage',
-      width: 160,
-      render: (stage: string | null, a) =>
-        a.stage_id === null ? (
-          <Tooltip title="Not one of the stages in the goal and scope">
-            <span>
-              <Status tone="attention" weight={500}>
-                {stage ?? 'none'}
-              </Status>
-            </span>
-          </Tooltip>
-        ) : (
-          <Typography.Text type="secondary" ellipsis={{ tooltip: stage }} style={{ color: C.soft }}>
-            {stage}
-          </Typography.Text>
-        ),
     },
     {
       title: 'Category',
       key: 'category',
-      width: 170,
+      width: 232,
       render: (_: unknown, a: Activity) =>
         categories ? (
+          // 浅灰底 + 小箭头：一眼看出是可以改的下拉框（10/28 修：以前无边框、无箭头，看起来像普通文字）
           <Select
-            variant="borderless"
+            variant="filled"
             size="small"
             aria-label={`Category of ${a.name}`}
-            style={{ width: '100%', marginLeft: -7, color: C.soft }}
+            style={{ width: '100%', color: C.soft }}
             popupMatchSelectWidth={false}
-            suffixIcon={null}
+            suffixIcon={
+              <span style={{ color: C.muted, display: 'flex' }}>
+                <Icon name="chevron" size={14} />
+              </span>
+            }
             // 还没分类的标琥珀色，提醒研究员
             placeholder={<span style={{ color: C.amber }}>Not classified</span>}
             value={a.category ?? undefined}
@@ -173,17 +177,17 @@ export default function ActivityTable({ activities, categories, onCategoryChange
     {
       title: 'Amount',
       key: 'amount',
-      width: 110,
+      width: 108,
       align: 'right',
       render: (_: unknown, a: Activity) => <Amount a={a} />,
     },
-    { title: 'Unit', key: 'unit', width: 110, ellipsis: true, render: (_: unknown, a: Activity) => <UnitCell a={a} /> },
+    { title: 'Unit', key: 'unit', width: 116, render: (_: unknown, a: Activity) => <UnitCell a={a} /> },
   ]
   if (mappings && mappings.length > 0) {
     columns.push({
       title: 'Factor',
       key: 'factor',
-      width: 160,
+      width: 148,
       render: (_: unknown, a: Activity) => <FactorCell mapping={byActivity.get(a.id)} />,
     })
   }
@@ -192,9 +196,10 @@ export default function ActivityTable({ activities, categories, onCategoryChange
       rowKey="id"
       columns={columns}
       dataSource={activities}
-      // fixed：严格按每列设定的宽度排（长名字显示省略号，悬停看全名）；屏幕放不下时左右滚动
+      // fixed：严格按每列设定的宽度排（长名字显示省略号，悬停看全名）；屏幕放不下时左右滚动。
+      // 最小宽度 890：1280 宽的窗口正好放下所有列（Activity 约 140，名字最多两行）；再窄就左右滑
       tableLayout="fixed"
-      scroll={{ x: 960 }}
+      scroll={{ x: 890 }}
       pagination={{ pageSize: 50, hideOnSinglePage: true }}
     />
   )

@@ -20,7 +20,6 @@ const PATHS = {
   input: <><path d="M12 4v12M7 11l5 5 5-5" /><path d="M5 20h14" /></>,
   output: <><path d="M12 20V8M7 13l5-5 5 5" /><path d="M5 4h14" /></>,
   search: <><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></>,
-  bell: <><path d="M6 16V11a6 6 0 1 1 12 0v5l1.5 2h-15L6 16Z" /><path d="M10 20a2 2 0 0 0 4 0" /></>,
   book: <><path d="M4 19.5V5a2 2 0 0 1 2-2h14v15H6a2 2 0 0 0-2 2Z" /><path d="M8 7h8" /></>,
   help: <><circle cx="12" cy="12" r="9" /><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6v.6" /><circle cx="12" cy="17" r=".6" fill="currentColor" /></>,
   chevron: <path d="m7 10 5 5 5-5" />,

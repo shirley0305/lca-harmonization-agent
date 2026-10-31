@@ -22,3 +22,7 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# Playwright（端到端测试）的结果和报告
+test-results
+playwright-report

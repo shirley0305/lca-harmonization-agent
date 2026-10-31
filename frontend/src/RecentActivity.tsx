@@ -12,7 +12,7 @@ import Icon, { type IconName } from './Icon'
 import { C } from './theme'
 import { whenText } from './format'
 
-// 最近操作（总览页卡片、顶栏铃铛、“View all”抽屉共用）：
+// 最近操作（Overview 卡片、“View all”抽屉共用）：
 // 导入文件 + Agent 的运行（分类、匹配）+ 研究员的审核决定（审计日志）。
 // 平时同一天同一种决定合成一条（“You accepted 7 factors”）；full = 抽屉里逐条列出。
 

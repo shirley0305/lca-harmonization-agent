@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Alert, Drawer, Table, Typography } from 'antd'
+import { Alert, Drawer, Table, Tooltip, Typography } from 'antd'
 import {
   ApiError,
   getFlowSensitivity,
@@ -12,6 +12,7 @@ import {
 } from './api'
 import { formatNumber, MISSING_TEXT, SHORT_NAMES } from './format'
 import { C } from './theme'
+import Status from './Status'
 import { SectionLabel } from './ui'
 
 // 敏感性分析（S5，FR-31），结果页的 Sensitivity 标签：
@@ -145,13 +146,32 @@ export default function SensitivityPanel({ datapointId, category, shortName }: P
   if (error) return <Alert type="error" showIcon title={error} style={{ marginBottom: 16 }} />
   if (!data || data.category !== category) return null
 
-  const maxSwing = Math.max(...data.flows.map((f) => f.swing[category] ?? 0), 0)
+  // 10/30 改写（用户：看不懂）：每条 flow 只回答一个问题——“换成 Agent 的其他建议，总量会变多少？”
+  // 只列变化最大的那个建议 + 一句结论（值得再看 / 影响很小 / 几乎没影响）；所有建议和指标在点开的抽屉里
+  const biggest = (f: FlowSensitivity) => {
+    let best: { o: SensitivityOption; change: number } | null = null
+    for (const o of f.options) {
+      const c = o.current ? null : o.results[category]?.change
+      if (c === null || c === undefined) continue
+      if (!best || Math.abs(c) > Math.abs(best.change)) best = { o, change: c }
+    }
+    return best
+  }
+  const verdict = (x: number | null) =>
+    x === null ? null : Math.abs(x) >= 0.05 ? (
+      <Status tone="attention">Worth checking</Status>
+    ) : Math.abs(x) >= 0.01 ? (
+      <Status tone="idle">Small effect</Status>
+    ) : (
+      <Status tone="done">Almost no effect</Status>
+    )
   return (
     <div>
-      <SectionLabel style={{ marginBottom: 4 }}>How much does the factor choice matter?</SectionLabel>
-      <Typography.Paragraph type="secondary" style={{ fontSize: 13.5 }}>
-        The change in the total {shortName} if a flow used the agent’s other suggestions instead of the current factor.
-        Flows with large changes are worth a second look. Click a flow to see every impact category.
+      <SectionLabel style={{ marginBottom: 4 }}>Would a different factor change the result?</SectionLabel>
+      <Typography.Paragraph type="secondary" style={{ fontSize: 13.5, maxWidth: 820 }}>
+        For each flow, we swapped its factor for the agent’s other suggestions and recalculated the total {shortName}.
+        If the total hardly moves, the choice does not matter much. If it moves by 5% or more, check that flow’s factor
+        on the Review page. Click a flow for the details.
       </Typography.Paragraph>
       {data.flows.length === 0 ? (
         <Typography.Paragraph type="secondary">
@@ -163,52 +183,59 @@ export default function SensitivityPanel({ datapointId, category, shortName }: P
           rowKey="activity_id"
           pagination={false}
           dataSource={data.flows}
+          tableLayout="fixed"
+          scroll={{ x: 900 }}
           columns={[
-            { title: '#', width: 40, render: (_, __, i) => i + 1 },
             {
               title: 'Flow',
+              width: '30%',
               render: (_, f) => (
-                <div>
-                  <Typography.Link onClick={() => setOpen(f.activity_id)}>{f.name}</Typography.Link>
-                  <div style={{ fontSize: 12, color: C.muted }}>{f.stage}</div>
+                <div style={{ minWidth: 0 }}>
+                  <Typography.Link onClick={() => setOpen(f.activity_id)} ellipsis>
+                    {f.name}
+                  </Typography.Link>
+                  <div style={{ fontSize: 12.5, color: C.muted }}>{f.stage}</div>
                 </div>
               ),
             },
             {
-              title: 'Current factor',
-              width: 260,
-              render: (_, f) => f.options.find((o) => o.current)?.factor.name ?? '—',
+              title: 'Factor used now',
+              width: '26%',
+              render: (_, f) => (
+                <Typography.Text ellipsis={{ tooltip: true }} style={{ width: '100%' }}>
+                  {f.options.find((o) => o.current)?.factor.name ?? '—'}
+                </Typography.Text>
+              ),
             },
             {
-              title: 'Other suggestions',
-              width: 320,
-              render: (_, f) =>
-                f.options
-                  .filter((o) => !o.current)
-                  .map((o) => (
-                    <div key={o.factor.id} style={{ display: 'flex', justifyContent: 'space-between', gap: 12 }}>
-                      <Typography.Text ellipsis={{ tooltip: o.factor.name }} style={{ maxWidth: 200 }}>
-                        {o.rank ? `#${o.rank} ` : ''}
-                        {o.factor.name}
-                      </Typography.Text>
-                      <ChangeText r={o.results[category]} />
-                    </div>
-                  )),
-            },
-            {
-              title: 'Largest change',
-              width: 150,
+              title: `If another suggestion were used`,
+              width: '28%',
               render: (_, f) => {
-                const s = f.swing[category] ?? 0
+                const b = biggest(f)
+                if (!b)
+                  return (
+                    <Tooltip title={MISSING_TEXT[Object.values(f.options.find((o) => !o.current)?.results ?? {})[0]?.missing ?? 'unit_mismatch']}>
+                      <span style={{ color: C.muted }}>Can’t compare</span>
+                    </Tooltip>
+                  )
                 return (
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                    <div style={{ flex: 1, height: 6, borderRadius: 3, background: C.lineSoft, overflow: 'hidden' }}>
-                      <div style={{ width: `${maxSwing ? (s / maxSwing) * 100 : 0}%`, height: 6, background: C.leafPale }} />
-                    </div>
-                    <span style={{ width: 52, textAlign: 'right' }}>{`${Math.round(s * 1000) / 10}%`}</span>
+                  <div style={{ minWidth: 0 }}>
+                    <span style={{ fontVariantNumeric: 'tabular-nums', fontWeight: 600 }}>{signedPct(b.change)}</span>
+                    <span style={{ color: C.muted }}> total {shortName}</span>
+                    <Typography.Text
+                      ellipsis={{ tooltip: b.o.factor.name }}
+                      style={{ display: 'block', fontSize: 12.5, color: C.muted, width: '100%' }}
+                    >
+                      with {b.o.factor.name}
+                    </Typography.Text>
                   </div>
                 )
               },
+            },
+            {
+              title: 'Verdict',
+              width: '16%',
+              render: (_, f) => verdict(biggest(f)?.change ?? null),
             },
           ]}
         />
