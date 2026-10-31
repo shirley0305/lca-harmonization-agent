@@ -25,6 +25,16 @@ const PATHS = {
   chevron: <path d="m7 10 5 5 5-5" />,
   back: <path d="M19 12H5M11 6l-6 6 6 6" />,
   x: <path d="M6 6l12 12M18 6 6 18" />,
+  // 头像菜单
+  users: (
+    <>
+      <circle cx="9" cy="8" r="3.5" />
+      <path d="M2.5 20a6.5 6.5 0 0 1 13 0" />
+      <path d="M16 4.6a3.5 3.5 0 0 1 0 6.8M18 14.2a6.5 6.5 0 0 1 3.5 5.8" />
+    </>
+  ),
+  key: <><circle cx="8" cy="15" r="4.5" /><path d="m11.2 11.8 8.3-8.3M16.5 6.5l2.5 2.5M14.5 8.5l2 2" /></>,
+  signOut: <><path d="M9 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h3" /><path d="M16 16l4-4-4-4M20 12H10" /></>,
 }
 
 export type IconName = keyof typeof PATHS

@@ -44,7 +44,8 @@ import { columnLetter, formatCell } from './format'
 import Icon from './Icon'
 import type { Go } from './pages'
 import { C } from './theme'
-import { Card, ContinueButton, NoStudy, PageHeader, StepCard } from './ui'
+import { Card, ContinueButton, EditorOnly, NoStudy, PageHeader, StepCard } from './ui'
+import { REVIEWER_CANNOT, useCanEdit } from './user'
 
 // 第 2 步 Inventory（Detailed Design 第 4 节 Page 1；10/23 照“舒适版”效果图）：
 // 顶部三张小卡片 Data → Classify → Match factors（状态 + 按钮）；下面一张 Activities 卡片：
@@ -137,6 +138,7 @@ function ImportedFiles({
   deletingId: number | null
   onDelete: (f: ImportedFile) => void
 }) {
+  const canEdit = useCanEdit()
   const columns: TableColumnsType<ImportedFile> = [
     { title: 'File', dataIndex: 'filename', key: 'filename' },
     { title: 'Sheet', dataIndex: 'sheet', key: 'sheet' },
@@ -151,20 +153,21 @@ function ImportedFiles({
       title: '',
       key: 'actions',
       width: 90,
-      render: (_: unknown, f: ImportedFile) => (
-        // Popconfirm：先弹出确认，避免误点就删掉
-        <Popconfirm
-          title={`Delete this import of ${f.filename}?`}
-          description={`Its ${f.activities} activities will be removed.`}
-          okText="Yes, delete"
-          okButtonProps={{ danger: true }}
-          onConfirm={() => onDelete(f)}
-        >
-          <Button size="small" danger loading={deletingId === f.id} aria-label={`Delete ${f.filename}`}>
-            Delete
-          </Button>
-        </Popconfirm>
-      ),
+      // Popconfirm：先弹出确认，避免误点就删掉；审核人不能删，不显示这个按钮（10/31 登录）
+      render: (_: unknown, f: ImportedFile) =>
+        canEdit && (
+          <Popconfirm
+            title={`Delete this import of ${f.filename}?`}
+            description={`Its ${f.activities} activities will be removed.`}
+            okText="Yes, delete"
+            okButtonProps={{ danger: true }}
+            onConfirm={() => onDelete(f)}
+          >
+            <Button size="small" danger loading={deletingId === f.id} aria-label={`Delete ${f.filename}`}>
+              Delete
+            </Button>
+          </Popconfirm>
+        ),
     },
   ]
   return (
@@ -205,6 +208,7 @@ function DataCard({ status, onFiles }: { status: string; onFiles: () => void }) 
 
 export default function UploadPage({ datapoint, onImported, go }: Props) {
   // 页面上会变的东西都放在 state 里：选中的文件、预览结果、是否在加载、错误信息
+  const canEdit = useCanEdit() // 审核人不能导入（10/31 登录）
   const [file, setFile] = useState<File | null>(null)
   const [preview, setPreview] = useState<FilePreview | null>(null)
   const [guess, setGuess] = useState<ColumnGuessResult | null>(null) // 列映射的猜测（#7 ①）
@@ -376,7 +380,9 @@ export default function UploadPage({ datapoint, onImported, go }: Props) {
   // Files：上传 → 原样预览 → 导入（专家版式直接导入，认不出的表先确认列）→ 导入过的文件
   const filesPane = (
     <Space orientation="vertical" size="middle" style={{ width: '100%' }}>
+      {!canEdit && <Alert type="info" showIcon title={REVIEWER_CANNOT} />}
       <Upload.Dragger
+        disabled={!canEdit}
         accept=".xlsx,.csv"
         showUploadList={false}
         // 返回 false：不让 antd 自己上传，我们用 previewFile 自己发请求
@@ -471,9 +477,11 @@ export default function UploadPage({ datapoint, onImported, go }: Props) {
       actions={
         <>
           {datapoint && (
-            <Button icon={<Icon name="upload" size={17} />} onClick={() => setTab('files')}>
-              Import file
-            </Button>
+            <EditorOnly>
+              <Button icon={<Icon name="upload" size={17} />} onClick={() => setTab('files')}>
+                Import file
+              </Button>
+            </EditorOnly>
           )}
           <ContinueButton label="Continue to Review" onClick={() => go?.('review')} disabled={!datapoint} />
         </>

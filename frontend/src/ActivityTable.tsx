@@ -6,6 +6,7 @@ import Status from './Status'
 import { C } from './theme'
 import Icon from './Icon'
 import { FlowTypeBadge, Mono } from './ui'
+import { useCanEdit } from './user'
 
 // 导入后的活动清单（#7；10/23 照“舒适版”效果图）：Type / Activity / Stage / Category / Amount / Unit / Factor。
 // 阶段对应不上 Goal & Scope 的、单位认不出的、还没分类的，用琥珀色小字标出来，让研究员去处理。
@@ -106,6 +107,7 @@ interface Props {
 }
 
 export default function ActivityTable({ activities, categories, onCategoryChange, mappings }: Props) {
+  const canEdit = useCanEdit()
   const byActivity = new Map((mappings ?? []).map((m) => [m.activity_id, m]))
   const columns: TableColumnsType<Activity> = [
     {
@@ -154,6 +156,7 @@ export default function ActivityTable({ activities, categories, onCategoryChange
           <Select
             variant="filled"
             size="small"
+            disabled={!canEdit} // 审核人只能看分类，不能改（10/31 登录）
             aria-label={`Category of ${a.name}`}
             style={{ width: '100%', color: C.soft }}
             popupMatchSelectWidth={false}

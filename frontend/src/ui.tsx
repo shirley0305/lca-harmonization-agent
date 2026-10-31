@@ -1,6 +1,8 @@
-import { Button, Empty } from 'antd'
+import { cloneElement } from 'react'
+import { Button, Empty, Tooltip } from 'antd'
 import Icon, { type IconName } from './Icon'
 import { C, CARD, FONT_BODY, FONT_DISPLAY, FONT_MONO, NUM } from './theme'
+import { REVIEWER_CANNOT, useCanEdit } from './user'
 
 // 页面上反复用到的几个小组件（10/23 照“舒适版”效果图）：页头、白色卡片、类型小标签、图标方块、
 // 浅灰提示条、“Continue to …”主按钮。颜色和尺寸都取自 theme.ts。
@@ -303,4 +305,16 @@ export function StepCard({
 export const NO_STUDY_TEXT = 'Create a project and a datapoint in the side bar (open the study card at the top) to start.'
 export function NoStudy() {
   return <Empty style={{ margin: '64px 0' }} description={NO_STUDY_TEXT} />
+}
+
+// 只有研究员和管理员能用的按钮（导入、运行 Agent、保存 Goal & Scope、新建）：
+// 审核人看到的是灰掉的按钮，鼠标放上去说明原因（10/31 登录；后端也会拒绝，见 app/auth.py）
+export function EditorOnly({ children }: { children: React.ReactElement<{ disabled?: boolean }> }) {
+  const canEdit = useCanEdit()
+  if (canEdit) return children
+  return (
+    <Tooltip title={REVIEWER_CANNOT}>
+      <span style={{ display: 'inline-flex' }}>{cloneElement(children, { disabled: true })}</span>
+    </Tooltip>
+  )
 }

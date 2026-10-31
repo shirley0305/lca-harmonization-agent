@@ -327,6 +327,7 @@ def _decide(
     if action == "reopen":
         m.status = MappingStatus.SUGGESTED
         m.reviewed_at = None
+        m.reviewer_id = None
     else:
         if action == "choose":
             m.chosen_factor_id, m.no_suitable_factor = factor_id, False
@@ -338,6 +339,7 @@ def _decide(
         )
         m.changed_from_agent = m.chosen_factor_id != agent_first
         m.reviewed_at = datetime.now(UTC)
+        m.reviewer_id = session.info.get("user_id")  # 谁审核的（登录用户；app/auth.py）
         # 研究员做了决定：“没给出建议”的问题已解决，“只补缺的”重新运行不会再碰它
         session.execute(
             delete(QualityFlag).where(

@@ -63,6 +63,11 @@ backend/app/models.py           数据库表（目前 20 张：ER 图的 18 张 
 backend/app/api/projects.py     项目和 datapoint 接口（新建、列出）
 backend/app/api/goal_scope.py   ① Goal & Scope 接口（见下文“Goal & Scope”）
 backend/app/api/errors.py       统一错误格式 {code, message}
+backend/app/auth.py             登录（NFR-09）：密码哈希、登录 cookie、当前用户、角色检查（见下文“登录和用户”）
+backend/app/api/auth.py         登录、注册、忘记密码、退出、我是谁、改密码接口
+backend/app/mail.py             发重置密码邮件（没配 SMTP 时把链接打印在后端终端）
+backend/app/api/users.py        用户管理接口（只有管理员）
+backend/app/users.py            命令行：建第一个管理员、重置密码
 backend/app/factor_import.py    导入因子库（见下文“导入因子库”）
 backend/migrations/             数据库迁移脚本（Alembic）
 backend/tests/                  后端测试（pytest）
@@ -74,6 +79,13 @@ uv run pytest -v                                           # 跑全部后端测�
 uv run ruff check backend                                  # 代码规范检查（lint）
 uv run ruff format backend                                 # 自动整理代码格式
 uv run uvicorn app.main:app --reload --app-dir backend     # 启动后端（改代码自动重启）
+```
+
+第一次用（或刚从没有登录功能的版本升级）时，先更新数据库、建第一个管理员（会问姓名、邮箱、密码；密码不合格会说明原因并让你重输）。其他人可以在登录页自己注册：
+
+```bash
+uv run alembic upgrade head
+uv run python backend/app/users.py create-admin
 ```
 
 启动后在浏览器打开：
@@ -295,6 +307,31 @@ uv run scripts/evaluate_end_to_end.py --categories system   # 类别用系统的
 - 没有 Hotspot sheet 的专业服务 Matrix（活动清单版式、按人日分摊）和专家结果为 0 的文件跳过并写明原因
 - 测试（`backend/tests/test_end_to_end_check.py`）用现场生成的虚构小 Matrix 检查一致、因子值不同、符号写反三种情况
 
+### 登录和用户（NFR-09）
+
+除了健康检查和登录、注册、忘记密码这几个接口，所有接口都要先登录（没登录返回 401 `not_signed_in`）。
+
+- **账号**：第一个管理员用命令行建（见上）。其他人在登录页 **Create an account** 自己注册（姓名、邮箱、密码），新账号是 Researcher、注册完直接登录；不想让人自己注册时设环境变量 `ALLOW_SIGN_UP=0`（登录页就不显示这个入口）。管理员也可以在侧栏左下角的账号 → **Manage users** 里加人，系统生成 12 位临时密码，只显示一次；这样加的人第一次登录必须改掉（在改之前其他接口都返回 403 `password_change_required`）。注册时不验证邮箱（还没有邮件服务时做不到），以后配好邮件可以补
+- **角色**：Researcher（LCA 四步都能做）、Reviewer（看全部、审核因子、导出；不能导入、运行 Agent、改 Goal & Scope、新建项目——这些接口返回 403 `not_allowed`，页面上对应按钮灰掉）、Admin（研究员的全部 + 用户管理）
+- **登录状态**：登录成功后发一个签名的 token，放在 httpOnly cookie（`cradle_session`，页面 JS 读不到，SameSite=Lax）；不勾 Remember me 有效 8 小时、关浏览器就没了，勾了保留 7 天。改密码、被重置、被停用时旧 token 马上失效（token 里带 `session_version`）
+- **密码**：只存 Argon2 哈希；至少 8 位、字母和数字都要有；连续输错 5 次锁 15 分钟。忘记密码：登录页 **Forgot password?** 填邮箱 → 系统给这个邮箱发重置链接（30 分钟内有效、只能用一次；不管邮箱有没有账号页面都说一样的话，不让人试出谁有账号）→ 打开链接设新密码、直接登录。**没配邮件（本机开发）时链接打印在后端终端里**（`WARNING: Password reset link for …`），复制到浏览器打开即可；要真的发邮件，在 `.env` 里配 `SMTP_HOST`、`SMTP_PORT`、`SMTP_USER`、`SMTP_PASSWORD`、`MAIL_FROM`，并把 `APP_URL` 设成页面地址（默认 `http://localhost:5173`）。备用：管理员在用户管理页点 Reset password；管理员自己进不去时 `uv run python backend/app/users.py reset-password 邮箱`
+- **停用不删除**：停用的人不能登录，审计日志里的名字还在。审计日志从此记真实姓名（以前都是 researcher）；审核决定同时记 `ef_mapping.reviewer_id`
+- **签名密钥**：本机第一次运行自动生成 `data/session_secret`（不进 Git）；部署时设环境变量 `SESSION_SECRET`（长随机字符串），https 下再设 `COOKIE_SECURE=1`
+
+| 接口 | 做什么 |
+|---|---|
+| `POST /api/v1/auth/login` | `{email, password, remember}` → 用户信息 + cookie；错误：401 `wrong_credentials`、423 `account_locked`、403 `account_disabled` |
+| `GET /api/v1/auth/options` | `{allow_sign_up}`：登录页要不要显示注册入口 |
+| `POST /api/v1/auth/signup` | `{name, email, password}` → 新 Researcher + cookie；错误：409 `email_taken`、400 `weak_password`、403 `sign_up_closed` |
+| `POST /api/v1/auth/forgot` | `{email}` → 202（有没有这个账号都一样）；有账号就发重置链接 `APP_URL/?reset=token` |
+| `POST /api/v1/auth/reset/check` | `{token}` → `{email}`；过期或用过 → 400 `reset_link_invalid` |
+| `POST /api/v1/auth/reset` | `{token, new_password}` → 设新密码 + cookie；其他浏览器里的登录失效 |
+| `POST /api/v1/auth/logout` | 删 cookie |
+| `GET /api/v1/auth/me` | 当前用户（姓名、邮箱、角色、是否要先改密码） |
+| `POST /api/v1/auth/password` | `{current_password, new_password}`；其他浏览器里的登录失效 |
+| `GET /api/v1/users`、`POST /api/v1/users` | 管理员：列出、添加（返回临时密码） |
+| `PATCH /api/v1/users/{id}`、`POST /api/v1/users/{id}/reset-password` | 管理员：改角色 / 停用 / 启用、重置密码（不能停用自己或取消自己的管理员） |
+
 ### 数据库
 
 开发阶段用 SQLite（一个文件 `data/app.db`，不用安装数据库服务）；部署时设置环境变量 `DATABASE_URL` 换成 PostgreSQL，代码不用改。
@@ -310,7 +347,12 @@ uv run alembic downgrade -1                                  # 撤销最近一�
 需要：Node 24 LTS。以下命令都在 `frontend/` 里运行。
 
 ```
-frontend/src/App.tsx            页面框架：左侧白色侧栏（logo、研究卡片（上层 All studies、下层当前研究）、Overview、LCA 四步（完成打勾、Review 显示待审数）、Library、Guide）+ 顶栏（用户头像）；后端连不上时显示提示
+frontend/src/App.tsx            页面框架：左侧白色侧栏（logo、研究卡片（上层 All studies、下层当前研究）、Overview、LCA 四步（完成打勾、Review 显示待审数）、Library、Guide、左下角账号）+ 右边各页（没有顶栏）；后端连不上时显示提示
+frontend/src/AuthGate.tsx       登录门卫：没登录显示登录页（可切换注册、忘记密码）、打开重置链接设新密码、临时密码先改、登录过期回登录页
+frontend/src/AuthPages.tsx      登录、注册、忘记密码、重置链接、第一次登录改密码的页面
+frontend/src/AccountMenu.tsx    侧栏左下角的账号：头像、姓名、角色；点开往上弹出 Manage users（管理员）、改密码、退出
+frontend/src/UsersPage.tsx      用户管理页（管理员）：添加、改名字（名字后的铅笔）、改角色、停用、重置密码
+frontend/src/user.ts            当前用户（UserContext、useCanEdit）和密码规则
 frontend/src/OverviewPage.tsx   研究总览：下一步该做什么、四步各自的状态、影响主要来自哪里、最近操作
 frontend/src/RecentActivity.tsx 最近操作（导入、Agent 运行、审核决定；Overview 卡片、View all 抽屉共用）
 frontend/src/FactorsPage.tsx    Library → Emission factors：搜索因子库
@@ -344,7 +386,7 @@ npm run lint         # 代码规范检查（oxlint）
 npm run build        # 类型检查 + 打包成 dist/（上线用）
 ```
 
-本地同时运行前后端：一个 Terminal 窗口启动后端（见上一节），另一个窗口在 `frontend/` 里 `npm run dev`，然后打开 http://localhost:5173/ ；后端连不上时页面顶部会显示红色提示，没有提示就表示已连通。
+本地同时运行前后端：一个 Terminal 窗口启动后端（见上一节），另一个窗口在 `frontend/` 里 `npm run dev`，然后打开 http://localhost:5173/ ，用自己的账号登录（第一次先建管理员，见上文“登录和用户”）；后端连不上时登录会提示 “Backend not reachable.”。
 
 ## 用 Docker 一键运行（Issue #4）
 
@@ -354,7 +396,7 @@ npm run build        # 类型检查 + 打包成 dist/（上线用）
 docker compose up --build        # 构建并启动：数据库（PostgreSQL）+ 后端 + 前端
 ```
 
-浏览器打开 http://localhost:8080 ，页面打开且没有“Backend not reachable”提示即成功。`Ctrl + C` 停止；`docker compose down` 删除容器（数据还在 Docker 卷里），`docker compose down --volumes` 连数据库一起删。
+浏览器打开 http://localhost:8080 ，看到登录页即成功。第一次要先建管理员：`docker compose exec backend python backend/app/users.py create-admin`。`Ctrl + C` 停止；`docker compose down` 删除容器（数据还在 Docker 卷里），`docker compose down --volumes` 连数据库一起删。
 
 ```
 docker-compose.yml        三个服务：db（postgres:17）、backend、frontend；数据库健康后才启动后端

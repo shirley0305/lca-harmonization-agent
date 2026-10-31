@@ -25,6 +25,7 @@ TESTS = Path(__file__).resolve().parent
 # 必须在导入 app 之前设好：app.db 在导入时读取 DATABASE_URL
 DB_FILE = Path(tempfile.mkdtemp(prefix="cradle-e2e-")) / "e2e.db"
 os.environ["DATABASE_URL"] = f"sqlite:///{DB_FILE}"
+os.environ.setdefault("SESSION_SECRET", "e2e-only-secret")  # 不在 data/ 里生成密钥文件
 sys.path.insert(0, str(TESTS.parent))
 
 import uvicorn
@@ -33,11 +34,16 @@ from sqlalchemy.orm import Session
 from app.agent.llm import FakeLLM
 from app.agent.match import EXPAND_PROMPT
 from app.api.runs import get_llm_factory
+from app.auth import hash_password
 from app.db import Base, make_engine
 from app.factor_import import import_factors
 from app.main import app
+from app.models import AppUser, UserRole
 
 SAMPLES = TESTS / "data"
+
+# 端到端测试登录用的账号（只在这个临时数据库里；见 frontend/e2e/workflow.spec.ts）
+E2E_EMAIL, E2E_PASSWORD = "e2e@example.com", "e2e-pass-1"
 
 
 def _tier1(name: str) -> str:
@@ -96,6 +102,14 @@ def prepare() -> None:
             factors_csv=SAMPLES / "factors_sample.csv",
             categories_csv=SAMPLES / "impact_categories_sample.csv",
             impacts_csv=SAMPLES / "factor_impacts_sample.csv",
+        )
+        s.add(
+            AppUser(
+                name="E2E Admin",
+                email=E2E_EMAIL,
+                role=UserRole.ADMIN,
+                password_hash=hash_password(E2E_PASSWORD),
+            )
         )
         s.commit()
     engine.dispose()

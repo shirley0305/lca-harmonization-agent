@@ -88,3 +88,24 @@ def test_factor_migration_keeps_existing_data(tmp_path):
         ).scalar_one()
     assert restored == 0.41  # 降级后 GWP 值搬回原来的列
     engine.dispose()
+
+
+def test_user_sign_in_migration_allows_the_admin_role(tmp_path):
+    """10/31 加登录：角色多了 admin；降级时 admin 改回 researcher（旧的检查约束不认识 admin）。"""
+    url = f"sqlite:///{tmp_path / 'test.db'}"
+    config = _alembic_config(url)
+    command.upgrade(config, "head")
+    engine = make_engine(url)
+    with engine.begin() as connection:
+        connection.execute(
+            text(
+                "INSERT INTO app_user (name, email, role) VALUES ('A', 'a@x.com', 'admin')"
+            )
+        )
+    command.downgrade(config, "b2d4f6a8c0e1")
+    with engine.connect() as connection:
+        assert (
+            connection.execute(text("SELECT role FROM app_user")).scalar()
+            == "researcher"
+        )
+    engine.dispose()

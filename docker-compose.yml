@@ -25,6 +25,16 @@ services:
       dockerfile: backend/Dockerfile
     environment:
       DATABASE_URL: postgresql+psycopg://lca:lca@db:5432/lca   # db = 上面数据库服务的名字
+      # 登录 token 的签名密钥：部署时一定要设成长随机字符串（不设的话容器里自动生成，重建容器后要重新登录）
+      SESSION_SECRET: ${SESSION_SECRET:-}
+      # 重置密码邮件里的链接指向这里（前端在 8080 端口）；要真的发邮件，在 .env 里填 SMTP_*（见 .env.example），这里转给容器
+      APP_URL: ${APP_URL:-http://localhost:8080}
+      ALLOW_SIGN_UP: ${ALLOW_SIGN_UP:-1}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      MAIL_FROM: ${MAIL_FROM:-}
     depends_on:
       db:
         condition: service_healthy   # 等数据库健康了再启动后端

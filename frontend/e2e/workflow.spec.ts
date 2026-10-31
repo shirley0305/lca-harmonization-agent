@@ -1,7 +1,7 @@
 import { fileURLToPath } from 'node:url'
 import { expect, test } from '@playwright/test'
 
-// 一个研究从头到尾：新建 → ① Goal & Scope → ② 导入演示文件、分类、匹配因子 → ③ 审核 → ④ 结果、数据质量、导出。
+// 一个研究从头到尾：登录 → 新建 → ① Goal & Scope → ② 导入演示文件、分类、匹配因子 → ③ 审核 → ④ 结果、数据质量、导出。
 // 数量是演示文件（data/demo，数字虚构）的；因子来自样例库，分类和匹配来自假 LLM（见 backend/tests/e2e_server.py）。
 const DEMO = fileURLToPath(new URL('../../data/demo/demo_security_services.xlsx', import.meta.url))
 
@@ -14,6 +14,13 @@ test('a study goes through all four steps in the browser', async ({ page }) => {
   })
   page.on('pageerror', (e) => consoleErrors.push(e.message))
   await page.goto('/')
+
+  // ---- 登录（NFR-09）：没登录只看到登录页；账号是 e2e_server.py 在临时数据库里建的管理员 ----
+  await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible()
+  await page.getByLabel('Email').fill('e2e@example.com')
+  await page.getByLabel('Password').fill('e2e-pass-1')
+  await page.getByRole('button', { name: 'Sign in' }).click()
+  await expect(page.getByRole('button', { name: 'Account menu' })).toBeVisible()
 
   // ---- 还没有研究：Inventory 只提示先建研究，不给导入入口 ----
   await page.getByText('Inventory', { exact: true }).first().click()
@@ -81,6 +88,15 @@ test('a study goes through all four steps in the browser', async ({ page }) => {
   const download = page.waitForEvent('download')
   await page.getByRole('button', { name: 'Export anyway' }).click() // 还有没审核的行：确认后照样导出
   expect((await download).suggestedFilename()).toMatch(/\.xlsx$/)
+
+  // ---- 管理员：头像菜单 → Manage users；最后退出，回到登录页 ----
+  await page.getByRole('button', { name: 'Account menu' }).click()
+  await page.getByRole('menuitem', { name: 'Manage users' }).click()
+  await expect(page.getByRole('heading', { name: 'Users' })).toBeVisible()
+  await expect(page.getByRole('cell', { name: /e2e@example.com/ })).toBeVisible()
+  await page.getByRole('button', { name: 'Account menu' }).click()
+  await page.getByRole('menuitem', { name: 'Sign out' }).click()
+  await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible()
 
   expect(consoleErrors).toEqual([])
 })

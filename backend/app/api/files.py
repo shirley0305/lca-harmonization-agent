@@ -7,12 +7,13 @@
 保存到某个 datapoint（POST /datapoints/{id}/files）等 datapoint 接口做好后再加。
 """
 
-from fastapi import APIRouter, UploadFile
+from fastapi import APIRouter, Depends, UploadFile
 from pydantic import BaseModel
 
 from app.agent.llm import LLMError
 from app.api.errors import api_error
 from app.api.runs import LLMFactoryDep
+from app.auth import require_editor
 from app.column_mapping import ROLE_LABELS, guess_columns
 from app.file_preview import FilePreview, FilePreviewError, preview_file, read_rows
 from app.matrix_extract import MatrixExtractError, extract_matrix
@@ -23,7 +24,9 @@ router = APIRouter(prefix="/api/v1/files", tags=["files"])
 MAX_UPLOAD_BYTES = 50 * 1024 * 1024
 
 
-@router.post("/preview", response_model=FilePreview)
+@router.post(
+    "/preview", response_model=FilePreview, dependencies=[Depends(require_editor)]
+)
 def preview_upload(file: UploadFile, sheet: str | None = None):
     """上传一个 .xlsx / .csv，返回前 50 行的原样预览。
 
@@ -75,7 +78,9 @@ def _read_upload(file: UploadFile):
     return data, None
 
 
-@router.post("/columns", response_model=ColumnGuessOut)
+@router.post(
+    "/columns", response_model=ColumnGuessOut, dependencies=[Depends(require_editor)]
+)
 def guess_upload_columns(
     file: UploadFile,
     llm_factory: LLMFactoryDep,

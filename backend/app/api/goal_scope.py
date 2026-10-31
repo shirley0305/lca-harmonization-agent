@@ -11,12 +11,13 @@
   PUT 不带 allocations = 保持原样（旧页面不受影响）；带了 = 按列表设置，没列到的阶段清除分摊
 """
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from app.api.errors import api_error
+from app.auth import require_editor
 from app.db import SessionDep
 from app.inventory_import import relink_unassigned
 from app.models import (
@@ -211,7 +212,11 @@ def get_goal_scope(datapoint_id: int, session: SessionDep):
     return to_out(session, dp)
 
 
-@router.put("/datapoints/{datapoint_id}/goal-scope", response_model=GoalScopeOut)
+@router.put(
+    "/datapoints/{datapoint_id}/goal-scope",
+    response_model=GoalScopeOut,
+    dependencies=[Depends(require_editor)],
+)
 def put_goal_scope(datapoint_id: int, body: GoalScopeIn, session: SessionDep):
     dp = session.get(Datapoint, datapoint_id)
     if dp is None:

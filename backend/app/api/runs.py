@@ -22,6 +22,7 @@ from app.agent.runner import active_run, execute_run
 from app.api.errors import api_error
 from app.api.types import UtcDatetime
 from app.audit import record
+from app.auth import require_editor
 from app.db import SessionDep, SessionLocal
 from app.models import Activity, AgentRun, Datapoint, QualityFlag, RunStatus
 
@@ -80,7 +81,12 @@ def run_out(run: AgentRun) -> RunOut:
     )
 
 
-@router.post("/datapoints/{datapoint_id}/runs", response_model=RunOut, status_code=202)
+@router.post(
+    "/datapoints/{datapoint_id}/runs",
+    response_model=RunOut,
+    status_code=202,
+    dependencies=[Depends(require_editor)],
+)
 def start_run(
     datapoint_id: int,
     body: RunIn,
@@ -147,7 +153,11 @@ class CategoryIn(BaseModel):
     category: str | None  # None = 清空
 
 
-@router.patch("/activities/{activity_id}", response_model=dict)
+@router.patch(
+    "/activities/{activity_id}",
+    response_model=dict,
+    dependencies=[Depends(require_editor)],
+)
 def set_category(activity_id: int, body: CategoryIn, session: SessionDep):
     """研究员手动改类别：只能选清单里的；改了就把“分不出来”的标记去掉。"""
     activity = session.get(Activity, activity_id)

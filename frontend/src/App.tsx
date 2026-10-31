@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Alert, ConfigProvider, Drawer, Layout, Tooltip } from 'antd'
+import { Alert, ConfigProvider, Drawer, Layout } from 'antd'
 import { fetchHealth, getDashboard, type DashboardRow, type Datapoint, type HealthStatus } from './api'
 import CradleLogo from './CradleLogo'
 import DashboardPage from './DashboardPage'
@@ -16,12 +16,15 @@ import UploadPage from './UploadPage'
 import type { Page } from './pages'
 import { antdTheme, C, CARD } from './theme'
 import { Card, ContinueButton, NoStudy, PageHeader } from './ui'
+import AccountMenu from './AccountMenu'
+import UsersPage from './UsersPage'
+import { useUser } from './user'
 
 const { Sider, Content } = Layout
 
 // 页面框架（系统名 CRADLE；10/23 照“舒适版”效果图）：
 // 左边白色侧栏——研究卡片（上层 All studies、下层当前研究，点开切换）、Overview、LCA 四步（带图标；完成打勾、Review 显示待审数）、Library（因子库）、Guide；
-// 右边浅灰绿底——顶栏（只有用户头像），下面是各页（页头和内容由各页自己画）。
+// 右边浅灰绿底——各页（页头和内容由各页自己画）。10/31 起没有顶栏：账号在侧栏左下角（AccountMenu）。
 
 const TITLES: Record<Page, string> = {
   overview: 'Overview',
@@ -31,6 +34,7 @@ const TITLES: Record<Page, string> = {
   results: 'Results',
   factors: 'Emission factors',
   studies: 'All studies',
+  users: 'Users',
 }
 
 const STEPS: { page: Page; icon: IconName }[] = [
@@ -39,9 +43,6 @@ const STEPS: { page: Page; icon: IconName }[] = [
   { page: 'review', icon: 'review' },
   { page: 'results', icon: 'results' },
 ]
-
-// 登录在部署前才做（00 决定表）；先显示本机用户的缩写
-const USER_INITIALS = 'SW'
 
 // 侧栏每一步是否做完（打勾），数字和 Dashboard 同一来源（GET /dashboard）
 function stepDone(page: Page, row: DashboardRow | undefined): boolean {
@@ -227,6 +228,7 @@ const OVERVIEW_SUBTITLE = 'Where the study stands: the next step, the four LCA s
 
 function App() {
   // state：当前页面、选中的 datapoint、后端状态……state 一变，界面自动重新显示
+  const { user } = useUser()
   const [page, setPage] = useState<Page>('overview')
   // Dashboard 点 Open：让 StudyBar 选中那个 datapoint（再切到它的下一步，见 openFromDashboard）
   const [openRequest, setOpenRequest] = useState<{ projectId: number; datapointId: number; key: number } | null>(
@@ -331,34 +333,16 @@ function App() {
             <NavItem icon="book" title="Emission factors" active={page === 'factors'} onClick={() => go('factors')} />
             <div style={{ flex: 1, minHeight: 24 }} />
             <NavItem icon="help" title="Guide" active={guideOpen} onClick={() => setGuideOpen(true)} />
+            {/* 10/31：账号放侧栏左下角（姓名、角色；点开：Manage users（管理员）、改密码、退出） */}
+            <div style={{ height: 1, background: C.line, margin: '10px 4px' }} />
+            <AccountMenu onManageUsers={() => go('users')} />
           </div>
         </Sider>
         {/* 左右留白随窗口变化（24–56 px）；内容区最宽 1440，在侧栏右边居中，全屏时左右留白一样（10/30） */}
         <Content style={{ padding: '0 clamp(24px, 3.2vw, 56px) 48px', flex: 1, minWidth: 0 }}>
           <div style={{ maxWidth: 1440, margin: '0 auto' }}>
-            {/* 顶栏：只有用户头像（10/28 去掉面包屑；10/31 去掉搜索和最近操作两个按钮——和侧栏 Emission factors、Overview 的 Recent activity 重复） */}
-            <div style={{ height: 66, display: 'flex', alignItems: 'center', gap: 6 }}>
-              <div style={{ flex: 1 }} />
-              <Tooltip title="Local user — sign-in comes with the deployment">
-                <span
-                  aria-label="User"
-                  style={{
-                    width: 36,
-                    height: 36,
-                    borderRadius: '50%',
-                    background: C.pine,
-                    color: '#fff',
-                    fontSize: 12.5,
-                    fontWeight: 600,
-                    display: 'grid',
-                    placeItems: 'center',
-                    marginLeft: 6,
-                  }}
-                >
-                  {USER_INITIALS}
-                </span>
-              </Tooltip>
-            </div>
+            {/* 10/31：账号挪到侧栏左下角，顶栏去掉（以前只剩一个头像，右上角空）；留一点上边距，页面标题和 logo 差不多齐 */}
+            <div style={{ height: 28 }} />
 
             {health === 'error' && (
               <Alert
@@ -409,6 +393,7 @@ function App() {
             )}
             {page === 'results' && <ResultsPage key={dpKey} datapoint={datapoint} onOpenFlow={openFlow} go={go} />}
             {page === 'factors' && <FactorsPage />}
+            {page === 'users' && user.role === 'admin' && <UsersPage />}
             {page === 'studies' && (
               <>
                 <PageHeader

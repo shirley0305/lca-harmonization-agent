@@ -10,12 +10,13 @@ import json
 from datetime import UTC, datetime
 from typing import Annotated
 
-from fastapi import APIRouter, Form, UploadFile
+from fastapi import APIRouter, Depends, Form, UploadFile
 from pydantic import BaseModel
 from sqlalchemy import select
 
 from app.api import files
 from app.api.errors import api_error
+from app.auth import require_editor
 from app.column_mapping import extract_mapped
 from app.db import SessionDep
 from app.file_preview import FilePreviewError, read_rows
@@ -89,7 +90,10 @@ def not_found(datapoint_id: int):
 
 
 @router.post(
-    "/datapoints/{datapoint_id}/files", response_model=ImportResult, status_code=201
+    "/datapoints/{datapoint_id}/files",
+    response_model=ImportResult,
+    status_code=201,
+    dependencies=[Depends(require_editor)],
 )
 def upload_and_import(
     datapoint_id: int,
@@ -181,7 +185,9 @@ def list_imported_files(datapoint_id: int, session: SessionDep):
 
 
 @router.delete(
-    "/datapoints/{datapoint_id}/files/{file_id}", response_model=DeletedImport
+    "/datapoints/{datapoint_id}/files/{file_id}",
+    response_model=DeletedImport,
+    dependencies=[Depends(require_editor)],
 )
 def delete_imported_file(datapoint_id: int, file_id: int, session: SessionDep):
     """删掉一次导入：这个文件带进来的活动、过程链和没人用的过程。已审核过的拒绝（409）。"""
