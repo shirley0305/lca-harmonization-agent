@@ -796,3 +796,42 @@ export const setDataQuality = (
     method: 'PUT',
     body: JSON.stringify(changes),
   })
+
+// ---- 自动发现的数据问题（FR-16）：符号写反、单位和名字对不上、重复… 研究员可以确认“没问题” ----
+
+export type DataCheckType =
+  | 'sign'
+  | 'draft_row'
+  | 'estimated_quantity'
+  | 'unknown_unit'
+  | 'name_unit'
+  | 'duplicate'
+  | 'factor_kind'
+
+export interface DataIssue {
+  activity_id: number
+  activity: string
+  stage: string | null
+  process: string | null
+  source_row: number | null // 原文件里的行号
+  type: DataCheckType
+  title: string // 短标题
+  message: string // 原因
+  dismissed: boolean
+}
+
+export interface DataChecks {
+  open: number
+  dismissed: number
+  issues: DataIssue[]
+}
+
+export const getDataChecks = (datapointId: number) =>
+  requestJson<DataChecks>(`/api/v1/datapoints/${datapointId}/data-checks`)
+
+// dismissed = true 时必须写一句说明；false 是撤销确认
+export const dismissDataCheck = (activityId: number, type: DataCheckType, dismissed: boolean, note?: string) =>
+  requestJson<DataChecks>(`/api/v1/activities/${activityId}/data-checks/${type}`, {
+    method: 'PUT',
+    body: JSON.stringify({ dismissed, note }),
+  })

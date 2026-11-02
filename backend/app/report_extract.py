@@ -36,6 +36,7 @@ from defusedxml.ElementTree import ParseError, fromstring
 
 from app.matrix_extract import (
     ExtractedFlow,
+    Issue,
     MatrixExtractError,
     MatrixExtraction,
     StageLink,
@@ -240,8 +241,11 @@ def extract_report(data: bytes) -> MatrixExtraction:
                 result.empty_rows.append(n)
                 result.warnings.append(f"{where}: {q.warning}, skipped.")
                 continue
-            if q.warning:
+            if q.warning:  # 取了中间值或上限：数量是估的，挂到这条活动上（FR-16）
                 result.warnings.append(f"{where}: {q.warning}.")
+                result.issues.append(
+                    Issue(n, "estimated_quantity", f"{label}: {q.warning}.", process)
+                )
             if not unit:
                 result.warnings.append(f"{where}: no unit given.")
             full_name = f"{name} ({q.note})" if q.note else name

@@ -18,6 +18,7 @@ import type { TableColumnsType } from 'antd'
 import {
   ApiError,
   deleteImport,
+  getDataChecks,
   guessColumns,
   importMatrix,
   listActivities,
@@ -29,6 +30,8 @@ import {
   type Activity,
   type ColumnGuessResult,
   type ColumnMapping,
+  type DataChecks,
+  type DataIssue,
   type Datapoint,
   type FilePreview,
   type ImportedFile,
@@ -39,17 +42,18 @@ import {
 import ActivityTable from './ActivityTable'
 import AgentRunPanel from './AgentRunPanel'
 import ColumnMappingCard from './ColumnMappingCard'
+import DataChecksPanel from './DataChecksPanel'
 import ProcessMapView from './ProcessMapView'
 import { columnLetter, formatCell } from './format'
 import Icon from './Icon'
 import type { Go } from './pages'
 import { C } from './theme'
-import { Card, ContinueButton, EditorOnly, NoStudy, PageHeader, StepCard } from './ui'
+import { ArrowLink, CalmNote, Card, ContinueButton, EditorOnly, NoStudy, PageHeader, StepCard } from './ui'
 import { REVIEWER_CANNOT, useCanEdit } from './user'
 
 // 第 2 步 Inventory（Detailed Design 第 4 节 Page 1；10/23 照“舒适版”效果图）：
 // 顶部三张小卡片 Data → Classify → Match factors（状态 + 按钮）；下面一张 Activities 卡片：
-// Table / Process map 切换、搜索和筛选、活动表。Files（#6 原样预览 → #7 导入、导入过的文件）
+// Table / Process map / Data checks（FR-16，自动发现的数据问题）切换、搜索和筛选、活动表。Files（#6 原样预览 → #7 导入、导入过的文件）
 // 从 Data 卡片的 Files 按钮或页头的 Import file 进入。
 
 function buildColumns(nCols: number): TableColumnsType<PreviewRow> {
@@ -198,8 +202,9 @@ function withoutSuggestion(activities: Activity[], mappings: Mapping[]) {
 }
 
 // 一条活动要不要研究员看一眼：没分类、没有因子建议、单位认不出、阶段对不上 Goal & Scope
-function needsAttention(a: Activity, m: Mapping | undefined) {
+function needsAttention(a: Activity, m: Mapping | undefined, issues?: Map<number, DataIssue[]>) {
   return (
+    issues?.has(a.id) === true || // 还没处理的数据问题（FR-16）
     a.category === null ||
     !m ||
     m.no_suggestion ||
@@ -230,7 +235,9 @@ export default function UploadPage({ datapoint, onImported, go }: Props) {
   const [categories, setCategories] = useState<string[]>([])
   const [mappings, setMappings] = useState<Mapping[]>([])
   // 下面卡片显示什么：活动表 / Process map / 文件；第一次读到活动时决定（有活动 → 表，没有 → 文件）
-  const [tab, setTab] = useState<'activities' | 'map' | 'files'>('files')
+  const [tab, setTab] = useState<'activities' | 'map' | 'checks' | 'files'>('files')
+  // 自动发现的数据问题（FR-16）：读不到（旧后端）就不显示 Data checks
+  const [checks, setChecks] = useState<DataChecks | null>(null)
   const tabChosen = useRef(false)
   // 活动清单的筛选：搜索名字、阶段、只看要处理的
   const [search, setSearch] = useState('')
@@ -264,13 +271,21 @@ export default function UploadPage({ datapoint, onImported, go }: Props) {
   }
 
   // 因子匹配的结果（#8）单独读：读不到（比如还没匹配过）不影响活动清单
+  const loadChecks = (id: number) =>
+    getDataChecks(id)
+      .then(setChecks)
+      .catch(() => setChecks(null))
+
   const loadMappings = (id: number) =>
     listMappings(id)
       .then(setMappings)
       .catch(() => setMappings([]))
 
   useEffect(() => {
-    if (datapointId !== undefined) loadMappings(datapointId)
+    if (datapointId !== undefined) {
+      loadMappings(datapointId)
+      loadChecks(datapointId)
+    }
   }, [datapointId])
 
   // 打开页面 / 换 datapoint 时，读出已经导入的文件和活动
@@ -297,7 +312,7 @@ export default function UploadPage({ datapoint, onImported, go }: Props) {
     const [f, a] = await Promise.all([listImportedFiles(id), listActivities(id)])
     setFiles(f)
     setActivities(a)
-    await loadMappings(id)
+    await Promise.all([loadMappings(id), loadChecks(id)])
   }
 
   async function removeImport(f: ImportedFile) {
@@ -374,14 +389,22 @@ export default function UploadPage({ datapoint, onImported, go }: Props) {
   const byActivity = useMemo(() => new Map(mappings.map((m) => [m.activity_id, m])), [mappings])
   const unclassified = activities.filter((a) => a.category === null).length
   const unmatched = withoutSuggestion(activities, mappings)
-  const attention = activities.filter((a) => needsAttention(a, byActivity.get(a.id))).length
+  // 每条活动还没处理的数据问题（FR-16）
+  const openIssues = useMemo(() => {
+    const out = new Map<number, DataIssue[]>()
+    for (const i of checks?.issues ?? []) if (!i.dismissed) out.set(i.activity_id, [...(out.get(i.activity_id) ?? []), i])
+    return out
+  }, [checks])
+  // 有过问题（没处理的或确认过的）才显示 Data checks 视图；一条都没有就不占位置
+  const showChecks = checks !== null && checks.open + checks.dismissed > 0
+  const attention = activities.filter((a) => needsAttention(a, byActivity.get(a.id), openIssues)).length
   const stages = [...new Set(activities.map((a) => a.stage).filter((x): x is string => x !== null))]
   const query = search.trim().toLowerCase()
   const shown = activities.filter(
     (a) =>
       (!query || a.name.toLowerCase().includes(query)) &&
       (stageFilter === null || a.stage === stageFilter) &&
-      (show === 'all' || needsAttention(a, byActivity.get(a.id))),
+      (show === 'all' || needsAttention(a, byActivity.get(a.id), openIssues)),
   )
 
   // Files：上传 → 原样预览 → 导入（专家版式直接导入，认不出的表先确认列）→ 导入过的文件
@@ -520,6 +543,16 @@ export default function UploadPage({ datapoint, onImported, go }: Props) {
       </Empty>
     ) : (
       <Space orientation="vertical" size="middle" style={{ width: '100%' }}>
+        {checks !== null && checks.open > 0 && (
+          <CalmNote>
+            <Space wrap size={12}>
+              <span>
+                {checks.open} possible data problem{checks.open === 1 ? '' : 's'} found in the imported data.
+              </span>
+              <ArrowLink onClick={() => setTab('checks')}>Review data checks</ArrowLink>
+            </Space>
+          </CalmNote>
+        )}
         <Space wrap>
           <Input
             allowClear
@@ -563,6 +596,7 @@ export default function UploadPage({ datapoint, onImported, go }: Props) {
           activities={shown}
           categories={categories.length > 0 ? categories : undefined}
           mappings={mappings}
+          issues={openIssues}
           onCategoryChange={changeCategory}
         />
       </Space>
@@ -618,10 +652,11 @@ export default function UploadPage({ datapoint, onImported, go }: Props) {
             <Segmented
               aria-label="View"
               value={tab}
-              onChange={(v) => setTab(v as 'activities' | 'map')}
+              onChange={(v) => setTab(v as 'activities' | 'map' | 'checks')}
               options={[
                 { value: 'activities', label: 'Table' },
                 { value: 'map', label: 'Process map', disabled: n === 0 },
+                ...(showChecks ? [{ value: 'checks', label: `Data checks · ${checks.open}` }] : []),
               ]}
             />
           }
@@ -631,7 +666,13 @@ export default function UploadPage({ datapoint, onImported, go }: Props) {
               <ImportSummary result={result} onClose={() => setResult(null)} />
             </div>
           )}
-          {tab === 'map' ? <ProcessMapView datapointId={datapoint.id} /> : activitiesPane}
+          {tab === 'map' ? (
+            <ProcessMapView datapointId={datapoint.id} />
+          ) : tab === 'checks' && showChecks ? (
+            <DataChecksPanel checks={checks} onChanged={setChecks} />
+          ) : (
+            activitiesPane
+          )}
         </Card>
       )}
     </div>
