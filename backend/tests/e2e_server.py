@@ -12,6 +12,9 @@
   其余 Materials and equipment；commute → Employee Commute，其余 Service related；需要时 flow_type = input
 - 查询扩展：活动名本身
 - 排序：检索到候选就把前两个按顺序给出（第 1 个置信度 0.95，会被“一键接受 ≥ 90%”接受）；没有候选 → 没有合适因子
+
+“忘记密码”的邮件（Week 9，frontend/e2e/account.spec.ts）：不真的发邮件，把重置链接记在 OUTBOX 里，
+测试用 GET /api/v1/e2e/outbox?email=… 读出最近一条。这个接口**只在这个测试服务器里**有，正式的后端没有。
 """
 
 import json
@@ -33,6 +36,7 @@ from sqlalchemy.orm import Session
 
 from app.agent.llm import FakeLLM
 from app.agent.match import EXPAND_PROMPT
+from app.api import auth as auth_api
 from app.api.runs import get_llm_factory
 from app.auth import hash_password
 from app.db import Base, make_engine
@@ -93,6 +97,20 @@ def answer(system: str, user: str) -> dict:
     }
 
 
+# ---- “发出去的邮件”：只记下来，给测试读 ----
+OUTBOX: list[dict[str, str]] = []
+
+
+def keep_reset_link(to: str, name: str, link: str) -> None:
+    OUTBOX.append({"to": to, "name": name, "link": link})
+
+
+def last_reset_link(email: str) -> dict[str, str | None]:
+    """测试专用：这个邮箱最近收到的重置链接（没有 → link 为空）。"""
+    sent = [m for m in OUTBOX if m["to"].lower() == email.lower()]
+    return {"link": sent[-1]["link"] if sent else None}
+
+
 def prepare() -> None:
     engine = make_engine(os.environ["DATABASE_URL"])
     Base.metadata.create_all(engine)
@@ -118,4 +136,6 @@ def prepare() -> None:
 if __name__ == "__main__":
     prepare()
     app.dependency_overrides[get_llm_factory] = lambda: lambda: FakeLLM(answer)
+    auth_api.send_reset_link = keep_reset_link  # 接口里用的是导入进来的名字，换这个
+    app.add_api_route("/api/v1/e2e/outbox", last_reset_link, methods=["GET"])
     uvicorn.run(app, host="127.0.0.1", port=int(os.getenv("E2E_API_PORT", "8000")))
