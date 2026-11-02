@@ -5,6 +5,7 @@
     sign                输入 / 输出的符号写反（矩阵的阶段列、flow 自己的 I/O 列；计算表的负数）
     draft_row           名字以括号开头，像专家的草稿备注
     estimated_quantity  Word 报告里写成范围或上限，取了中间值 / 上限
+    broken_formula      计算表里这个数量的公式坏了（如 #REF!），只能用 Excel 上次存的值（第 6 项）
 - 随时现算的（这里）：每次打开都按当前数据算，研究员改了单位、换了因子，提示跟着变
     unknown_unit        单位空着，或认不出
     name_unit           活动名和单位对不上：名字是用电，单位却不是能量；名字是用水，单位却不是体积 / 质量
@@ -34,12 +35,18 @@ CHECKS: dict[str, str] = {
     "sign": "Sign reversed in the file",
     "draft_row": "Looks like a draft note",
     "estimated_quantity": "Quantity estimated from a range",
+    "broken_formula": "Formula broken in the file",
     "unknown_unit": "Unit missing or not recognised",
     "name_unit": "Name and unit do not match",
     "duplicate": "Listed twice in the same process",
     "factor_kind": "Energy amount with a non-energy factor",
 }
-STORED = {"sign", "draft_row", "estimated_quantity"}  # 导入时存的；其余现算
+STORED = {
+    "sign",
+    "draft_row",
+    "estimated_quantity",
+    "broken_formula",
+}  # 导入时存的；其余现算
 
 ENERGY_UNITS = {"kWh", "MJ"}  # 标准单位（app/units.py 已把 Wh、MWh、kJ… 换成这两个）
 WATER_UNITS = {"m3", "l", "kg", "metric ton"}

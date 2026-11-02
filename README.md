@@ -322,6 +322,21 @@ LCA 第 ④ 步，结果页 Analysis 卡片的 Hotspots、Contributors 和 Compl
 - 11/2 用户看后调整：问题直接显示在活动表里（活动名下面阶段后面琥珀色小字 = 问题的短标题，几条写 “N data issues”，悬停看原因）；“Needs attention” 筛选也算上没处理的数据问题；一条问题都没有时不显示 Data checks 视图
 - 迁移 `e6a8c0d2f4b5`：10/16 加单位标准化之前导入的活动没有 `std_unit` / `std_quantity`（活动表显示 “unknown unit”、数据检查误报），按原单位补上（只改数据，表结构不变）。**本机要先 `uv run alembic upgrade head`**
 
+### 数量的推算过程（第 6 项：从问卷原始答案推算）
+
+专家的问卷式计算表里，每个 flow 的数量是一个 Excel 公式，用到同一块里的几行参数（功率、负载、使用小时数…），每个参数写了来源。以前系统只读最后的数，推算过程和假设都丢了；现在导入计算表时一起读进来（`backend/app/derivation.py`），存在 `source_file.profile["derivation"]`（只存用到的格子）。
+
+- **公式计算器** `backend/app/excel_formula.py`：自己写的小解析器（不用 `eval`）：数字、单元格、区域、`+ − × ÷ ^ %`、`SUM / AVERAGE / MIN / MAX / ROUND / ROUNDUP / ROUNDDOWN`（专家表里用到的只有前 4 个函数里的 SUM、AVERAGE 和 ROUND、ROUNDUP）；同一棵语法树既能算数，也能翻译成人能看懂的式子（单元格 → 参数名）
+- **来源分类**：company（公司提供）/ assumption（假设）/ reference（文献、网页、PCR）/ calculated / not_stated / other_sheet
+- `GET /api/v1/activities/{id}/derivation`：公式（原样 + 可读写法）、现在 / 文件里的数量、每个参数（名字、数值、单位、来源类别、来源、备注、能不能改、改过没有）
+- `PUT /api/v1/activities/{id}/derivation/{cell}` `{"value": 0.4, "note": "…"}`：改一个参数（只有手填的数值能改，公式格不能；必须写说明；`value: null` = 改回文件里的值）→ 同一个文件里所有用到它的活动按原公式重算数量（一个参数常常几条活动共用），每条写审计日志 `change_parameter`；算不出来（如除以 0）就不改。审核人不能改
+- 公式坏掉的数量（如专家文件里的 `#REF!`）导入时记成数据问题 `broken_formula`（FR-16）
+- 核对（`uv run scripts/check_derivations.py`，11/2）：Cleaning - Calculation.xlsx 18 张计算表 **1,406 个 flow 重算结果全部和 Excel 一致**；表里手填的 3,090 个参数：公司提供 22%、假设 15%、文献 27%、没写来源 35%
+- 导入要多读一遍整本工作簿（公式），整本 21 张表的文件约 5 秒；预览和认版式不读
+- 页面（`frontend/src/DerivationDrawer.tsx`，照 11/2 用户确认的效果图）：活动表数量旁的 **ƒx**（只有计算表导入的活动有）→ 右侧抽屉 “How this quantity was worked out”：现在的数量（改过参数时划掉文件里的值）、用参数名写的公式、各来源条数；参数按表里的顺序（公司绿点、假设琥珀点、文献 / 没写来源灰点，算出来的格子缩进灰字），**Change**（新值 + 理由）/ **Reset**；改过的参数显示理由、谁、哪天。审核人只能看
+- 限制：写在公式里的数字（如 `=2*20`）显示但不能单独改；重新导入同一个文件会回到文件里的值
+- 11/2 用户看后调整：抽屉里参数排成对齐的列（Parameter / Value / Unit / Source 表头），算出来的格子第二行写公式、左边一条细线，Change / Reset 改成小号文字链接；上传多合同的计算表时预览直接打开第一张计算表（`default_sheet`），不再停在说明页 Overview
+
 ### 导出（Issue #12，M5）
 
 结果页（和研究总览）右上角 **Export**，选 Excel 或 JSON：`GET /api/v1/datapoints/{id}/export?format=xlsx|json&allow_open=false`。每个 datapoint 一个 Excel，JSON 是同样的内容。

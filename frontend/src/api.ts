@@ -835,3 +835,55 @@ export const dismissDataCheck = (activityId: number, type: DataCheckType, dismis
     method: 'PUT',
     body: JSON.stringify({ dismissed, note }),
   })
+
+// ---- 数量的推算过程（第 6 项）：计算表里每个数量用到的参数、来源和公式；改参数后按原公式重算 ----
+
+export type ParameterKind = 'company' | 'assumption' | 'reference' | 'calculated' | 'not_stated' | 'other_sheet'
+
+export interface DerivationStep {
+  cell: string
+  label: string
+  value: number | null
+  original: number | null
+  text: string | null
+  unit: string
+  kind: ParameterKind
+  source: string
+  note: string
+  formula: string | null
+  expression: string | null // 人能看懂的公式
+  editable: boolean
+  changed: boolean
+  change_note: string | null
+  changed_by: string | null
+  changed_at: string | null
+}
+
+export interface Derivation {
+  activity_id: number
+  available: boolean
+  reason: string | null
+  sheet: string | null
+  cell: string | null
+  formula: string | null
+  expression: string | null
+  quantity: number | null
+  original_quantity: number | null
+  unit: string | null
+  steps: DerivationStep[]
+}
+
+export interface ParameterChange {
+  derivation: Derivation
+  changed: { activity_id: number; name: string; before: number | null; after: number }[]
+}
+
+export const getDerivation = (activityId: number) =>
+  requestJson<Derivation>(`/api/v1/activities/${activityId}/derivation`)
+
+// value = null：改回文件里的值
+export const changeParameter = (activityId: number, cell: string, value: number | null, note: string) =>
+  requestJson<ParameterChange>(`/api/v1/activities/${activityId}/derivation/${encodeURIComponent(cell)}`, {
+    method: 'PUT',
+    body: JSON.stringify({ value, note }),
+  })

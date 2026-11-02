@@ -19,6 +19,7 @@ from app.api.errors import api_error
 from app.auth import require_editor
 from app.column_mapping import extract_mapped
 from app.db import SessionDep
+from app.derivation import add_derivation
 from app.file_preview import FilePreviewError, read_rows
 from app.inventory_import import (
     ImportConflictError,
@@ -27,7 +28,7 @@ from app.inventory_import import (
     import_matrix,
     list_imports,
 )
-from app.matrix_extract import MatrixExtractError, extract_matrix
+from app.matrix_extract import CALCULATION_SHEET, MatrixExtractError, extract_matrix
 from app.models import Activity, Datapoint, SourceFile
 from app.report_extract import extract_report
 from app.units import standardize
@@ -137,6 +138,8 @@ def upload_and_import(
             )
         else:
             extraction = extract_matrix(data, sheet=sheet)
+            if extraction.layout == CALCULATION_SHEET:
+                add_derivation(extraction, data)
     except (MatrixExtractError, FilePreviewError) as e:
         return api_error(422, e.code, e.message)
 

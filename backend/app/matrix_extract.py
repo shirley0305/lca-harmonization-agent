@@ -42,7 +42,8 @@ ISO 工作表的样子（行 = flow，列 = 过程）：
     行 17:  |   |   |   |   | Lifespan factor | Calculated | 0.0038 | % | … | | 0.0038 | unit   ← 算好的 flow 数量（L、M 列）
     …       Cleaning service (tender awarded) | Intermediate | … | 1 | unit                         ← 阶段末尾 / 下一阶段开头各一次
 
-- MVP 只读表里已经算好的数量（“Quantity (for input into LCA Platform)” 列），不从问卷答案重新推算（00 决定，10/2）
+- 数量取表里已经算好的值（“Quantity (for input into LCA Platform)” 列）；导入时另外把每个数量的推算过程
+  （用到的参数、来源、公式）读出来存好，研究员改参数时按原公式重算（第 6 项，11/2，见 app/derivation.py）
 - 一个块里有几个数量时：有 “Total …” 行取最后一个 Total；只有一个就取它；几个又没有 Total →
   每个各算一条 flow，名字 = 活动名 + 那一行的说明（如员工通勤按出行方式分成 11 条）
 - 中间流出现两次（上一阶段末尾、下一阶段开头）→ 一条链，连的是这两行所在的**过程**（这种表一个阶段里有几个过程）
@@ -56,6 +57,7 @@ import io
 import re
 import zipfile
 from dataclasses import dataclass, field
+from typing import Any
 
 from openpyxl import load_workbook
 from openpyxl.utils.exceptions import InvalidFileException
@@ -161,6 +163,8 @@ class MatrixExtraction:
     columns: dict[str, str] | None = None
     allocation: Allocation | None = None  # 只有活动清单版式（专业服务）有
     issues: list[Issue] = field(default_factory=list)  # 能对应到行的数据问题（FR-16）
+    # 计算表每个数量的推算过程（第 6 项，app/derivation.py）；导入接口才读（要几秒），预览不读
+    derivation: dict[str, Any] | None = None
 
     def flag(
         self, source_row: int, type_: str, message: str, process: str | None = None
@@ -206,6 +210,29 @@ def extract_matrix(data: bytes, sheet: str | None = None) -> MatrixExtraction:
 
 def _rows(wb, name: str) -> list[list]:
     return [list(r) for r in wb[name].iter_rows(values_only=True)]
+
+
+def default_sheet(wb) -> str | None:
+    """预览一打开先显示哪张表：ISO 表 / 唯一的计算表 / 几张计算表里的第一张；都不是 → None（显示第一张）。
+    11/2 用户反馈：多合同的计算表文件打开停在 “Overview”，容易忘了换表就点导入。"""
+    try:
+        return _find_activity_sheet(wb)
+    except MatrixExtractError as e:
+        if e.code != "choose_sheet":
+            return None
+    return next(
+        name
+        for name in wb.sheetnames
+        if _find_calc_header(
+            [
+                list(r)
+                for r in wb[name].iter_rows(
+                    max_row=HEADER_SEARCH_ROWS, values_only=True
+                )
+            ]
+        )
+        is not None
+    )
 
 
 def _find_activity_sheet(wb) -> str:

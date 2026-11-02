@@ -356,6 +356,27 @@ describe('UploadPage import (#7)', () => {
     expect(await screen.findByRole('button', { name: 'Mark as OK' })).toBeInTheDocument()
   })
 
+  it('opens how a quantity from a calculation sheet was worked out', async () => {
+    fakeBackend({
+      'GET /api/v1/datapoints/3/files': [{ ...FILES[0], layout: 'calculation_sheet' }],
+      'GET /api/v1/datapoints/3/activities': ACTIVITIES,
+      'GET /api/v1/activities/1/derivation': {
+        activity_id: 1, available: true, reason: null, sheet: 'Clean (C1)', cell: 'L7', formula: '=H5*H6',
+        expression: 'Laptops × Lifespan factor', quantity: 0.5, original_quantity: 0.5, unit: 'unit', steps: [],
+      },
+    })
+    render(<UploadPage datapoint={DP} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'How the quantity of Laptop was worked out' }))
+    expect(await screen.findByText('Laptops × Lifespan factor')).toBeInTheDocument()
+  })
+
+  it('shows no formula link for a matrix', async () => {
+    fakeBackend({ 'GET /api/v1/datapoints/3/files': FILES, 'GET /api/v1/datapoints/3/activities': ACTIVITIES })
+    render(<UploadPage datapoint={DP} />)
+    await screen.findByText('Laptop')
+    expect(screen.queryByRole('button', { name: /was worked out/ })).not.toBeInTheDocument()
+  })
+
   it('hides the data checks when there are none', async () => {
     fakeBackend({
       'GET /api/v1/datapoints/3/files': FILES,

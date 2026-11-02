@@ -285,3 +285,17 @@ def test_import_through_the_api_with_the_previewed_sheet(client, engine):  # noq
         f"/api/v1/datapoints/{dp}/files", files={"file": ("other.xlsx", data, XLSX)}
     )
     assert r.status_code == 422 and r.json()["code"] == "choose_sheet"
+
+
+def test_the_preview_opens_on_the_first_calculation_sheet():
+    """11/2：多合同的计算表文件打开先显示第一张计算表，不是说明页 Overview（以前要自己换表）。"""
+    from app.file_preview import preview_file
+
+    data = make_xlsx(
+        {"Overview": [["notes"]], "Demo (C1)": calc_rows(), "Demo (C2)": calc_rows()}
+    )
+    assert preview_file(data, "calc.xlsx").sheet == "Demo (C1)"
+    assert preview_file(data, "calc.xlsx", sheet="Overview").sheet == "Overview"
+    # 不是专家版式的文件：还是第一张
+    other = make_xlsx({"Notes": [["a"]], "Data": [["Activity", "Amount"]]})
+    assert preview_file(other, "x.xlsx").sheet == "Notes"
