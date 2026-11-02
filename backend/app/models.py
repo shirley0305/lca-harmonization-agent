@@ -21,6 +21,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    func,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -501,11 +502,30 @@ class FactorImpact(Base):
 
 
 class CorrectionMemory(Base):
-    """过去的一次纠正，以后作为例子复用（Should S2，表先建好）。"""
+    """研究员的一次纠正，以后匹配时复用（Should S2，FR-18；见 app/agent/memory.py）。
+
+    一行 = “这种活动（规范化的名字 + 单位）→ 研究员选的因子”。全局通用，不属于某个研究：
+    在一份研究里改过，下一份研究遇到同样的活动就用上。同一活动再被改成别的因子时，以最新一次为准。
+    """
 
     __tablename__ = "correction_memory"
+    # 同一活动（名字 + 单位）只记一条；单位为空时存 ""（NULL 在唯一约束里互不相等，会重复）
+    __table_args__ = (UniqueConstraint("activity_name_norm", "unit"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
     factor_id: Mapped[int] = mapped_column(ForeignKey("emission_factor.id"), index=True)
     activity_name_norm: Mapped[str] = mapped_column(String(500))
+    # 显示用：脱敏后的活动名（最近一次纠正时的写法）
+    activity_name: Mapped[str] = mapped_column(String(500), server_default="")
+    unit: Mapped[str] = mapped_column(String(50), server_default="")
+    # 研究员选过这个因子几次（纠正 1 次，之后每次接受同样的因子 +1）
     times_used: Mapped[int] = mapped_column(default=1)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=utc_now,
+        onupdate=utc_now,
+        server_default=func.now(),  # 迁移时表里已有的行也要有值
+    )
+    updated_by: Mapped[str] = mapped_column(String(100), server_default="")
+
+    factor: Mapped["EmissionFactor"] = relationship()

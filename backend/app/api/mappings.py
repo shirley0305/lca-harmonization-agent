@@ -15,7 +15,8 @@ PUT / DELETE /api/v1/mappings/{id}/conversion
 GET   /api/v1/datapoints/{id}/audit-log
       这个 datapoint 的所有改动记录（FR-15）
 
-每个改动映射的操作都在同一个事务里写 audit_log（见 app/audit.py）。
+每个改动映射的操作都在同一个事务里写 audit_log（见 app/audit.py）；
+改了 Agent 第 1 名的决定同时写进纠错记忆（S2，见 app/agent/memory.py 和 app/api/memory.py）。
 """
 
 from datetime import UTC, datetime
@@ -27,6 +28,7 @@ from sqlalchemy import delete, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.agent.match_graph import NO_SUGGESTION
+from app.agent.memory import remember
 from app.api.errors import api_error
 from app.audit import record
 from app.db import SessionDep
@@ -347,6 +349,8 @@ def _decide(
                 QualityFlag.type == NO_SUGGESTION,
             )
         )
+        # 纠错记忆（S2）：改了 Agent 的第 1 名就记下来，以后同样的活动直接用（app/agent/memory.py）
+        remember(session, m)
     after = _snapshot(m, session) | {"changed_from_agent": m.changed_from_agent}
     after["suggestions"] = [
         {

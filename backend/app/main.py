@@ -21,6 +21,7 @@ from app.api import (
     interpretation,
     inventory,
     mappings,
+    memory,
     process_map,
     projects,
     results,
@@ -58,6 +59,7 @@ for module in (
     process_map,
     runs,
     mappings,
+    memory,
     factors,
     results,
     interpretation,
@@ -65,6 +67,7 @@ for module in (
     export,
     dashboard,
     data_quality,
+    memory,
 ):
     app.include_router(module.router, dependencies=SIGNED_IN)
 
