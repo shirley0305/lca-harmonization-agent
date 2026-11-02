@@ -64,7 +64,8 @@ def preview_file(
 ) -> FilePreview:
     """读出文件前 max_rows 行、前 max_cols 列。
 
-    sheet 为 None 时预览第一张工作表（Word 报告：第一张清单表，没有就第一张表）。
+    sheet 为 None 时预览活动表（专家的 ISO 表或计算表，几张计算表时第一张），不是专家版式就第一张工作表
+    （Word 报告：第一张清单表，没有就第一张表）。
     """
     suffix = PurePath(filename).suffix.lower()
     if suffix not in SUPPORTED:
@@ -138,7 +139,15 @@ def _read_xlsx(data: bytes, sheet: str | None, max_rows: int | None):
         ) from e
     try:
         sheets = wb.sheetnames
-        chosen = sheet if sheet is not None else sheets[0]
+        if sheet is None:
+            # 没指定：先显示活动表（专家的 ISO 表 / 计算表），不是专家版式就第一张
+            from app.matrix_extract import (
+                default_sheet,
+            )  # 这里才用到；避免两个模块互相导入
+
+            chosen = default_sheet(wb) or sheets[0]
+        else:
+            chosen = sheet
         if chosen not in sheets:
             raise FilePreviewError("sheet_not_found", f"Sheet '{chosen}' not found.")
         rows = []

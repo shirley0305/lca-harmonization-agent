@@ -15,6 +15,7 @@ from app.api import (
     dashboard,
     data_checks,
     data_quality,
+    derivation,
     export,
     factors,
     files,
@@ -69,6 +70,7 @@ for module in (
     dashboard,
     data_checks,
     data_quality,
+    derivation,
     memory,
 ):
     app.include_router(module.router, dependencies=SIGNED_IN)

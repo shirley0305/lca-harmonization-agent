@@ -201,6 +201,7 @@ def import_matrix(
             "reference_flow": reference,
             "columns": extraction.columns,  # 列映射（只有按映射读的表才有）
             "allocation": allocation,
+            "derivation": extraction.derivation,  # 计算表的推算过程（第 6 项）
         },
     )
     session.add(source)

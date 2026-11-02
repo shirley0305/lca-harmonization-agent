@@ -30,13 +30,42 @@ const card = {
   },
 }
 
-// 数量：显示标准化后的值（和因子库同一写法）；和文件里写的不一样时，悬停看原值，方便回 Excel 核对
-function Amount({ a }: { a: Activity }) {
+// 数量：显示标准化后的值（和因子库同一写法）；和文件里写的不一样时，悬停看原值，方便回 Excel 核对。
+// 从计算表导入的（第 6 项）：数字后面一个 ƒx，点开看这个数量是怎么算出来的
+function Amount({ a, onShowDerivation }: { a: Activity; onShowDerivation?: (a: Activity) => void }) {
   const value = a.std_unit === null ? a.quantity : a.std_quantity
   const original = `${formatCell(a.quantity)} ${a.unit ?? ''}`.trim()
   const shown = `${formatCell(value)} ${a.std_unit ?? a.unit ?? ''}`.trim()
   const text = <Mono style={{ whiteSpace: 'nowrap' }}>{formatAmount(value)}</Mono> // 数字不折行
-  return original !== shown ? <Tooltip title={`In the file: ${original}`}>{text}</Tooltip> : text
+  const amount = original !== shown ? <Tooltip title={`In the file: ${original}`}>{text}</Tooltip> : text
+  if (!onShowDerivation) return amount
+  return (
+    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+      {amount}
+      <Tooltip title="How this quantity was worked out">
+        <button
+          type="button"
+          aria-label={`How the quantity of ${a.name} was worked out`}
+          onClick={() => onShowDerivation(a)}
+          style={{
+            border: 0,
+            borderBottom: `1px dashed ${C.leaf}`,
+            padding: 0,
+            background: 'transparent',
+            color: C.leaf,
+            fontFamily: 'inherit',
+            fontSize: 12,
+            fontWeight: 600,
+            fontStyle: 'italic',
+            lineHeight: 1.2,
+            cursor: 'pointer',
+          }}
+        >
+          ƒx
+        </button>
+      </Tooltip>
+    </span>
+  )
 }
 
 function UnitCell({ a }: { a: Activity }) {
@@ -132,9 +161,12 @@ interface Props {
   onCategoryChange?: (activity: Activity, category: string | null) => void
   // 每条活动还没处理的数据问题（FR-16）；没有就不显示
   issues?: Map<number, DataIssue[]>
+  // 第 6 项：哪些文件是计算表（数量能看推算过程）；点 ƒx 时调用
+  derivedFiles?: Set<number>
+  onShowDerivation?: (activity: Activity) => void
 }
 
-export default function ActivityTable({ activities, categories, onCategoryChange, mappings, issues }: Props) {
+export default function ActivityTable({ activities, categories, onCategoryChange, mappings, issues, derivedFiles, onShowDerivation }: Props) {
   const canEdit = useCanEdit()
   const byActivity = new Map((mappings ?? []).map((m) => [m.activity_id, m]))
   const columns: TableColumnsType<Activity> = [
@@ -211,9 +243,16 @@ export default function ActivityTable({ activities, categories, onCategoryChange
     {
       title: 'Amount',
       key: 'amount',
-      width: 108,
+      width: 128,
       align: 'right',
-      render: (_: unknown, a: Activity) => <Amount a={a} />,
+      render: (_: unknown, a: Activity) => (
+        <Amount
+          a={a}
+          onShowDerivation={
+            onShowDerivation && a.source_file_id !== null && derivedFiles?.has(a.source_file_id) ? onShowDerivation : undefined
+          }
+        />
+      ),
     },
     { title: 'Unit', key: 'unit', width: 116, render: (_: unknown, a: Activity) => <UnitCell a={a} /> },
   ]

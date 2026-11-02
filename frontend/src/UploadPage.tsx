@@ -43,6 +43,7 @@ import ActivityTable from './ActivityTable'
 import AgentRunPanel from './AgentRunPanel'
 import ColumnMappingCard from './ColumnMappingCard'
 import DataChecksPanel from './DataChecksPanel'
+import DerivationDrawer from './DerivationDrawer'
 import ProcessMapView from './ProcessMapView'
 import { columnLetter, formatCell } from './format'
 import Icon from './Icon'
@@ -238,6 +239,8 @@ export default function UploadPage({ datapoint, onImported, go }: Props) {
   const [tab, setTab] = useState<'activities' | 'map' | 'checks' | 'files'>('files')
   // 自动发现的数据问题（FR-16）：读不到（旧后端）就不显示 Data checks
   const [checks, setChecks] = useState<DataChecks | null>(null)
+  // 第 6 项：正在看推算过程的活动（右侧抽屉）
+  const [derivationOf, setDerivationOf] = useState<Activity | null>(null)
   const tabChosen = useRef(false)
   // 活动清单的筛选：搜索名字、阶段、只看要处理的
   const [search, setSearch] = useState('')
@@ -395,6 +398,8 @@ export default function UploadPage({ datapoint, onImported, go }: Props) {
     for (const i of checks?.issues ?? []) if (!i.dismissed) out.set(i.activity_id, [...(out.get(i.activity_id) ?? []), i])
     return out
   }, [checks])
+  // 计算表导入的文件：数量旁边有 ƒx（第 6 项）
+  const derivedFiles = useMemo(() => new Set(files.filter((f) => f.layout === 'calculation_sheet').map((f) => f.id)), [files])
   // 有过问题（没处理的或确认过的）才显示 Data checks 视图；一条都没有就不占位置
   const showChecks = checks !== null && checks.open + checks.dismissed > 0
   const attention = activities.filter((a) => needsAttention(a, byActivity.get(a.id), openIssues)).length
@@ -597,6 +602,8 @@ export default function UploadPage({ datapoint, onImported, go }: Props) {
           categories={categories.length > 0 ? categories : undefined}
           mappings={mappings}
           issues={openIssues}
+          derivedFiles={derivedFiles}
+          onShowDerivation={setDerivationOf}
           onCategoryChange={changeCategory}
         />
       </Space>
@@ -605,6 +612,9 @@ export default function UploadPage({ datapoint, onImported, go }: Props) {
   return (
     <div>
       {toastHolder}
+      {derivationOf && (
+        <DerivationDrawer key={derivationOf.id} activity={derivationOf} onClose={() => setDerivationOf(null)} onChanged={finished} />
+      )}
       {header}
       {/* Data → Classify → Match factors */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 18, marginBottom: 18 }}>
