@@ -1,6 +1,6 @@
 """上传文件的原样预览（#6，FR-02）。
 
-只做一件事：把 Excel / CSV 的前 N 行原样读出来给研究员看，不猜表头、不解释列的含义
+只做一件事：把 Excel / CSV / Word 报告的前 N 行原样读出来给研究员看，不猜表头、不解释列的含义
 （找表头、给列定含义是 #7 的事）。
 
 为什么写成一个“纯函数”而不是直接写在接口里：
@@ -19,7 +19,8 @@ from openpyxl import load_workbook
 from openpyxl.utils.exceptions import InvalidFileException
 from pydantic import BaseModel
 
-SUPPORTED = {".xlsx", ".csv"}
+SUPPORTED = {".xlsx", ".csv", ".docx"}
+UNSUPPORTED_HINT = "Upload .xlsx, .csv or .docx."
 
 # 单元格的值：数字、文字或空
 Cell = str | int | float | bool | None
@@ -32,8 +33,9 @@ class PreviewRow(BaseModel):
 
 class FilePreview(BaseModel):
     filename: str
-    file_type: str  # "xlsx" 或 "csv"
-    sheets: list[str]  # Excel 的全部工作表名；CSV 只有一个，叫 "csv"
+    file_type: str  # "xlsx"、"csv" 或 "docx"
+    # Excel 的全部工作表名；CSV 只有一个，叫 "csv"；Word 报告的每张表当一张“工作表”：Table 1、Table 2…（S3）
+    sheets: list[str]
     sheet: str  # 本次预览的是哪一张
     n_cols: int  # 预览里的列数（去掉右边全空的列）
     rows: list[PreviewRow]
@@ -62,16 +64,18 @@ def preview_file(
 ) -> FilePreview:
     """读出文件前 max_rows 行、前 max_cols 列。
 
-    sheet 为 None 时预览第一张工作表。
+    sheet 为 None 时预览第一张工作表（Word 报告：第一张清单表，没有就第一张表）。
     """
     suffix = PurePath(filename).suffix.lower()
     if suffix not in SUPPORTED:
         raise FilePreviewError(
             "unsupported_file_type",
-            f"Unsupported file type '{suffix or filename}'. Upload .xlsx or .csv.",
+            f"Unsupported file type '{suffix or filename}'. {UNSUPPORTED_HINT}",
         )
 
-    if suffix == ".csv":
+    if suffix == ".docx":
+        sheets, chosen, raw_rows, more_rows = _read_docx(data, sheet, max_rows)
+    elif suffix == ".csv":
         sheets = ["csv"]
         if sheet not in (None, "csv"):
             raise FilePreviewError(
@@ -105,14 +109,17 @@ def preview_file(
 def read_rows(
     data: bytes, filename: str, sheet: str | None = None
 ) -> tuple[str, list[list]]:
-    """读整张表（列映射导入用，#7 ①）：返回 (工作表名, 每行的值)。CSV 的工作表名是 “csv”。"""
+    """读整张表（列映射导入用，#7 ①）：返回 (工作表名, 每行的值)。CSV 的工作表名是 “csv”；
+    Word 报告读选着的那张表（不是清单表、格式不规则的表也能按列映射导入）。"""
     suffix = PurePath(filename).suffix.lower()
     if suffix not in SUPPORTED:
         raise FilePreviewError(
             "unsupported_file_type",
-            f"Unsupported file type '{suffix or filename}'. Upload .xlsx or .csv.",
+            f"Unsupported file type '{suffix or filename}'. {UNSUPPORTED_HINT}",
         )
-    if suffix == ".csv":
+    if suffix == ".docx":
+        _, chosen, raw, _ = _read_docx(data, sheet, None)
+    elif suffix == ".csv":
         raw, _ = _read_csv(data, None)
         chosen = "csv"
     else:
@@ -144,6 +151,29 @@ def _read_xlsx(data: bytes, sheet: str | None, max_rows: int | None):
         return sheets, chosen, rows, more
     finally:
         wb.close()
+
+
+def _read_docx(data: bytes, sheet: str | None, max_rows: int | None):
+    """Word 报告：每张表当一张“工作表”（S3，见 app/report_extract.py）。"""
+    from app.matrix_extract import MatrixExtractError
+    from app.report_extract import is_inventory, read_docx_tables, table_label
+
+    try:
+        tables = read_docx_tables(data)
+    except MatrixExtractError as e:
+        raise FilePreviewError(e.code, e.message) from e
+    if not tables:
+        raise FilePreviewError("no_tables", "The Word document has no tables.")
+    labels = [table_label(t) for t in tables]
+    if sheet is None:
+        first = next((t for t in tables if is_inventory(t)), tables[0])
+        sheet = table_label(first)
+    if sheet not in labels:
+        raise FilePreviewError("sheet_not_found", f"Sheet '{sheet}' not found.")
+    rows = tables[labels.index(sheet)].rows
+    more = max_rows is not None and len(rows) > max_rows
+    shown = rows[:max_rows] if max_rows is not None else rows
+    return labels, sheet, [(n, list(r)) for n, r in enumerate(shown, start=1)], more
 
 
 def _read_csv(data: bytes, max_rows: int | None):

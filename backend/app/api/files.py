@@ -17,6 +17,7 @@ from app.auth import require_editor
 from app.column_mapping import ROLE_LABELS, guess_columns
 from app.file_preview import FilePreview, FilePreviewError, preview_file, read_rows
 from app.matrix_extract import MatrixExtractError, extract_matrix
+from app.report_extract import extract_report
 
 router = APIRouter(prefix="/api/v1/files", tags=["files"])
 
@@ -28,7 +29,7 @@ MAX_UPLOAD_BYTES = 50 * 1024 * 1024
     "/preview", response_model=FilePreview, dependencies=[Depends(require_editor)]
 )
 def preview_upload(file: UploadFile, sheet: str | None = None):
-    """上传一个 .xlsx / .csv，返回前 50 行的原样预览。
+    """上传一个 .xlsx / .csv / .docx，返回前 50 行的原样预览（Word 报告的每张表当一张工作表）。
 
     `sheet` 可选：要看的工作表名（不填 = 第一张）。
 
@@ -105,6 +106,14 @@ def guess_upload_columns(
             if e.code in ("choose_sheet", "unreadable_file", "sheet_not_found"):
                 return api_error(422, e.code, e.message)
             # 不是专家版式：往下按列映射猜
+    if filename.lower().endswith(".docx") and header_row is None:
+        # LCA 报告（S3）：有清单表就整份按清单表导入；没有就按列映射读选着的那张表
+        try:
+            m = extract_report(data)
+            return ColumnGuessOut(sheet=m.sheet, layout=m.layout, warnings=m.warnings)
+        except MatrixExtractError as e:
+            if e.code != "no_inventory_tables":
+                return api_error(422, e.code, e.message)
     try:
         chosen, rows = read_rows(data, filename, sheet)
     except FilePreviewError as e:

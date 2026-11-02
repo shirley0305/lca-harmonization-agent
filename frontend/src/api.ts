@@ -251,7 +251,7 @@ export interface ImportResult {
   source_file_id: number
   sheet: string
   // 技术矩阵 / 活动清单（专业服务）/ 问卷式计算表（一个合同一张表）
-  layout: 'iso_matrix' | 'activity_list' | 'calculation_sheet' | 'mapped_table'
+  layout: 'iso_matrix' | 'activity_list' | 'calculation_sheet' | 'mapped_table' | 'report_tables'
   activities: number
   links: number
   stages: string[]

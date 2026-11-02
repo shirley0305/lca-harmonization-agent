@@ -35,6 +35,7 @@ from app.models import (
     SourceFile,
     SourceKind,
 )
+from app.report_extract import REPORT_TABLES
 from app.units import standardize
 
 
@@ -189,6 +190,8 @@ def import_matrix(
         kind=(
             SourceKind.QUESTIONNAIRE
             if extraction.layout == CALCULATION_SHEET
+            else SourceKind.REPORT
+            if extraction.layout == REPORT_TABLES
             else SourceKind.MATRIX
         ),
         profile={

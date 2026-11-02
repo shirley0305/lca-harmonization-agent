@@ -204,6 +204,23 @@ describe('UploadPage import (#7)', () => {
     expect(screen.getByText(/Activity list layout/)).toBeInTheDocument()
   })
 
+  it('describes an LCA report and the tables it read', async () => {
+    fakeBackend({
+      'GET /api/v1/datapoints/3/files': FILES,
+      'GET /api/v1/datapoints/3/activities': ACTIVITIES,
+      'POST /api/v1/files/preview': PREVIEW,
+      'POST /api/v1/datapoints/3/files?sheet=Inventory': () => ({
+        status: 201,
+        body: { ...RESULT, sheet: 'Tables 2–8', layout: 'report_tables', reference_flow: null, warnings: [] },
+      }),
+    })
+    render(<UploadPage datapoint={DP} />)
+    chooseFile()
+    await screen.findByText('Electricity')
+    fireEvent.click(screen.getByRole('button', { name: 'Import activities into D1' }))
+    expect(await screen.findByText(/LCA report: read the inventory tables \(Tables 2–8\)/)).toBeInTheDocument()
+  })
+
   it('imports the sheet chosen in the preview and describes a calculation sheet', async () => {
     const calls = fakeBackend({
       'GET /api/v1/datapoints/3/files': FILES,

@@ -17,6 +17,7 @@ dependencies = [
     "langgraph>=1.2.16",   # Agent 流水线：节点（函数）+ 边（下一步去哪）+ 状态（工单），见 backend/app/agent/
     "argon2-cffi>=25.1",   # 密码哈希（Argon2）：数据库只存“指纹”，不存密码原文
     "itsdangerous>=2.2",   # 给登录 token 签名：浏览器改不了 token 内容（改了签名就对不上）
+    "defusedxml>=0.7.1",   # 安全地解析上传文件里的 XML（Word 报告；openpyxl 装了它也会自动用），防“XML 炸弹”
 ]
 
 [tool.uv]

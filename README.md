@@ -46,8 +46,9 @@ uv run poc/recommend_ef.py             # 4. 跑全部
 ```
 backend/app/main.py             后端入口：健康检查接口，并挂上 app/api/ 下的各组接口
 backend/app/api/files.py        上传文件预览接口（见下文“上传文件预览”）
-backend/app/file_preview.py     读 Excel / CSV 的前 50 行（不依赖网络和数据库，测试直接调用）
+backend/app/file_preview.py     读 Excel / CSV / Word 报告的前 50 行（不依赖网络和数据库，测试直接调用）
 backend/app/matrix_extract.py   从活动文件抽取活动、阶段链和参考流（技术矩阵 / 活动清单 / 计算表三种版式，见下文“活动文件抽取”）
+backend/app/report_extract.py   从 LCA 报告（Word）的清单表抽取活动和过程链（S3，见下文“LCA 报告”）
 backend/app/units.py            单位标准化：统一成因子库的写法，只换算量级（见下文“单位标准化”）
 backend/app/inventory_import.py 把抽取结果存进 datapoint：活动、过程、过程链（见下文“Matrix 导入到 datapoint”）
 backend/app/api/inventory.py    导入 Matrix、读活动清单的接口
@@ -103,9 +104,10 @@ uv run python backend/app/users.py create-admin
 
 ### 上传文件预览（Issue #6）
 
-`POST /api/v1/files/preview`：上传一个 `.xlsx` 或 `.csv`（multipart 表单，字段名 `file`；可选查询参数 `sheet` 选工作表），返回所有工作表名和前 50 行、前 60 列的**原样**内容（每行带原文件行号；公式取 Excel 保存时的计算值）。不猜表头、不保存文件——找表头和列含义是 Issue #7。
+`POST /api/v1/files/preview`：上传一个 `.xlsx`、`.csv` 或 `.docx`（multipart 表单，字段名 `file`；可选查询参数 `sheet` 选工作表），返回所有工作表名和前 50 行、前 60 列的**原样**内容（每行带原文件行号；公式取 Excel 保存时的计算值）。不猜表头、不保存文件——找表头和列含义是 Issue #7。
 
 - 上限 50 MB（超过返回 413）；格式不支持、文件损坏、工作表不存在返回 422
+- Word 报告（S3）：每张表当一张“工作表”，叫 Table 1、Table 2…；默认先显示第一张清单表；没有表格返回 422 `no_tables`
 - 错误统一为 `{"code": ..., "message": ...}`，如 `unsupported_file_type`、`unreadable_file`、`sheet_not_found`、`file_too_large`
 - 需要 `python-multipart`（解析文件上传请求，已在依赖里）
 
@@ -128,7 +130,7 @@ uv run python backend/app/users.py create-admin
 - 名字以括号开头的（如 “(leave this here first) …”，专家的草稿备注）照样读，但给警告；表头上方的公司信息、“EF selected”（专家答案）都不读；没有参考流，研究员在 Goal & Scope 里填
 - 用 14 份清洁合同的计算表和同合同的专家 Matrix 核对：约 94% 的 flow 数量完全一致；其余主要是专家在 Matrix 里把几样零碎物品（拖把、扫帚、刷子）合并成了一条，或删掉了草稿行
 
-三种版式由表头自动判断，结果格式相同（`layout` 字段区分）。只“读出来”，不碰数据库。
+三种版式由表头自动判断，结果格式相同（`layout` 字段区分）；Word 报告（见下面 S3）也输出同样的格式。只“读出来”，不碰数据库。
 
 **其他任何表：表头识别 + 列映射**（#7 ①，FR-03，`app/column_mapping.py`）：不是上面三种版式的 Excel / CSV（别的公司交来的表，列名各不相同）。
 - `POST /api/v1/files/columns?sheet=&header_row=`（不保存）：专家版式能自动识别时只返回 `layout`；否则返回猜的表头行和每一列的含义（活动名 / 数量 / 单位 / 阶段 / 过程 / 输入输出 / 忽略）、把握程度、`needs_review`
@@ -137,6 +139,16 @@ uv run python backend/app/users.py create-admin
 - 页面：认不出版式时，预览下面出现 **Confirm the columns**：可改表头行（改了按新行重新猜）、每列一个下拉框、拿不准的标 Check（橙色）、AI 猜的标 AI；活动名和数量都选了、没有重复才能导入
 - 导入：`POST /datapoints/{id}/files` 带表单字段 `mapping`（`{"header_row": 3, "columns": {"0": "name", …}}`）→ 一行一条活动；阶段、过程往下沿用（合并单元格）；“Total …” 行跳过；数量为 0 跳过；映射存进 `source_file.profile.columns`（可追溯）；`.xlsx` 和 `.csv` 都行。CSV 不带映射 → 422 `needs_mapping`
 - 用演示数据派生的 5 套表头变体测试（不同说法、打乱列顺序、上面加标题行）：每一列要么对应正确，要么标为要看一眼（FR-03 验收）
+
+**LCA 报告（Word .docx，S3，FR-20）**（`app/report_extract.py`）：报告里的清单不在一张大表里，而是每个过程一张小表，散在正文中间。
+- 清单表 = 第一行是 `Process | <过程名> | Quantity | Unit…` 的表；其他表（结果、热点、因子对应、水平衡）不读。过程名叫 Overall / Total / Summary 的是汇总表，不读（否则重复计算），给提示
+- 阶段 = 表前面最近的大标题（Heading 1），取最后一个破折号后面的部分（“LCA of … – Mechanical Process” → Mechanical Process）；过程 = 表头第二格；方向（Inputs / Outputs）只写在每组第一行，往下沿用
+- 中间流：某过程的产出和另一个过程的投入同名（去掉括号说明、不分大小写、同一阶段）→ 一条链，两边都不算活动；名字不同但这张表的第一个投入和上一张表某个产出的数量、单位相同 → 也连成链，给提示让研究员核对
+- 数量照报告的写法读：“1294-1400” 取中间值、“<3000” 取上限（都给提示）；“6000 (recycled water)” 取 6000，括号说明并进活动名（再生水和自来水要配不同的因子）；“15,560” 去掉千分位；N/A、~0、close to 0、0、不是数字的说明跳过并写明原因
+- 报告没有参考流（功能单位写在正文里），研究员在 Goal & Scope 里填；数量照报告原样（常是“每天”）
+- 导入：`POST /datapoints/{id}/files` 上传 `.docx` → 读报告里所有清单表（`layout` = `report_tables`，`sheet` 写读了哪些表，如 “Tables 2–8, 17–23”；`source_file.kind` = report）；`/files/columns` 对报告直接返回这个版式。报告里一张清单表都没有时，选着的那张表可以按列映射导入（同 Excel）
+- 用 `defusedxml` 解析：上传的文件不可信，拒绝“XML 炸弹”和外部实体（bandit B314）；装了它 openpyxl 读 Excel 时也会自动用
+- 用导师参与的 CSIRO–A*STAR WP3 报告（锂电池回收，40 张表）核对：读出 14 张清单表（机械工艺 7 张、化学工艺 7 张）、2 个阶段、39 条活动、12 条中间流链，Overall 汇总表跳过；真实报告不进仓库，测试用代码生成的虚构小报告
 
 **选哪张工作表**：导入时前端把预览里选着的工作表一起发过去（`?sheet=`）。它是活动表就读它；不是（如 EF 表）就照常自动找：先找名字以 “ISO” 结尾的表，没有就找计算表；文件里有几张计算表又没选时返回 422 `choose_sheet`，提示研究员在下拉框里选一张。
 

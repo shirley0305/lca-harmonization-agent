@@ -29,6 +29,7 @@ from app.inventory_import import (
 )
 from app.matrix_extract import MatrixExtractError, extract_matrix
 from app.models import Activity, Datapoint, SourceFile
+from app.report_extract import extract_report
 from app.units import standardize
 
 router = APIRouter(prefix="/api/v1", tags=["inventory"])
@@ -56,7 +57,9 @@ class ImportResult(BaseModel):
 class ImportedFile(BaseModel):
     id: int
     filename: str
-    layout: str | None  # iso_matrix / activity_list / calculation_sheet / mapped_table
+    layout: (
+        str | None
+    )  # iso_matrix / activity_list / calculation_sheet / mapped_table / report_tables
     sheet: str | None
     uploaded_at: datetime
     activities: int
@@ -104,7 +107,8 @@ def upload_and_import(
 ):
     """上传一个活动文件，把活动、阶段、过程链存进这个 datapoint。
 
-    不带 mapping：专家的三种版式自动识别（ISO 技术矩阵、活动清单、计算表），只收 .xlsx。
+    不带 mapping：专家的三种版式自动识别（ISO 技术矩阵、活动清单、计算表），收 .xlsx；
+    LCA 报告（.docx，S3）读报告里所有的清单表（app/report_extract.py）。
     带 mapping（JSON：{"header_row": Excel 行号, "columns": {"列号": "含义"}}，研究员在页面上确认过的
     列映射，#7 ①）：按映射一行一条活动读，.xlsx 和 .csv 都行。
     sheet：研究员在预览里选着的工作表；不是活动表时自动找。
@@ -123,6 +127,8 @@ def upload_and_import(
     try:
         if mapping is not None:
             extraction = _extract_with_mapping(data, filename, sheet, mapping)
+        elif filename.lower().endswith(".docx"):
+            extraction = extract_report(data)
         elif not filename.lower().endswith(".xlsx"):
             return api_error(
                 422,
