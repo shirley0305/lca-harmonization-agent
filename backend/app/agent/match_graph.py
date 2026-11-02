@@ -1,14 +1,16 @@
-"""因子匹配流水线（LangGraph）：prepare → expand → retrieve → rank → validate →（重试）→ save。
+"""因子匹配流水线（LangGraph）：prepare → recall → expand → retrieve → rank → validate →（重试）→ prefer → save。
 
   prepare   代码  读活动，脱敏；同名、同单位、同输入输出的合并成一条（已审核过的活动不再匹配）
+  recall    代码  翻纠错记忆（S2，memory.py）：原题、相似的题
   expand    LLM   查询扩展，每次 EXPAND_BATCH 条；失败只是少了关键词，检索照做
-  retrieve  代码  BM25 检索，每条最多 40 个候选（retrieve.py）
-  rank      LLM   每条问一次 Top-3；同时发 WORKERS 个请求（几百条一条条问太慢）
+  retrieve  代码  BM25 检索，每条最多 40 个候选（retrieve.py）；记忆里的因子排在最前面一定带上
+  rank      LLM   每条问一次 Top-3（prompt 里带相似的纠正当例子）；同时发 WORKERS 个请求（几百条一条条问太慢）
   validate  代码  parse_ranking 防编造；不能用的回答进 pending
+  prefer    代码  原题：研究员记住的因子放第 1 名，LLM 的建议顺延（LLM 失败也照样有建议）
   save      代码  ef_mapping（预填第 1 名，状态 suggested）+ mapping_suggestion（Top-3，带运行编号）；
                   没有合适因子 → no_suitable_factor；没给出建议 → quality_flag no_suggestion（重新运行会再试）
 
-validate 之后：还有 pending 且没超过 MAX_ATTEMPTS → 回 rank 只重问这些；否则 → save。
+validate 之后：还有 pending 且没超过 MAX_ATTEMPTS → 回 rank 只重问这些；否则 → prefer → save。
 和分类流水线（graph.py）一样：数据库会话、LLM、进度回调通过 config 传入，整次运行不 commit。
 """
 
@@ -28,14 +30,23 @@ from app.agent.match import (
     EXPAND_BATCH,
     EXPAND_PROMPT,
     RANK_PROMPT,
+    TOP_N,
     MatchItem,
+    Pick,
     Ranking,
     expand_prompt,
     parse_expansions,
     parse_ranking,
     rank_prompt,
 )
-from app.agent.retrieve import Candidate, factor_index
+from app.agent.memory import (
+    MEMORY_CONFIDENCE,
+    Recall,
+    exact_reason,
+    load_memories,
+)
+from app.agent.memory import recall as recall_memory
+from app.agent.retrieve import MAX_CANDIDATES, Candidate, factor_index
 from app.agent.scrub import scrub
 from app.models import (
     Activity,
@@ -57,6 +68,7 @@ class State(TypedDict):
     datapoint_id: int
     items: list[MatchItem]
     members: dict[int, list[int]]  # item id → 合并进来的 activity id
+    recalls: dict[int, Recall]  # item id → 纠错记忆（只放翻到了的）
     expansions: dict[int, list[str]]
     candidates: dict[int, list[Candidate]]
     pending: list[int]
@@ -101,6 +113,24 @@ def prepare(state: State, config: RunnableConfig) -> dict:
     return {"items": items, "members": members, "pending": [i.id for i in items]}
 
 
+def recall(state: State, config: RunnableConfig) -> dict:
+    memories = load_memories(_cfg(config, "session"))
+    recalls = {}
+    for item in state["items"] if memories else []:
+        found = recall_memory(item.name, item.unit, memories)
+        if found.exact or found.similar:
+            recalls[item.id] = found
+    return {"recalls": recalls}
+
+
+def _memory_factors(found: Recall | None) -> list[Candidate]:
+    if found is None:
+        return []
+    return ([found.exact.factor] if found.exact else []) + [
+        m.factor for m in found.similar
+    ]
+
+
 def expand(state: State, config: RunnableConfig) -> dict:
     llm: LLMClient = _cfg(config, "llm")
     expansions, tokens, errors = {}, state["tokens"], list(state["errors"])
@@ -119,12 +149,15 @@ def expand(state: State, config: RunnableConfig) -> dict:
 
 def retrieve(state: State, config: RunnableConfig) -> dict:
     index = factor_index(_cfg(config, "session"))
-    return {
-        "candidates": {
-            i.id: index.search(i.name, i.unit, state["expansions"].get(i.id, ()))
-            for i in state["items"]
-        }
-    }
+    candidates = {}
+    for i in state["items"]:
+        found = index.search(i.name, i.unit, state["expansions"].get(i.id, ()))
+        # 记忆里的因子放最前面：检索没找到它们也一定在候选里（总数仍不超过上限）
+        remembered = _memory_factors(state["recalls"].get(i.id))
+        ids = {f.id for f in remembered}
+        merged = list(dict.fromkeys(remembered)) + [f for f in found if f.id not in ids]
+        candidates[i.id] = merged[:MAX_CANDIDATES]
+    return {"candidates": candidates}
 
 
 def rank(state: State, config: RunnableConfig) -> dict:
@@ -141,9 +174,13 @@ def rank(state: State, config: RunnableConfig) -> dict:
         if not cands:  # 一个候选都没检索到：不用问 LLM，直接是“没有合适因子”
             return item_id, {"candidates": [], "no_suitable_factor": True,
                              "reason": "No candidate factors were found."}, 0, None  # fmt: skip
+        found = state["recalls"].get(item_id)
+        examples = (
+            [(m.name, m.unit, m.factor.id) for m in found.similar] if found else []
+        )
         try:
             answer, used = llm.complete_json(
-                RANK_PROMPT, rank_prompt(by_id[item_id], cands)
+                RANK_PROMPT, rank_prompt(by_id[item_id], cands, examples)
             )
             return item_id, answer, used, None
         except LLMError as e:
@@ -181,6 +218,27 @@ def validate(state: State) -> dict:
 
 def route(state: State) -> str:
     return "retry" if state["pending"] and state["attempts"] < MAX_ATTEMPTS else "done"
+
+
+def prefer(state: State) -> dict:
+    """原题：研究员记住的因子排第 1（FR-18 验收），LLM 的其他建议顺延到第 2、3 名。
+
+    LLM 说“没有合适因子”或请求失败，也用记忆给出建议——研究员已经为这个活动选过因子。
+    """
+    rankings = dict(state["rankings"])
+    for item_id, found in state["recalls"].items():
+        if found.exact is None:
+            continue
+        memory = found.exact
+        first = Pick(memory.factor, 1, MEMORY_CONFIDENCE, exact_reason(memory))
+        others = rankings[item_id].picks if item_id in rankings else []
+        rest = [p for p in others if p.factor.id != memory.factor.id][: TOP_N - 1]
+        picks = [first] + [
+            Pick(p.factor, n, p.confidence, p.reason)
+            for n, p in enumerate(rest, start=2)
+        ]
+        rankings[item_id] = Ranking(picks=picks)
+    return {"rankings": rankings}
 
 
 def save(state: State, config: RunnableConfig) -> dict:
@@ -242,19 +300,23 @@ def build_graph():
     graph = StateGraph(State)
     for name, node in [
         ("prepare", prepare),
+        ("recall", recall),
         ("expand", expand),
         ("retrieve", retrieve),
         ("rank", rank),
         ("validate", validate),
+        ("prefer", prefer),
         ("save", save),
     ]:
         graph.add_node(name, node)
     graph.add_edge(START, "prepare")
-    graph.add_edge("prepare", "expand")
+    graph.add_edge("prepare", "recall")
+    graph.add_edge("recall", "expand")
     graph.add_edge("expand", "retrieve")
     graph.add_edge("retrieve", "rank")
     graph.add_edge("rank", "validate")
-    graph.add_conditional_edges("validate", route, {"retry": "rank", "done": "save"})
+    graph.add_conditional_edges("validate", route, {"retry": "rank", "done": "prefer"})
+    graph.add_edge("prefer", "save")
     graph.add_edge("save", END)
     return graph.compile()
 
@@ -303,6 +365,7 @@ def run_matching(
             "datapoint_id": datapoint_id,
             "items": [],
             "members": {},
+            "recalls": {},
             "expansions": empty,
             "candidates": {},
             "pending": [],

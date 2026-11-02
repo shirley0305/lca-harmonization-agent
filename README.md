@@ -198,7 +198,7 @@ uv run scripts/evaluate_classification.py               # 全部；逐条结果�
 
 - `retrieve.py`：BM25 检索（搬自 PoC）。候选从数据库读、遵守因子库的来源开关；ecoinvent 同名只留一个地区代表（SG > RoW > GLO）；每条最多 40 个候选：原活动名 8 + 12 条，每个 LLM 关键词再补 4 + 8 条（去掉 "per kg" 这类泛泛之词）。本地因子按“名称 + reference_product”检索（文献因子的名称常是论文标题）；清洁化学品指向 "cleaning consumables"
 - `match.py`：两次 LLM 判断的 prompt 和检查——查询扩展（每次 20 条，每条最多 6 个关键词：活动本身、按重量计的物品的主要材料、没有专门数据集的设备的代用产品、货运车型）；排序（候选编成 C01…，只能回这些编号，编造的一律丢掉；每个候选附来源，文献 / SEFR 因子再附 about = 它代表什么产品；prompt 写明新加坡的通行做法：用电用新加坡电网因子、一般废弃物按新加坡焚烧（回收的、车辆和电池除外）、通用产品优先用通用数据集而不是某个品牌型号的研究、清洁化学品用 cleaning consumables、没写车型的货运按轻型商用车、包车按 coach；可以选相近的代用品并注明；连代用品都没有时如实说明）
-- `match_graph.py`：prepare → expand → retrieve → rank（同时发 4 个请求）→ validate →（不合法的重试一次）→ save。结果存 `ef_mapping`（预填第 1 名，状态 suggested）和 `mapping_suggestion`（Top-3，每次运行都保留）；请求失败的加 `no_suggestion` 标记，重新运行会再试；**已审核过的活动不动**
+- `match_graph.py`：prepare → recall（纠错记忆，见下面 S2）→ expand → retrieve → rank（同时发 4 个请求）→ validate →（不合法的重试一次）→ prefer → save。结果存 `ef_mapping`（预填第 1 名，状态 suggested）和 `mapping_suggestion`（Top-3，每次运行都保留）；请求失败的加 `no_suggestion` 标记，重新运行会再试；**已审核过的活动不动**
 
 在网页上运行：Inventory 页顶部 Match factors 卡片点 **Run**（和分类共用同一套后台运行和进度条：`POST /api/v1/datapoints/{id}/runs`，`{"kind": "match"}`；`GET .../runs/latest?kind=match`）。结果用 `GET /api/v1/datapoints/{id}/mappings` 读（每条活动的预填因子、最近一次运行的 Top-3 和理由、是否“没有合适因子 / 没给出建议”），活动表的 **Factor** 列显示 Matched / No suitable factor / No suggestion，悬停看 Agent 选的因子、Top-3 和理由。逐条确认 / 改选在审核页（#9）。跑过之后如果还有没结果的活动（请求失败的、后来新导入的），卡片上会出现 “Match N without suggestions” / “Classify N unclassified”：只处理这些（`{"scope": "missing"}`），已有结果的不动、不再花 token；“Run again” 是全部重跑。
 
@@ -208,6 +208,7 @@ uv run scripts/evaluate_matching.py --retrieval-only               # 只测 BM25
 uv run scripts/evaluate_matching.py --retrieval-only --expand      # 带系统的 LLM 查询扩展的召回率（只调扩展，有缓存就不调）
 uv run scripts/evaluate_matching.py --subset sample --show-misses  # 样例合同 31 条
 uv run scripts/evaluate_matching.py                                # 全部 362 条；逐条结果在 outputs/matching_eval.csv
+uv run scripts/evaluate_matching.py --memory-folds 5               # 纠错记忆（S2）的效果：5 折模拟，逐条在 outputs/matching_eval_memory.csv
 ```
 只报严格命中率（ecoinvent 按名称、SEFR / 文献按同义组）；请求失败的不算答错（单独计数，超过 5% 会警告）。
 
@@ -258,6 +259,20 @@ LCA 第 ④ 步，结果页 Analysis 卡片的 Hotspots、Contributors 和 Compl
 - `GET /api/v1/datapoints/{id}/sensitivity/{activity_id}`：一条 flow 的每个候选在每个指标下的 flow 影响、总量和变化（页面上点 flow 名字打开）
 - 计算在 `backend/app/sensitivity.py`：换成某个候选后的总量 = 现在的总量 − 这条 flow 现在的影响 + 换成候选后的影响（其余 flow 不变，用和结果页同一套数量、单位换算、因子值）；
   单位对不上又没有换算、因子在该指标下没有值时写明原因，不当 0。只是“假如”，不改数据库；要换因子还是去审核页
+
+### 纠错记忆（S2，FR-18）
+
+研究员在审核页改了 Agent 的第 1 名，系统就记下“这种活动 → 这个因子”，以后匹配时复用（类比“错题本”）。代码在 `backend/app/agent/memory.py`，表 `correction_memory`（迁移 d4f6b8c0e2a3）。
+
+- **什么时候记**：审核时最后选的因子 ≠ Agent 的第 1 名 → 记下（同一活动再被改成别的因子，以最新一次为准）；接受的因子正好是记住的那个 → 次数 +1；“没有合适因子”不记
+- **活动怎么算同一个**：脱敏后的名字规范化（小写、去标点和虚词、复数变单数）+ 标准单位；同名不同单位是两条记忆。全局通用，不属于某个研究
+- **怎么用**：原题（同一活动）→ `prefer` 节点用代码把记住的因子放第 1 名，置信度 0.95，理由写 “From the researcher's earlier correction …”，LLM 的其他建议顺延（LLM 失败也照样有建议）；相似的题（同单位、词语重合度 ≥ 0.5，最多 3 条）→ 它们的因子一定加进候选（排最前面），排序 prompt 末尾列成 “PAST CORRECTIONS” 例子，由 LLM 判断要不要用。没有记忆时 prompt 和以前完全一样
+- 只存脱敏后的活动名；发给 LLM 的例子只有活动名、单位和候选编号
+- `GET /api/v1/correction-memory`：全部记忆（活动名、单位、因子、次数、最后修改人和时间），最近改的在前
+- `DELETE /api/v1/correction-memory/{id}`：删一条记错的（写审计日志；审核人不能删）
+- 页面：这一版不改界面，审核页的理由里直接能看到 “From the researcher's earlier correction”
+- 效果评估：`uv run scripts/evaluate_matching.py --memory-folds 5`。活动固定分成 5 份，每次用另外 4 份的专家选择当“过去的纠正”，匹配剩下的 1 份；同一份活动不带 / 带记忆各跑一次（其他条件相同，差别只来自记忆），按“有原题记忆 / 只有相似记忆 / 没有”分组报告 Top-1 / Top-3；另外报告有多少活动在多个合同里重复出现（真实使用中第一次纠正后，以后都会命中原题）
+- 结果（11/2，362 条，DeepSeek）：Top-1 **66% → 75%**、Top-3 **80% → 84%**。有相似记忆的 167 条 Top-1 70% → 89%（32 条变对、1 条变错）；有原题记忆的 10 条 80% → 100%；没有记忆的 185 条 62% → 62%，没受影响。另外 240 / 362 个活动在 2 个以上合同里出现，所有出现中 83% 是第一次之后的，纠正一次以后都能直接用上记忆。记忆来自同一位专家的选择，专家的惯例前后一致，所以这个结果偏乐观：真实使用时记忆来自研究员自己的纠正
 
 ### 数据质量评分（S1，FR-17）
 

@@ -5,7 +5,14 @@
   uv run scripts/evaluate_matching.py --retrieval-only --expand         # 检索召回率，带系统的 LLM 查询扩展（只调扩展，约 19 次；有缓存就不调）
   uv run scripts/evaluate_matching.py --subset sample                   # 样例合同：完整流水线（会调用 LLM）
   uv run scripts/evaluate_matching.py                                   # 全部 362 个活动
+  uv run scripts/evaluate_matching.py --memory-folds 5                 # 纠错记忆（S2）的效果：5 折模拟
   加 --show-misses 列出没检索到 / 没选对的活动；加 --fresh 不用缓存重新问 LLM
+
+纠错记忆模拟（--memory-folds N）：活动按编号固定分成 N 份；每次用其他 N−1 份的专家选择当“研究员过去的纠正”
+（写进 correction_memory），匹配剩下的一份。同一份活动先不带记忆、再带记忆各跑一次（查询扩展的分批相同，
+不带记忆的排序问题和以前一字不差 → 大多从缓存来），两次的差别只来自记忆。结果按“有原题记忆 / 只有相似记忆 / 没有”分组。
+评估活动按“活动名 + 单位”去过重，所以原题记忆很少；同一活动在多个合同里重复出现时，真实使用中第一次纠正后
+以后都会命中原题——脚本另外报告这类活动有多少（不调用 LLM）。
 
 完整流水线 = 系统里的 run_matching（查询扩展 → 检索 → Top-3 → 防编造 → 存表），
 在内存数据库里跑：因子库从 data/app.db 复制过来，真实数据库不会被改动。
@@ -25,25 +32,27 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "backend"))
 
-from sqlalchemy import insert, select  # noqa: E402
-from sqlalchemy.orm import Session  # noqa: E402
+from sqlalchemy import insert, select
+from sqlalchemy.orm import Session
 
-from app.agent import match, match_graph  # noqa: E402
-from app.agent.llm import LLMClient, llm_from_env  # noqa: E402
-from app.agent.match import MatchItem, expand_prompt, parse_expansions  # noqa: E402
-from app.agent.match_graph import run_matching  # noqa: E402
-from app.agent.retrieve import factor_index  # noqa: E402
-from app.agent.scrub import scrub  # noqa: E402
-from app.db import Base, SessionLocal, make_engine  # noqa: E402
-from app.models import (  # noqa: E402
+from app.agent import match, match_graph
+from app.agent.llm import LLMClient, llm_from_env
+from app.agent.match import MatchItem, expand_prompt, parse_expansions
+from app.agent.match_graph import run_matching
+from app.agent.memory import activity_key, load_memories, recall
+from app.agent.retrieve import factor_index
+from app.agent.scrub import scrub
+from app.db import Base, SessionLocal, make_engine
+from app.models import (
     Activity,
+    CorrectionMemory,
     Datapoint,
     EfMapping,
     EmissionFactor,
     FactorSource,
     Project,
 )
-from app.units import standardize  # noqa: E402
+from app.units import standardize
 
 DATA = ROOT / "data" / "private"
 OUT = ROOT / "outputs"
@@ -124,6 +133,232 @@ def system_expansions(acts: list[dict]) -> dict[str, list[str]]:
     return {aid: by_item.get(i, []) for aid, i in item_of.items()}
 
 
+def fold_of(activity_id: str, folds: int) -> int:
+    """活动编号 → 第几份（固定的：同样的编号每次分到同一份，结果可复现）。"""
+    return int(hashlib.sha256(activity_id.encode()).hexdigest(), 16) % folds
+
+
+def add_memories(
+    session: Session, acts: list[dict], answers: dict[str, list[str]]
+) -> int:
+    """把这些活动的专家选择写成纠错记忆（模拟研究员在以前的研究里改过）。返回写了几条。
+
+    专家给过几个因子时用第一个；规范化后同名同单位的只记第一条（和系统的唯一约束一样）。
+    """
+    id_of = dict(session.execute(select(EmissionFactor.code, EmissionFactor.id)).all())
+    seen: set[tuple[str, str]] = set()
+    for a in acts:
+        factor_id = next(
+            (id_of[c] for c in answers[a["activity_id"]] if c in id_of), None
+        )
+        if factor_id is None:
+            continue
+        _, std_unit = standardize(1.0, a["unit"])
+        key = activity_key(
+            Activity(raw_name=a["activity"], unit=a["unit"], std_unit=std_unit)
+        )
+        if not key[0] or key in seen:
+            continue
+        seen.add(key)
+        session.add(
+            CorrectionMemory(
+                factor_id=factor_id,
+                activity_name_norm=key[0],
+                activity_name=scrub(a["activity"]),
+                unit=key[1],
+                updated_by="evaluation",
+            )
+        )
+    session.flush()
+    return len(seen)
+
+
+def match_and_score(
+    acts: list[dict],
+    llm: "CachingLLM",
+    truth: dict[str, set[str]],
+    identity,
+    names: dict[str, str],
+    answers: dict[str, list[str]],
+    memory_from: list[dict] | None = None,
+) -> tuple[list[dict], object]:
+    """内存数据库里跑一次系统的 run_matching 并逐条打分。memory_from：这些活动的专家选择先写成纠错记忆。"""
+    engine = make_engine("sqlite://")
+    Base.metadata.create_all(engine)
+    with Session(engine) as session:
+        copy_factor_library(session)
+        if memory_from:
+            add_memories(session, memory_from, answers)
+        memories = load_memories(session)
+        dp = Datapoint(project=Project(name="eval"), name="eval")
+        session.add(dp)
+        session.flush()
+        rows = {}
+        for a in acts:
+            _, std_unit = standardize(1.0, a["unit"])
+            rows[a["activity_id"]] = Activity(
+                datapoint_id=dp.id,
+                raw_name=a["activity"],
+                name_scrubbed=a["activity"],
+                unit=a["unit"],
+                std_unit=std_unit,
+                flow_type=a["io"] or None,
+            )
+        session.add_all(rows.values())
+        session.flush()
+        result = run_matching(session, dp.id, llm)
+
+        code_of = {f.id: f.code for f in session.scalars(select(EmissionFactor))}
+        cand_of = {
+            aid: result.candidates[item]
+            for item, aids in result.members.items()
+            for aid in aids
+        }
+        out_rows = []
+        for a in acts:
+            activity = rows[a["activity_id"]]
+            mapping = session.scalars(
+                select(EfMapping).where(EfMapping.activity_id == activity.id)
+            ).one()
+            picks = [code_of[s.factor_id] for s in mapping.suggestions]
+            t = truth[a["activity_id"]]
+            found = recall(
+                scrub(a["activity"]), activity.std_unit or activity.unit, memories
+            )
+            out_rows.append(
+                {
+                    "activity_id": a["activity_id"],
+                    "activity": a["activity"],
+                    "unit": a["unit"],
+                    "expert": "; ".join(
+                        names.get(c, c) for c in answers[a["activity_id"]]
+                    ),
+                    "agent_1": names.get(picks[0], "") if picks else "",
+                    "agent_2": names.get(picks[1], "") if len(picks) > 1 else "",
+                    "agent_3": names.get(picks[2], "") if len(picks) > 2 else "",
+                    "confidence_1": mapping.suggestions[0].confidence if picks else "",
+                    "no_suitable": mapping.no_suitable_factor,
+                    # 请求失败（没给出建议）不算答错：单独计数，不进准确率的分母（NFR-10）
+                    "failed": not picks and not mapping.no_suitable_factor,
+                    "retrieved": bool(
+                        t & {identity(c.code) for c in cand_of[activity.id]}
+                    ),
+                    "top1": bool(picks) and identity(picks[0]) in t,
+                    "top3": any(identity(c) in t for c in picks),
+                    "memory": "exact"
+                    if found.exact
+                    else "similar"
+                    if found.similar
+                    else "none",
+                }
+            )
+    engine.dispose()
+    return out_rows, result
+
+
+def score(rows: list[dict]) -> tuple[int, int, int, int]:
+    """(答了的条数, Top-1 命中, Top-3 命中, 失败条数)"""
+    answered = [r for r in rows if not r["failed"]]
+    return (
+        len(answered),
+        sum(r["top1"] for r in answered),
+        sum(r["top3"] for r in answered),
+        len(rows) - len(answered),
+    )
+
+
+def pct(hit: int, n: int) -> str:
+    return f"{hit}/{n} = {hit / n:.0%}" if n else "-"
+
+
+def memory_simulation(acts, answers, folds, llm, truth, identity, names) -> None:
+    """--memory-folds：每份活动不带记忆、带记忆各跑一次，按记忆类型分组比较。"""
+    before, after = {}, {}
+    for k in range(folds):
+        test = [a for a in acts if fold_of(a["activity_id"], folds) == k]
+        others = [a for a in acts if fold_of(a["activity_id"], folds) != k]
+        print(
+            f"fold {k + 1}/{folds}: {len(test)} activities, memory from {len(others)}"
+        )
+        try:
+            plain, _ = match_and_score(test, llm, truth, identity, names, answers)
+            remembered, _ = match_and_score(
+                test, llm, truth, identity, names, answers, memory_from=others
+            )
+        finally:
+            llm.save()
+        before.update({r["activity_id"]: r for r in plain})
+        after.update({r["activity_id"]: r for r in remembered})
+
+    print(f"\n{llm.hits} answers from cache")
+    print(
+        "group            n    without memory (Top-1 | Top-3)      with memory (Top-1 | Top-3)"
+    )
+    for group in ("exact", "similar", "none", "all"):
+        ids = [i for i, r in after.items() if group == "all" or r["memory"] == group]
+        b = score([before[i] for i in ids])
+        a = score([after[i] for i in ids])
+        print(
+            f"{group:10s} {len(ids):5d}    {pct(b[1], b[0]):>14s} | {pct(b[2], b[0]):>14s}"
+            f"    {pct(a[1], a[0]):>14s} | {pct(a[2], a[0]):>14s}"
+        )
+    failed = sum(r["failed"] for r in after.values()) + sum(
+        r["failed"] for r in before.values()
+    )
+    if failed > 0.05 * 2 * len(acts):
+        print(
+            f"WARNING: {failed} failed requests - run again (cached answers are reused)."
+        )
+
+    OUT.mkdir(exist_ok=True)
+    path = OUT / "matching_eval_memory.csv"
+    with open(path, "w", newline="", encoding="utf-8") as f:
+        fields = ["activity_id", "activity", "unit", "memory", "expert"]
+        w = csv.DictWriter(
+            f,
+            fields
+            + [
+                "before_1",
+                "before_top1",
+                "before_top3",
+                "after_1",
+                "after_top1",
+                "after_top3",
+            ],
+        )
+        w.writeheader()
+        for i, r in after.items():
+            w.writerow(
+                {k: r[k] for k in fields}
+                | {
+                    "before_1": before[i]["agent_1"],
+                    "before_top1": before[i]["top1"],
+                    "before_top3": before[i]["top3"],
+                    "after_1": r["agent_1"],
+                    "after_top1": r["top1"],
+                    "after_top3": r["top3"],
+                }
+            )
+    print(f"details: {path}")
+
+
+def recurring_activities(acts: list[dict]) -> None:
+    """同一活动（名字 + 单位）出现在几个合同里：出现 ≥ 2 次的，真实使用中第一次纠正后以后都命中原题。"""
+    sources = {
+        r["activity_id"]: [s for s in r["source_files"].split(";") if s]
+        for r in read_csv("activity_sources.csv")
+    }
+    ids = [a["activity_id"] for a in acts]
+    occurrences = sum(len(sources.get(i, [])) for i in ids)
+    repeated = [i for i in ids if len(sources.get(i, [])) >= 2]
+    later = sum(len(sources[i]) - 1 for i in repeated)
+    print(
+        f"\nrecurring activities: {len(repeated)}/{len(ids)} appear in 2+ source files; "
+        f"of {occurrences} activity occurrences, {later} ({later / occurrences:.0%}) come after "
+        "the first one and would get an exact memory once it is corrected"
+    )
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument(
@@ -151,6 +386,12 @@ def main() -> None:
         "--expand",
         action="store_true",
         help="和 --retrieval-only 一起用：检索时带上系统的 LLM 查询扩展（和完整流水线同一份缓存）",
+    )
+    ap.add_argument(
+        "--memory-folds",
+        type=int,
+        metavar="N",
+        help="纠错记忆（S2）的效果：N 折模拟（会调用 LLM，见文件开头说明）",
     )
     args = ap.parse_args()
     if args.expand_batch:
@@ -237,74 +478,17 @@ def main() -> None:
 
     # ---- 完整流水线：内存数据库 + 系统里的 run_matching ----
     llm = CachingLLM(llm_from_env(), OUT / "match_llm_cache.json", fresh=args.fresh)
-    engine = make_engine("sqlite://")
-    Base.metadata.create_all(engine)
-    with Session(engine) as session:
-        copy_factor_library(session)
-        dp = Datapoint(project=Project(name="eval"), name="eval")
-        session.add(dp)
-        session.flush()
-        rows = {}
-        for a in acts:
-            _, std_unit = standardize(1.0, a["unit"])
-            rows[a["activity_id"]] = Activity(
-                datapoint_id=dp.id,
-                raw_name=a["activity"],
-                name_scrubbed=a["activity"],
-                unit=a["unit"],
-                std_unit=std_unit,
-                flow_type=a["io"] or None,
-            )
-        session.add_all(rows.values())
-        session.flush()
-        print(f"Matching {n} activities with {llm.model} …")
-        try:
-            result = run_matching(session, dp.id, llm)
-        finally:
-            llm.save()
-
-        code_of = {f.id: f.code for f in session.scalars(select(EmissionFactor))}
-        cand_of = {
-            aid: result.candidates[item]
-            for item, aids in result.members.items()
-            for aid in aids
-        }
-        out_rows, top1, top3, recall, failed = [], 0, 0, 0, 0
-        for a in acts:
-            activity = rows[a["activity_id"]]
-            mapping = session.scalars(
-                select(EfMapping).where(EfMapping.activity_id == activity.id)
-            ).one()
-            picks = [code_of[s.factor_id] for s in mapping.suggestions]
-            t = truth[a["activity_id"]]
-            hit1 = bool(picks) and identity(picks[0]) in t
-            hit3 = any(identity(c) in t for c in picks)
-            found = bool(t & {identity(c.code) for c in cand_of[activity.id]})
-            # 请求失败（没给出建议）不算答错：单独计数，不进准确率的分母（NFR-10）
-            no_answer = not picks and not mapping.no_suitable_factor
-            failed += no_answer
-            if not no_answer:
-                top1, top3 = top1 + hit1, top3 + hit3
-            recall += found
-            out_rows.append(
-                {
-                    "activity_id": a["activity_id"],
-                    "activity": a["activity"],
-                    "unit": a["unit"],
-                    "expert": "; ".join(
-                        names.get(c, c) for c in answers[a["activity_id"]]
-                    ),
-                    "agent_1": names.get(picks[0], "") if picks else "",
-                    "agent_2": names.get(picks[1], "") if len(picks) > 1 else "",
-                    "agent_3": names.get(picks[2], "") if len(picks) > 2 else "",
-                    "confidence_1": mapping.suggestions[0].confidence if picks else "",
-                    "no_suitable": mapping.no_suitable_factor,
-                    "failed": no_answer,
-                    "retrieved": found,
-                    "top1": hit1,
-                    "top3": hit3,
-                }
-            )
+    if args.memory_folds:
+        memory_simulation(acts, answers, args.memory_folds, llm, truth, identity, names)
+        recurring_activities(acts)
+        return
+    print(f"Matching {n} activities with {llm.model} …")
+    try:
+        out_rows, result = match_and_score(acts, llm, truth, identity, names, answers)
+    finally:
+        llm.save()
+    answered, top1, top3, failed = score(out_rows)
+    recall_hits = sum(r["retrieved"] for r in out_rows)
 
     OUT.mkdir(exist_ok=True)
     with open(OUT / "matching_eval.csv", "w", newline="", encoding="utf-8") as f:
@@ -317,8 +501,9 @@ def main() -> None:
     print(
         f"no suggestion (failed): {result.no_suggestion}; no suitable factor: {result.no_suitable}; errors: {len(result.errors)}"
     )
-    print(f"retrieval recall (with query expansion): {recall}/{n} = {recall / n:.0%}")
-    answered = n - failed
+    print(
+        f"retrieval recall (with query expansion): {recall_hits}/{n} = {recall_hits / n:.0%}"
+    )
     if answered:
         print(
             f"Top-1: {top1}/{answered} = {top1 / answered:.0%}   Top-3: {top3}/{answered} = {top3 / answered:.0%}"

@@ -105,12 +105,34 @@ def parse_expansions(answer: dict, items: list[MatchItem]) -> dict[int, list[str
 # ---- 排序 ----
 
 
-def rank_prompt(item: MatchItem, candidates: list[Candidate]) -> str:
+def rank_prompt(
+    item: MatchItem,
+    candidates: list[Candidate],
+    examples: list[tuple[str, str, int]] | tuple = (),
+) -> str:
+    """examples：纠错记忆里的相似活动 (活动名, 单位, 研究员选的因子 id)，S2。
+
+    例子用候选编号指向因子（因子已由 retrieve 加进候选）；没有例子时 prompt 和以前完全一样
+    （system prompt 不变，评估脚本的缓存仍然有效）。
+    """
     lines = "\n".join(_candidate_line(n, c) for n, c in enumerate(candidates, start=1))
-    return (
+    text = (
         f"ACTIVITY\n  name: {item.name}\n  unit: {item.unit}\n  direction: {item.flow_type or 'n/a'}\n"
         f"\nCANDIDATES (id | name | unit | geography | source | about)\n{lines}"
     )
+    number = {c.id: n for n, c in enumerate(candidates, start=1)}
+    shown = [
+        f'  - "{name}" ({unit or "no unit"}) -> C{number[factor_id]:02d}'
+        for name, unit, factor_id in examples
+        if factor_id in number
+    ]
+    if shown:
+        text += (
+            "\n\nPAST CORRECTIONS (the researcher chose these factors for similar activities; "
+            "follow them when this activity is the same kind of thing, otherwise ignore them)\n"
+            + "\n".join(shown)
+        )
+    return text
 
 
 def _candidate_line(n: int, c: Candidate) -> str:
