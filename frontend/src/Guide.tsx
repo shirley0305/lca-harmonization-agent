@@ -37,7 +37,7 @@ const GUIDES: Record<Page, Section> = {
     title: 'Inventory',
     what: 'Step 2 turns the activity files into one inventory: every flow with its quantity, stage and category.',
     how: [
-      'Import a file (Matrix, activity list or calculation sheet). Unknown layouts ask you to confirm the columns.',
+      'Import a file (Matrix, activity list, calculation sheet or a Word LCA report). Unknown layouts ask you to confirm the columns.',
       'Classify: the agent gives each activity a hotspot category; you can change any of them in the table.',
       'Match factors: the agent suggests up to three emission factors per activity, with its reasons.',
       'Table or Process map: the same activities as a list, or as a diagram of processes and the flows between them.',

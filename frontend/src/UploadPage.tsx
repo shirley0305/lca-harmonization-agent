@@ -81,6 +81,7 @@ function ImportSummary({ result, onClose }: { result: ImportResult; onClose?: ()
   const isList = result.layout === 'activity_list'
   const isCalc = result.layout === 'calculation_sheet'
   const isMapped = result.layout === 'mapped_table'
+  const isReport = result.layout === 'report_tables'
   return (
     <Alert
       type={result.warnings.length > 0 ? 'warning' : 'success'}
@@ -102,6 +103,12 @@ function ImportSummary({ result, onClose }: { result: ImportResult; onClose?: ()
             <div>
               Calculation sheet: quantities were read from the column &lsquo;Quantity (for input into LCA
               Platform)&rsquo;. The sheet has no reference flow; set it in the goal and scope.
+            </div>
+          )}
+          {isReport && (
+            <div>
+              LCA report: read the inventory tables ({result.sheet}). Quantities are as given in the report
+              (often per day); set the reference flow in the goal and scope.
             </div>
           )}
           <div>
@@ -383,7 +390,7 @@ export default function UploadPage({ datapoint, onImported, go }: Props) {
       {!canEdit && <Alert type="info" showIcon title={REVIEWER_CANNOT} />}
       <Upload.Dragger
         disabled={!canEdit}
-        accept=".xlsx,.csv"
+        accept=".xlsx,.csv,.docx"
         showUploadList={false}
         // 返回 false：不让 antd 自己上传，我们用 previewFile 自己发请求
         beforeUpload={(f) => {
@@ -400,7 +407,7 @@ export default function UploadPage({ datapoint, onImported, go }: Props) {
         <Typography.Paragraph style={{ margin: 0, fontWeight: 500 }}>
           Drop an activity file here, or click to choose one
         </Typography.Paragraph>
-        <Typography.Text type="secondary">Excel (.xlsx) or CSV, up to 50 MB</Typography.Text>
+        <Typography.Text type="secondary">Excel (.xlsx), CSV or a Word LCA report (.docx), up to 50 MB</Typography.Text>
       </Upload.Dragger>
 
       {error && <Alert type="error" showIcon title={error} />}
