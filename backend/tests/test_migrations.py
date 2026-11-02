@@ -109,3 +109,43 @@ def test_user_sign_in_migration_allows_the_admin_role(tmp_path):
             == "researcher"
         )
     engine.dispose()
+
+
+def test_old_activities_get_their_standard_units(tmp_path):
+    """11/2：10/16 加单位标准化之前导入的活动 std_unit 是空的 → 迁移按原单位补上；认不出的仍留空。"""
+    url = f"sqlite:///{tmp_path / 'test.db'}"
+    config = _alembic_config(url)
+    command.upgrade(config, "d4f6b8c0e2a3")
+    engine = make_engine(url)
+    with engine.begin() as connection:
+        connection.execute(
+            text(
+                "INSERT INTO project (id, name, created_at) VALUES (1, 'P', CURRENT_TIMESTAMP)"
+            )
+        )
+        connection.execute(
+            text("INSERT INTO datapoint (id, project_id, name) VALUES (1, 1, 'D')")
+        )
+        for name, quantity, unit in [
+            ("Electricity", 2.0, "kWh"),
+            ("Bus", 750.0, "pax-km"),
+            ("Mystery", 1.0, "bananas"),
+        ]:
+            connection.execute(
+                text(
+                    "INSERT INTO activity (datapoint_id, raw_name, name_scrubbed, quantity, unit) "
+                    "VALUES (1, :n, :n, :q, :u)"
+                ),
+                {"n": name, "q": quantity, "u": unit},
+            )
+    command.upgrade(config, "head")
+    with engine.connect() as connection:
+        rows = connection.execute(
+            text("SELECT raw_name, std_quantity, std_unit FROM activity ORDER BY id")
+        ).all()
+    assert rows == [
+        ("Electricity", 2.0, "kWh"),
+        ("Bus", 750.0, "person*km"),
+        ("Mystery", None, None),
+    ]
+    engine.dispose()

@@ -13,6 +13,7 @@ from app.agent.runner import fail_interrupted_runs
 from app.api import (
     auth,
     dashboard,
+    data_checks,
     data_quality,
     export,
     factors,
@@ -66,6 +67,7 @@ for module in (
     sensitivity,
     export,
     dashboard,
+    data_checks,
     data_quality,
     memory,
 ):

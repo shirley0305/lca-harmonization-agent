@@ -259,31 +259,34 @@ def import_matrix(
 
     # ---- 活动（单位同时标准化，原单位保留）----
     unrecognised: Counter[str] = Counter()
+    created: list[Activity] = []
     for flow in extraction.flows:
         std_quantity, std_unit = standardize(flow.quantity, flow.unit)
         if std_unit is None and flow.unit:
             unrecognised[flow.unit] += 1
         stage = by_name.get(flow.stage.lower())
         process = processes[flow.process.lower()]
-        session.add(
-            Activity(
-                datapoint_id=dp.id,
-                source_file_id=source.id,
-                source_row=flow.source_row,
-                raw_name=flow.name,
-                # 发给 LLM 之前的脱敏（去掉公司名等）在 #8 匹配因子时做；这里先原样
-                name_scrubbed=flow.name,
-                quantity=flow.quantity,
-                unit=flow.unit,
-                std_quantity=std_quantity,
-                std_unit=std_unit,
-                stage=flow.stage,
-                process=flow.process,
-                stage_id=stage.id if stage else None,
-                process_id=process.id,
-                flow_type=flow.flow_type,
-            )
+        activity = Activity(
+            datapoint_id=dp.id,
+            source_file_id=source.id,
+            source_row=flow.source_row,
+            raw_name=flow.name,
+            # 发给 LLM 之前的脱敏（去掉公司名等）在 #8 匹配因子时做；这里先原样
+            name_scrubbed=flow.name,
+            quantity=flow.quantity,
+            unit=flow.unit,
+            std_quantity=std_quantity,
+            std_unit=std_unit,
+            stage=flow.stage,
+            process=flow.process,
+            stage_id=stage.id if stage else None,
+            process_id=process.id,
+            flow_type=flow.flow_type,
         )
+        session.add(activity)
+        created.append(activity)
+    session.flush()
+    _flag_issues(session, extraction, created)
 
     # ---- 过程链 ----
     for link in extraction.links:
@@ -352,6 +355,28 @@ def import_matrix(
         empty_rows=len(extraction.empty_rows),
         warnings=warnings,
     )
+
+
+def _flag_issues(
+    session: Session, extraction: MatrixExtraction, activities: list[Activity]
+) -> None:
+    """读文件时发现的数据问题（FR-16）挂到对应的活动上：同一行读出来的活动（矩阵一行在几个阶段
+    各是一条）都挂；Word 报告的问题带过程名，只挂那个过程的。存进 quality_flag，研究员修好或确认后消失。"""
+    by_row: dict[int, list[Activity]] = {}
+    for a in activities:
+        if a.source_row is not None:
+            by_row.setdefault(a.source_row, []).append(a)
+    seen: set[tuple[int, str]] = set()
+    for issue in extraction.issues:
+        for a in by_row.get(issue.source_row, []):
+            if issue.process is not None and a.process != issue.process:
+                continue
+            if (a.id, issue.type) in seen:
+                continue  # 同一条活动同一类问题只记一次（矩阵一行可能在几个阶段都写反）
+            seen.add((a.id, issue.type))
+            session.add(
+                QualityFlag(activity_id=a.id, type=issue.type, message=issue.message)
+            )
 
 
 def relink_unassigned(session: Session, dp: Datapoint) -> None:

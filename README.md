@@ -299,6 +299,29 @@ LCA 第 ④ 步，结果页 Analysis 卡片的 Hotspots、Contributors 和 Compl
 - 页面（`frontend/src/DataQualityPanel.tsx`，10/26 照用户确认的效果图）：结果页 Analysis 卡片的 **Data quality** 标签——上面一排 5 个维度的加权分（1–5 细线上一个小圆点），下面是算进结果的 flow，占比大的在前（先列 10 条，可展开），每个维度一个分：4–5 用琥珀色小字、研究员改过的旁边一个绿色小点；可只看 4–5 分或改过的。点一条 flow 打开抽屉：每个维度选 1–5，下面是规则的建议和理由；改了分必须写理由才能保存，“Use suggestion” 回到建议。接口另外返回每条 flow 的因子地区、影响、占比，和规则原本的建议（`suggested_score` / `suggested_reason`）
 - 对照专家（3 个专业服务 Matrix、75 条打过分的 flow）：逐条一致率 技术 68%、时间 64%、地域 84%、完整性 100%、可靠性 81%；按专家的贡献权重算整份研究的分，5 个维度和专家汇总行相差都不超过 0.01（主要贡献的 flow 都一致，不一致的多是员工通勤这类贡献很小的行）
 
+### 自动发现数据问题（FR-16）
+
+一组“体检规则”：每条只查一种问题，查到就挂到那条活动上并写明原因（`backend/app/data_checks.py`）。研究员修好了（改单位、换因子），现算的提示自己消失；确认没问题的写一句说明标为已确认。
+
+| 类型 | 查什么 | 什么时候查 |
+| --- | --- | --- |
+| `sign` | 输入 / 输出的符号写反：矩阵的阶段列、flow 自己的 I/O 列（输入应为正、输出应为负）；计算表的负数 | 读文件时（存进 `quality_flag`） |
+| `draft_row` | 名字以括号开头，像专家的草稿备注 | 读文件时 |
+| `estimated_quantity` | Word 报告里写成范围或上限，取了中间值 / 上限 | 读文件时 |
+| `unknown_unit` | 单位空着或认不出 | 每次打开现算 |
+| `name_unit` | 活动名和单位对不上：用电不是 kWh / MJ、用水不是 m3 / l / kg（饮水机、热水器等不算） | 现算 |
+| `duplicate` | 同一个过程里同名同单位的活动出现不止一次 | 现算 |
+| `factor_kind` | 能量数量（kWh、MJ）配了不是能源的因子——疑似行错位（因子单位先标准化，Wh 和 kWh 算同一种） | 现算（匹配 / 审核后） |
+
+- `GET /api/v1/datapoints/{id}/data-checks`：每条问题的活动、阶段、过程、文件行号、类型和短标题、原因、是否已确认；未确认的在前
+- `PUT /api/v1/activities/{id}/data-checks/{type}`：`{"dismissed": true, "note": "…"}` 确认没问题（必须写说明）；`{"dismissed": false}` 撤销。审核人也能确认（只是“看过了”，不改研究数据）；审计日志记在活动名下（`dismiss_data_check` / `reopen_data_check`），导出也带上
+- 用真实数据核对（11/2）：21 个清洁 / 安保 Matrix 里，专家矩阵写反符号的 8 条（4 条阶段列、4 条 I/O 列）全部找出，另外多找出 5 条以前没发现的；1,753 个输入在自己的 I/O 列上全是正。用电 / 用水规则在 362 个评估活动里标出 3 条，都是真问题（包括“用电按小时计、配了吸尘器因子”那条行错位）
+- 没做的：计算表“Total 和上面各行之和对不上”——Total 上面是换算步骤（每件重量 × 件数…）不是零件，94 个块里 49 个本来就不相等，照查一半是误报；合计对不对由端到端核对（NFR-15）检查。“数量超出范围”——不同合同规模差很多，要按功能单位比，很多研究还没填参考流，暂不做
+- 页面（`frontend/src/DataChecksPanel.tsx`）：Inventory 页 Activities 卡片的第三个视图 **Data checks · N**（N = 未确认的条数）。每行：原文件行号、活动（阶段 · 过程）、问题短标题和原因、**Mark as OK**（弹出小框写说明，必填）；筛选 Open / Marked as OK，已确认的可以 **Reopen**。有未确认的问题时，Table 视图上方一行提示 “N possible data problems … Review data checks →”
+- 矩阵某个阶段列写反符号，只挂那个阶段的那条活动（同一行在别的阶段的那条没错，不挂）
+- 11/2 用户看后调整：问题直接显示在活动表里（活动名下面阶段后面琥珀色小字 = 问题的短标题，几条写 “N data issues”，悬停看原因）；“Needs attention” 筛选也算上没处理的数据问题；一条问题都没有时不显示 Data checks 视图
+- 迁移 `e6a8c0d2f4b5`：10/16 加单位标准化之前导入的活动没有 `std_unit` / `std_quantity`（活动表显示 “unknown unit”、数据检查误报），按原单位补上（只改数据，表结构不变）。**本机要先 `uv run alembic upgrade head`**
+
 ### 导出（Issue #12，M5）
 
 结果页（和研究总览）右上角 **Export**，选 Excel 或 JSON：`GET /api/v1/datapoints/{id}/export?format=xlsx|json&allow_open=false`。每个 datapoint 一个 Excel，JSON 是同样的内容。

@@ -1,6 +1,6 @@
 import { Select, Table, Tooltip, Typography } from 'antd'
 import type { TableColumnsType } from 'antd'
-import type { Activity, Mapping } from './api'
+import type { Activity, DataIssue, Mapping } from './api'
 import { categoryLabel, formatAmount, formatCell } from './format'
 import Status from './Status'
 import { C } from './theme'
@@ -10,6 +10,7 @@ import { useCanEdit } from './user'
 
 // 导入后的活动清单（#7；10/23 照“舒适版”效果图）：Type / Activity / Stage / Category / Amount / Unit / Factor。
 // 阶段对应不上 Goal & Scope 的、单位认不出的、还没分类的，用琥珀色小字标出来，让研究员去处理。
+// 自动发现的数据问题（FR-16）：活动名下面阶段后面加琥珀色小字（问题的短标题），悬停看原因。
 
 // 悬停卡片：白底 + 细边框 + 柔和阴影，限制宽度让长名字换行
 const card = {
@@ -52,6 +53,31 @@ function UnitCell({ a }: { a: Activity }) {
   }
   // 长单位（如 metric ton·km）在空格处折成两行，完整显示（10/28 修：以前被截成 “metric t…”，悬停也看不到）
   return <Mono muted style={{ display: 'inline-block', lineHeight: 1.35 }}>{(a.std_unit ?? a.unit ?? '').replace('*', '·')}</Mono>
+}
+
+// 活动名下面的数据问题（FR-16）：一条写短标题，几条写 “N data issues”；悬停列出每条的标题和原因
+function IssueNote({ issues }: { issues: DataIssue[] }) {
+  const label = issues.length === 1 ? issues[0].title : `${issues.length} data issues`
+  const details = (
+    <div>
+      {issues.map((i) => (
+        <div key={i.type} style={{ marginBottom: 4 }}>
+          <div style={{ fontWeight: 600 }}>{i.title}</div>
+          <div style={{ color: C.muted }}>{i.message}</div>
+        </div>
+      ))}
+      <div style={{ color: C.muted, marginTop: 6 }}>See Data checks to fix or mark as OK.</div>
+    </div>
+  )
+  return (
+    <Tooltip title={details} {...card}>
+      <span style={{ display: 'inline-flex', minWidth: 0 }}>
+        <Status tone="attention" size={12.5} weight={500}>
+          {label}
+        </Status>
+      </span>
+    </Tooltip>
+  )
 }
 
 // 因子：状态（Matched / No factor / Failed / Not matched）；悬停看 Agent 选的因子、Top-3 和理由
@@ -104,9 +130,11 @@ interface Props {
   // 有类别清单时 Category 是下拉框，可手动改
   categories?: string[]
   onCategoryChange?: (activity: Activity, category: string | null) => void
+  // 每条活动还没处理的数据问题（FR-16）；没有就不显示
+  issues?: Map<number, DataIssue[]>
 }
 
-export default function ActivityTable({ activities, categories, onCategoryChange, mappings }: Props) {
+export default function ActivityTable({ activities, categories, onCategoryChange, mappings, issues }: Props) {
   const canEdit = useCanEdit()
   const byActivity = new Map((mappings ?? []).map((m) => [m.activity_id, m]))
   const columns: TableColumnsType<Activity> = [
@@ -130,19 +158,22 @@ export default function ActivityTable({ activities, categories, onCategoryChange
           >
             {name}
           </Typography.Paragraph>
-          {a.stage_id === null ? (
-            <Tooltip title="Not one of the stages in the goal and scope">
-              <span>
-                <Status tone="attention" size={12.5} weight={500}>
-                  {a.stage ?? 'No stage'}
-                </Status>
-              </span>
-            </Tooltip>
-          ) : (
-            <Typography.Text type="secondary" ellipsis={{ tooltip: a.stage }} style={{ fontSize: 13, display: 'block' }}>
-              {a.stage}
-            </Typography.Text>
-          )}
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+            {a.stage_id === null ? (
+              <Tooltip title="Not one of the stages in the goal and scope">
+                <span>
+                  <Status tone="attention" size={12.5} weight={500}>
+                    {a.stage ?? 'No stage'}
+                  </Status>
+                </span>
+              </Tooltip>
+            ) : (
+              <Typography.Text type="secondary" ellipsis={{ tooltip: a.stage }} style={{ fontSize: 13, minWidth: 0 }}>
+                {a.stage}
+              </Typography.Text>
+            )}
+            {issues?.get(a.id) && <IssueNote issues={issues.get(a.id)!} />}
+          </div>
         </div>
       ),
     },

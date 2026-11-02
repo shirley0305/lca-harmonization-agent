@@ -37,6 +37,9 @@ const DECISION: Record<string, [string, (n: number) => string]> = {
   set_category: ['Category', (n) => `You changed ${plural(n, 'category')}`],
   set_conversion: ['Unit conversion', (n) => `You added ${plural(n, 'unit conversion')}`],
   remove_conversion: ['Removed conversion', (n) => `You removed ${plural(n, 'unit conversion')}`],
+  // 数据问题（FR-16）：确认“没问题”或撤销
+  dismiss_data_check: ['Checked data issue', (n) => `You checked ${plural(n, 'data issue')}`],
+  reopen_data_check: ['Reopened data issue', (n) => `You reopened ${plural(n, 'data issue')}`],
 }
 const OTHER: [string, (n: number) => string] = ['Updated', (n) => `You updated ${plural(n, 'item')}`]
 

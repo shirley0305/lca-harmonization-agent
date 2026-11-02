@@ -338,6 +338,37 @@ describe('UploadPage import (#7)', () => {
     expect(screen.getByText('Output')).toBeInTheDocument() // Type 列
   })
 
+  it('marks activities with open data issues and opens the data checks (FR-16)', async () => {
+    const issue = {
+      activity_id: 1, activity: 'Laptop', stage: 'Operations', process: 'Operations', source_row: 7,
+      type: 'duplicate', title: 'Listed twice in the same process', message: "'Laptop' appears 2 times.", dismissed: false,
+    }
+    fakeBackend({
+      'GET /api/v1/datapoints/3/files': FILES,
+      'GET /api/v1/datapoints/3/activities': ACTIVITIES,
+      'GET /api/v1/datapoints/3/data-checks': { open: 1, dismissed: 0, issues: [issue] },
+    })
+    render(<UploadPage datapoint={DP} />)
+    // 活动名下面的琥珀色小字 + 表格上方的提示
+    expect(await screen.findByText('Listed twice in the same process')).toBeInTheDocument()
+    expect(screen.getByText(/1 possible data problem found/)).toBeInTheDocument()
+    fireEvent.click(screen.getByText('Data checks · 1'))
+    expect(await screen.findByRole('button', { name: 'Mark as OK' })).toBeInTheDocument()
+  })
+
+  it('hides the data checks when there are none', async () => {
+    fakeBackend({
+      'GET /api/v1/datapoints/3/files': FILES,
+      'GET /api/v1/datapoints/3/activities': ACTIVITIES,
+      'GET /api/v1/datapoints/3/data-checks': { open: 0, dismissed: 0, issues: [] },
+    })
+    render(<UploadPage datapoint={DP} />)
+    await screen.findByText('Laptop')
+    await waitFor(() => expect(screen.getByText('Process map')).toBeInTheDocument())
+    expect(screen.queryByText(/Data checks/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/possible data problem/)).not.toBeInTheDocument()
+  })
+
   it('shows the process map in its own tab', async () => {
     fakeBackend({
       'GET /api/v1/datapoints/3/files': FILES,

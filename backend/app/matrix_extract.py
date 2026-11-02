@@ -129,6 +129,22 @@ class Allocation:
 
 
 @dataclass
+class Issue:
+    """文件里某一行的数据问题（FR-16）：导入时挂到这一行读出来的活动上（quality_flag）。
+
+    和 warnings 的区别：warnings 是给研究员看一次的整段说明；issue 能对应到具体的活动，
+    导入后一直留在那条活动上，研究员修好或确认没问题后才消失。
+    """
+
+    source_row: int  # 和 ExtractedFlow.source_row 同一个行号
+    type: str  # 见 app/data_checks.py 的 CHECKS
+    message: str
+    # 只挂到这个过程的活动上；为空 = 这一行读出来的所有活动（矩阵一行在几个阶段各是一条）。
+    # Word 报告每张表的行号都从 1 开始，要靠过程名区分
+    process: str | None = None
+
+
+@dataclass
 class MatrixExtraction:
     sheet: str
     header_row: int
@@ -144,6 +160,15 @@ class MatrixExtraction:
     # 按列映射读的表（column_mapping）：研究员确认的 列号 → 含义，存进 source_file.profile
     columns: dict[str, str] | None = None
     allocation: Allocation | None = None  # 只有活动清单版式（专业服务）有
+    issues: list[Issue] = field(default_factory=list)  # 能对应到行的数据问题（FR-16）
+
+    def flag(
+        self, source_row: int, type_: str, message: str, process: str | None = None
+    ) -> None:
+        """记一个数据问题：同时写进 warnings（导入结果里显示一次）和 issues（留在活动上）。
+        process：只挂这个过程的活动（矩阵某一个阶段写反，只挂那个阶段的那条）；None = 这一行的都挂。"""
+        self.warnings.append(message)
+        self.issues.append(Issue(source_row, type_, message, process))
 
 
 def extract_matrix(data: bytes, sheet: str | None = None) -> MatrixExtraction:
@@ -255,6 +280,7 @@ def _parse(sheet: str, rows: list[list]) -> MatrixExtraction:
         )
     stages = [_text(header[c]) for c in stage_cols]
     result = MatrixExtraction(sheet=sheet, header_row=header_idx + 1, stages=stages)
+    io_cols = _io_columns(header, above)
 
     for idx in range(header_idx + 1, len(rows)):
         row = rows[idx]
@@ -295,9 +321,12 @@ def _parse(sheet: str, rows: list[list]) -> MatrixExtraction:
         for stage, value in nonzero.items():
             expected_negative = flow_type == "input"
             if (value < 0) != expected_negative:
-                result.warnings.append(
+                result.flag(
+                    excel_row,
+                    "sign",
                     f"Row {excel_row} ({first}): {flow_type} has an unexpected sign "
-                    f"in '{stage}' ({value})."
+                    f"in '{stage}' ({value}).",
+                    process=stage,
                 )
             result.flows.append(
                 ExtractedFlow(
@@ -311,6 +340,7 @@ def _parse(sheet: str, rows: list[list]) -> MatrixExtraction:
                     process=stage,
                 )
             )
+        _check_io_column(result, row, excel_row, first, flow_type, io_cols)
 
     if result.reference_flow is None:
         result.warnings.append("No reference flow (FU = 1) found.")
@@ -348,6 +378,40 @@ def _stage_columns(header, above, fu_col, conv_col) -> list[int]:
     else:
         end = len(header)
     return [c for c in range(start, end) if _text(header[c])]
+
+
+def _io_columns(header, above) -> dict[str, int]:
+    """“I/O Processes” 下面每个 flow 自己的一列：flow 名（小写）→ 列号。没有这部分时为空。"""
+    above_labels = [_text(v).lower() for v in above]
+    if "i/o processes" not in above_labels:
+        return {}
+    start = above_labels.index("i/o processes")
+    cols: dict[str, int] = {}
+    for c in range(start, len(header)):
+        name = _text(header[c]).lower()
+        if name and name not in cols:
+            cols[name] = c
+    return cols
+
+
+def _check_io_column(result, row, excel_row, name, flow_type, io_cols) -> None:
+    """flow 在自己的 I/O 列上：输入应为正（+1）、输出应为负（−1）。
+
+    依据（11/2 用 21 个清洁 / 安保 Matrix 核对）：1,753 个输入全是正；输出 354 个负、11 个正——
+    这 11 个就是专家矩阵里写反的行（其中 4 个让专家总量偏低，见 Project 文档 10）。
+    """
+    col = io_cols.get(name.lower())
+    if col is None or col >= len(row):
+        return
+    value = _number(row[col])
+    if not value or (value > 0) == (flow_type == "input"):
+        return
+    result.flag(
+        excel_row,
+        "sign",
+        f"Row {excel_row} ({name}): the {flow_type}'s own I/O column is {value:g}; "
+        f"an {flow_type} is expected to be {'positive' if flow_type == 'input' else 'negative'} there.",
+    )
 
 
 def _number(value) -> float:
@@ -652,7 +716,8 @@ def _parse_calculation_sheet(
         flow_type = next(
             (t for t in ("input", "output") if block.io.startswith(t)), None
         )
-        if block.name.startswith("("):
+        draft = block.name.startswith("(")
+        if draft:
             result.warnings.append(
                 f"Row {block.row} ({block.name}): the name in brackets looks like a draft "
                 "note; check whether it belongs in the inventory."
@@ -661,9 +726,19 @@ def _parse_calculation_sheet(
             if not value:
                 result.empty_rows.append(excel_row)
                 continue
+            if draft:  # 提示已经写过一次；问题挂到这个块读出来的每条 flow 上
+                result.issues.append(
+                    Issue(
+                        excel_row,
+                        "draft_row",
+                        f"Row {block.row}: the name in brackets looks like a draft note.",
+                    )
+                )
             if value < 0:
-                result.warnings.append(
-                    f"Row {excel_row} ({name}): negative quantity ({value})."
+                result.flag(
+                    excel_row,
+                    "sign",
+                    f"Row {excel_row} ({name}): negative quantity ({value}).",
                 )
             result.flows.append(
                 ExtractedFlow(
