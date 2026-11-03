@@ -200,6 +200,40 @@ def test_tools_return_numbers_from_the_calculation(ctx):
         TOOLS["activity_details"].run(ctx, {"activity_id": 99999})
 
 
+def test_uncertainty_and_ghg_scope_tools(ctx):
+    """11/3 补：问答也能回答“结果可信吗”“Scope 3 占多少”。"""
+    u = TOOLS["uncertainty"].run(ctx, {})
+    low, high = u["range_95_percent"]
+    assert low < u["total_per_functional_unit"] < high
+    assert re.fullmatch(r"-\d+\.\d% / \+\d+\.\d%", u["range_relative_to_total"])
+    widest = u["widest_spread_first"]
+    assert widest[0]["name"] == "Electricity"  # 占结果 73%，范围主要被它撑宽
+    assert widest[0]["share_of_the_spread"].endswith("%")
+    assert "1 best, 5 worst" in widest[0]["weakest_data_quality_score"]
+
+    g = TOOLS["ghg_scopes"].run(ctx, {})
+    scopes = {r["scope"]: r for r in g["by_scope"]}
+    assert scopes["Scope 2"]["value"] > scopes["Scope 3"]["value"]  # 电最大
+    assert sum(r["value"] for r in g["rows"]) == pytest.approx(
+        g["total_per_functional_unit"], rel=1e-3
+    )
+    # 柴油（Transport (Service related)，单位 l）：数据里没写车是谁的 → 请研究员确认
+    assert g["activities_to_check"]["count"] == 1
+    assert g["activities_to_check"]["examples"][0]["name"] == "Diesel"
+
+
+def test_charts_for_uncertainty_and_ghg_scope(ctx):
+    from app.agent.ask import chart_from, pick_chart
+
+    u = chart_from("uncertainty", TOOLS["uncertainty"].run(ctx, {}))
+    assert u["rows"][0]["label"] == "Electricity" and "range" in u["title"]
+    g = chart_from("ghg_scopes", TOOLS["ghg_scopes"].run(ctx, {}))
+    assert g["rows"][0]["label"] == "Scope 2 · Purchased electricity"
+    charts = {"top_activities": {"t": 1}, "uncertainty": u, "ghg_scopes": g}
+    assert pick_chart("How reliable is the total?", charts) is u
+    assert pick_chart("How much is Scope 3?", charts) is g
+
+
 def test_the_model_sees_scrubbed_names_only(ctx):
     a = ctx.session.scalars(
         select(Activity).where(Activity.raw_name == "Electricity")

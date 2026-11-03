@@ -27,10 +27,13 @@ from sqlalchemy.orm import Session
 
 from app.agent.llm import LLMClient, LLMFormatError
 from app.data_checks import CHECKS, find_issues
+from app.dqr import DIMENSIONS
+from app.ghg_scope import ghg_scope, label
 from app.interpretation import interpret
 from app.lcia import FlowImpact, LciaResult
 from app.models import Activity, Datapoint, EfMapping, EmissionFactor, MappingStatus
 from app.sensitivity import flow_sensitivity, most_sensitive
+from app.uncertainty import analyse
 
 MAX_STEPS = 5
 GAVE_UP = "Sorry, I could not put an answer together this time. Try asking again, perhaps in other words."
@@ -527,6 +530,97 @@ def completeness(ctx: Context, args: dict) -> dict:
     }
 
 
+def uncertainty(ctx: Context, args: dict) -> dict:
+    """95% 范围（FR-34）和撑宽范围最多的活动（11/3 补：问答以前不知道不确定性）。"""
+    from app.api.data_quality import (
+        activity_ratings,
+    )  # 放在这里：避免和接口模块循环导入
+
+    code = ctx.code(args)
+    u = analyse(
+        ctx.results(), code, activity_ratings(ctx.session, ctx.dp, ctx.activities())
+    )
+    flows = {f.activity.id: f for f in ctx.results().flows}
+
+    def weakest(scores: dict) -> str | None:
+        rated = {d: v for d, v in scores.items() if v is not None}
+        if not rated:
+            return None
+        d = max(DIMENSIONS, key=lambda d: rated.get(d, 0))
+        return f"{d} {rated[d]} (1 best, 5 worst)"
+
+    return {
+        "category": code,
+        "unit": ctx.unit(code),
+        "total_per_functional_unit": _r(u.total),
+        "range_95_percent": [_r(u.low), _r(u.high)],
+        "range_relative_to_total": (
+            f"{_pct(u.low / u.total - 1, sign=True)} / {_pct(u.high / u.total - 1, sign=True)}"
+            if u.total
+            else None
+        ),
+        "simulated_runs": u.runs,
+        "widest_spread_first": [
+            {
+                **ctx.cite(flows[f.activity_id]),
+                "share_of_result": _pct(f.share),
+                "share_of_the_spread": _pct(f.spread_share),
+                "weakest_data_quality_score": weakest(f.scores),
+            }
+            for f in u.flows[:5]
+        ],
+        "method": "Each activity varies with its data quality scores (ecoinvent pedigree method); "
+        "the factors' own uncertainty is not included.",
+    }
+
+
+def ghg_scopes(ctx: Context, args: dict) -> dict:
+    """按 GHG scope（FR-35）的总量：Scope 1 / 2 / 3 和 Scope 3 的各类别；规则拿不准的活动条数。"""
+    code = ctx.code(args)
+    it = interpret(ctx.results(), code, top=0)
+    total = it.total or 0
+    rows: dict[str, float] = {}
+    for c in it.ghg_cells:
+        rows[c.category] = rows.get(c.category, 0) + c.value
+    by_scope = {
+        n: sum(v for k, v in rows.items() if k.startswith(f"Scope {n} "))
+        for n in (1, 2, 3)
+    }
+    unsure = []
+    for a in ctx.activities():
+        g = ghg_scope(a.raw_name, a.category, a.std_unit or a.unit, a.ghg_scope)
+        if g is not None and not g.sure:
+            unsure.append(a)
+    return {
+        "category": code,
+        "unit": ctx.unit(code),
+        "total_per_functional_unit": _r(total),
+        "by_scope": [
+            {
+                "scope": f"Scope {n}",
+                "value": _r(v),
+                "share": _pct(v / total) if total else None,
+            }
+            for n, v in by_scope.items()
+        ],
+        "rows": [
+            {
+                "ghg_scope": k,
+                "value": _r(v),
+                "share": _pct(v / total) if total else None,
+            }
+            for k, v in sorted(rows.items(), key=lambda x: -abs(x[1]))
+        ],
+        "activities_to_check": {
+            "count": len(unsure),
+            "why": "Transport where the data does not say whether the company owns the vehicle "
+            "(own vehicle = Scope 1, otherwise Scope 3).",
+            "examples": [ctx.cite(a) for a in unsure[:3]],
+        },
+        "scope_names": {"1": label("1"), "2": label("2")},
+    }
+
+
 @dataclass
 class Tool:
     run: Callable[[Context, dict], dict]
@@ -544,6 +638,8 @@ TOOLS: dict[str, Tool] = {
     "hotspots": Tool(hotspots, "Results: totals by life cycle stage and the largest stage × category cells.", '{"category"?: code}'),
     "top_activities": Tool(top_activities, "Results: the activities that contribute most, with their share and factor.", '{"category"?: code, "n"?: 1-20}'),
     "sensitivity": Tool(sensitivity, "Results: how the total changes if an activity's factor is replaced by the agent's other suggestions; without activity_id, the activities whose factor choice matters most.", '{"category"?: code, "activity_id"?: id, "n"?: 1-10}'),
+    "uncertainty": Tool(uncertainty, "Results: the 95% range of the total from the data quality of each activity, and the activities that widen it most.", '{"category"?: code}'),
+    "ghg_scopes": Tool(ghg_scopes, "Results: totals by GHG scope (Scope 1 direct, Scope 2 purchased electricity, Scope 3 value chain and its categories), and activities whose scope needs checking.", '{"category"?: code}'),
     "completeness": Tool(completeness, "Results: activities not counted in the result and why.", '{"category"?: code}'),
 }  # fmt: skip
 
@@ -593,7 +689,8 @@ class Answer:
 #
 # 从这次查过的工具结果里挑最后一个能画的，画成最多 5 条横条。数字直接取工具结果，LLM 不参与，所以和计算一致。
 #   hotspots → 各阶段占比；top_activities / find_activities → 活动占比；assumptions → 假设所在活动的占比；
-#   sensitivity → 换成每个备选因子后总量变多少（有正有负）。其他工具（审核进度、数据问题、详情）不画。
+#   sensitivity → 换成每个备选因子后总量变多少（有正有负）；uncertainty → 各活动占范围宽度的比例；
+#   ghg_scopes → 各 GHG scope 的占比。其他工具（审核进度、数据问题、详情）不画。
 
 CHART_ROWS = 5
 
@@ -631,6 +728,23 @@ CHART_FOR_QUESTION = [
     (("hotspot", "stage", "where", "热点", "阶段"), "hotspots"),
     (("sensitiv", "swap", "alternative", "敏感", "换因子"), "sensitivity"),
     (("assumption", "假设"), "assumptions"),
+    (
+        ("uncertain", "range", "reliab", "trust", "confiden", "不确定", "范围", "可信"),
+        "uncertainty",
+    ),
+    (
+        (
+            "ghg",
+            "scope 1",
+            "scope 2",
+            "scope 3",
+            "scope1",
+            "scope2",
+            "scope3",
+            "direct emission",
+        ),
+        "ghg_scopes",
+    ),
     (("contribut", "largest", "biggest", "top", "贡献", "最大"), "top_activities"),
 ]
 
@@ -707,6 +821,19 @@ def chart_from(tool: str, out: dict) -> dict | None:
         rows.sort(key=lambda r: -abs(r["value"]))
         rows = rows[:CHART_ROWS]
         title = f"Change in the total{of} if one factor is swapped"
+    elif tool == "uncertainty":
+        rows = _share_rows(
+            [
+                {**a, "share": a["share_of_the_spread"]}
+                for a in out.get("widest_spread_first", [])
+            ],
+            lambda r: r["name"],
+            lambda r: r["id"],
+        )
+        title = f"Share of the 95% range{of} · widest first"
+    elif tool == "ghg_scopes":
+        rows = _share_rows(out.get("rows", []), lambda r: r["ghg_scope"])
+        title = f"Share{of} by GHG scope"
     else:
         return None
     rows = [r for r in rows if round(abs(r["value"]) * 1000) > 0]  # 0.0% 的行不画

@@ -75,6 +75,7 @@ def test_summary_follows_the_four_lca_phases(client, engine):
         "hotspots",
         "completeness",
         "data_quality",  # S1：按 GWP100 贡献加权的 DQR（10/26）
+        "uncertainty",  # FR-34：95% 范围（11/3）
         "limitations",
     ]
     assert s["goal_and_scope"]["system_boundary"] == ["Preparation", "Operations"]
@@ -87,6 +88,9 @@ def test_summary_follows_the_four_lca_phases(client, engine):
     )
     assert hot["top_contributors"][0]["flow"] == "Electricity"
     assert any("not reviewed" in t for t in s["limitations"])
+    un = s["uncertainty"]
+    assert un["category"] == "gwp100" and un["runs"] == 10_000
+    assert un["low_2_5"] < HAND_GWP / REFERENCE < un["high_97_5"]
 
 
 def test_every_exported_factor_is_traceable(client, engine):
@@ -155,8 +159,11 @@ def test_excel_has_the_sheets_and_flags_unreviewed_rows(client, engine):
         "6. Limitations",
     ):
         assert heading in summary
+    # 95% 范围（FR-34，11/3）
+    assert any(t.startswith("95% range (GWP100") for t in summary)
 
     acts = wb["Activity Table"]
+    assert "GHG scope" in [c.value for c in acts[1]]  # GHG scope 一列（FR-35）
     header = [c.value for c in acts[1]]
     rows = {
         r[header.index("Flow")]: r for r in acts.iter_rows(min_row=2, values_only=True)
