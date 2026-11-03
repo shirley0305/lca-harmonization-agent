@@ -21,6 +21,12 @@ const PATHS = {
   output: <><path d="M12 20V8M7 13l5-5 5 5" /><path d="M5 4h14" /></>,
   search: <><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></>,
   book: <><path d="M4 19.5V5a2 2 0 0 1 2-2h14v15H6a2 2 0 0 0-2 2Z" /><path d="M8 7h8" /></>,
+  chat: (
+    <>
+      <path d="M5 5h14a1.5 1.5 0 0 1 1.5 1.5v9A1.5 1.5 0 0 1 19 17h-8l-4.5 3.5V17H5a1.5 1.5 0 0 1-1.5-1.5v-9A1.5 1.5 0 0 1 5 5Z" />
+      <path d="M8.5 11h.01M12 11h.01M15.5 11h.01" strokeWidth={2.6} />
+    </>
+  ),
   help: <><circle cx="12" cy="12" r="9" /><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6v.6" /><circle cx="12" cy="17" r=".6" fill="currentColor" /></>,
   chevron: <path d="m7 10 5 5 5-5" />,
   back: <path d="M19 12H5M11 6l-6 6 6 6" />,

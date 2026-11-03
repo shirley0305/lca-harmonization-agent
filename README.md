@@ -337,6 +337,20 @@ LCA 第 ④ 步，结果页 Analysis 卡片的 Hotspots、Contributors 和 Compl
 - 限制：写在公式里的数字（如 `=2*20`）显示但不能单独改；重新导入同一个文件会回到文件里的值
 - 11/2 用户看后调整：抽屉里参数排成对齐的列（Parameter / Value / Unit / Source 表头），算出来的格子第二行写公式、左边一条细线，Change / Reset 改成小号文字链接；上传多合同的计算表时预览直接打开第一张计算表（`default_sheet`），不再停在说明页 Overview
 
+### 研究问答（C1，FR-22）
+
+页面右下角的 **Ask** 浮动按钮 → 右侧面板，任何一页都能用一句话问当前研究：数据、因子审核、结果。11/2 用户决定入口不放在结果页——每一步都可能有问题；11/3 用户选方案 B：入口从侧栏移到右下角浮动按钮（面板从右边出来、按钮也在右边；侧栏只放“去哪一页”，Library 标题去掉，Emission factors 用细线隔开）；按钮（`frontend/src/AskLauncher.tsx`）可以上下拖动，松手贴回右边缘，位置记在浏览器里；轻点或回车打开，拖完不会误开
+
+- **planner + tools**（`backend/app/agent/ask.py`）：LLM 每步回一个 JSON，要么选一个工具 + 参数，要么写回答；工具是确定性代码，数字只来自工具，LLM 不算数。和分类 / 匹配的固定流程（workflow）不同，这里由 LLM 决定查什么（agent）
+- 10 个工具：`overview`、`find_activities`、`activity_details`（数量、审核状态和 Agent 建议、结果、数据问题、计算表的推算公式和假设）、`review_status`、`data_issues`、`assumptions`（计算表里标为假设的参数，按所在活动的占比排）、`hotspots`、`top_activities`、`sensitivity`、`completeness`
+- 11/3 用 DeepSeek 在 Pro test 上实测后改：不合法的 JSON 回复让模型重说一次、连续两次就礼貌回答（`LLMFormatError`）；回答最多 4 句、不写 id 和字段名；占比、变化都写成带 % 的文字（以前只给 0.082，模型当成了 0.082 kg）；问“假设”时用 assumptions 工具，不拿因子敏感性代替
+- 安全：最多 5 次工具调用，到了必须回答；回答引用的活动必须在工具结果里出现过，否则去掉；发给 LLM 的是脱敏名（NFR-07）；还没有结果时结果类工具回 “No results yet: 原因”，不编数字
+- `POST /api/v1/datapoints/{id}/ask` `{"question", "page"}` → 回答、依据的活动、查过的工具、token；审核人也能问；每次提问记在审计表（datapoint 名下，action `ask`），不进研究的修改记录
+- 页面 `frontend/src/AskPanel.tsx`：一问一答；回答下 “Based on” 活动标签、可展开 “How this was found”；示例问题按页面变（Inventory / Review / Results）
+- 回答下面的小条形图（11/3 用户要的）：从这次查过的工具结果里挑最后一个能画的（hotspots → 各阶段占比；top_activities / find_activities → 活动占比；assumptions → 假设所在活动的占比；sensitivity → 换每个备选因子后总量的变化，负的灰色），最多 5 条；数字直接取工具结果、不经过 LLM；活动名换回原名、指标代码换成名字。审核进度、数据问题、详情不画
+- 测试：后端用剧本式假 LLM（`tests/test_ask.py`）；浏览器端到端里测试服务器的假 LLM 按剧本选工具、把工具结果写成一句话，走完 “点示例问题 → 回答 → 依据 → 查过的工具”
+- 真实效果在自己电脑上试（云端连不上 DeepSeek）：`uv run scripts/try_ask.py`（列出研究）、`uv run scripts/try_ask.py 2`（问 7 个示例问题，只读）
+
 ### 导出（Issue #12，M5）
 
 结果页（和研究总览）右上角 **Export**，选 Excel 或 JSON：`GET /api/v1/datapoints/{id}/export?format=xlsx|json&allow_open=false`。每个 datapoint 一个 Excel，JSON 是同样的内容。

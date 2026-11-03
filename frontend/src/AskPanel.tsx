@@ -1,0 +1,233 @@
+import { useEffect, useRef, useState } from 'react'
+import { Alert, Button, Input, Spin, Tooltip, Typography } from 'antd'
+import { ApiError, askQuestion, type AskAnswer, type AskChart, type Datapoint } from './api'
+import type { Page } from './pages'
+import { C } from './theme'
+import { Bar, Mono } from './ui'
+
+// 研究问答（C1，FR-22；11/3 照用户确认的效果图）：侧栏 Ask → 右侧面板，任何一页都能问当前研究。
+// 一问一答排成对话；每条回答下面是小条形图（有可画的数时）、它依据的活动（“Based on”）和可展开的 “How this was found”
+// （Agent 查了哪些工具）——研究员能检查它的思路。示例问题跟着页面变。
+// 后端见 backend/app/agent/ask.py（planner + tools，数字只来自工具）。
+
+// 页面 → 后端认的 page 代码
+const PAGE_CODE: Partial<Record<Page, string>> = {
+  overview: 'overview',
+  goal: 'goal_scope',
+  inventory: 'inventory',
+  review: 'review',
+  results: 'results',
+}
+
+const SUGGESTIONS: Partial<Record<Page, string[]>> = {
+  inventory: ['Which data problems are open?', 'Which activities are not classified?', 'Where does the electricity quantity come from?'],
+  review: ['Which factors still need review?', 'Which suggestions are uncertain?', 'Which activities have no suitable factor?'],
+  results: ['What are the main hotspots?', 'Which activity contributes most, and why?', 'How sensitive is the result to the factors?'],
+}
+const DEFAULT_SUGGESTIONS = ['What does this study cover?', 'How far is the factor review?', 'What are the main hotspots?']
+
+// “How this was found” 里每一步的说法
+function describeStep(s: AskAnswer['steps'][number]): string {
+  const a = s.args
+  const text: Record<string, string> = {
+    overview: 'Overview of the study',
+    find_activities: `Activities matching “${String(a.text ?? '')}”`,
+    activity_details: `Details of activity ${String(a.activity_id ?? '')}`,
+    review_status: 'Factor review status',
+    assumptions: 'Assumptions behind the quantities',
+    data_issues: 'Open data problems',
+    hotspots: 'Hotspots by stage',
+    top_activities: 'Largest contributors',
+    sensitivity: a.activity_id ? `Sensitivity of activity ${String(a.activity_id)}` : 'Activities most sensitive to the factor choice',
+    completeness: 'Activities not counted in the result',
+  }
+  return text[s.tool] ?? s.tool
+}
+
+// 回答下面的小条形图（11/3）：占比画绝对比例；变化按最大的那条缩放，负的用灰色。
+// 名字那一列宽一些（用户反馈：两条都截成 “Employee Commute - …” 分不清）
+function AnswerChart({ chart }: { chart: AskChart }) {
+  const max = Math.max(...chart.rows.map((r) => Math.abs(r.value)), 1e-12)
+  return (
+    <div
+      role="figure"
+      aria-label={chart.title}
+      style={{ margin: '12px 0 4px', padding: '12px 14px', border: `1px solid ${C.lineSoft}`, borderRadius: 10 }}
+    >
+      <div style={{ fontSize: 12.5, color: C.muted, marginBottom: 8 }}>{chart.title}</div>
+      {chart.rows.map((r, i) => (
+        <div
+          key={i}
+          style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1.4fr) minmax(0, 1fr) 52px', gap: 10, alignItems: 'center', margin: '5px 0' }}
+        >
+          <Typography.Text style={{ fontSize: 13, color: C.soft }} ellipsis={{ tooltip: r.label }}>
+            {r.label}
+          </Typography.Text>
+          <Bar
+            height={9}
+            share={chart.kind === 'share' ? r.value : Math.abs(r.value) / max}
+            color={chart.kind === 'change' && r.value < 0 ? C.faint : C.leafSoft}
+          />
+          <Mono muted style={{ textAlign: 'right', fontSize: 12.5 }}>
+            {r.text}
+          </Mono>
+        </div>
+      ))}
+    </div>
+  )
+}
+
+interface Turn {
+  question: string
+  answer?: AskAnswer
+  error?: string
+}
+
+function Answer({ turn }: { turn: Turn }) {
+  const [open, setOpen] = useState(false)
+  const a = turn.answer
+  return (
+    <div style={{ marginBottom: 22 }}>
+      <div
+        style={{
+          marginLeft: 'auto',
+          width: 'fit-content',
+          maxWidth: '85%',
+          background: C.leafTint,
+          borderRadius: '12px 12px 2px 12px',
+          padding: '8px 13px',
+          marginBottom: 10,
+        }}
+      >
+        {turn.question}
+      </div>
+      {turn.error && <Alert type="error" showIcon title={turn.error} />}
+      {!a && !turn.error && (
+        <span style={{ display: 'inline-flex', gap: 10, alignItems: 'center', color: C.muted, fontSize: 13.5 }}>
+          <Spin size="small" /> Looking it up…
+        </span>
+      )}
+      {a && (
+        <>
+          <div style={{ lineHeight: 1.6, whiteSpace: 'pre-wrap' }}>{a.answer}</div>
+          {a.chart && a.chart.rows.length > 0 && <AnswerChart chart={a.chart} />}
+          {a.activities.length > 0 && (
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center', marginTop: 10, fontSize: 12.5, color: C.muted }}>
+              Based on
+              {a.activities.map((x) => (
+                <Tooltip key={x.activity_id} title={x.stage ?? undefined}>
+                  <span style={{ border: `1px solid ${C.line}`, background: C.canvas, borderRadius: 7, padding: '2px 8px', color: C.leaf }}>
+                    {x.name}
+                  </span>
+                </Tooltip>
+              ))}
+            </div>
+          )}
+          {a.steps.length > 0 && (
+            <div style={{ marginTop: 8 }}>
+              <Button type="link" size="small" style={{ padding: 0, height: 'auto', fontSize: 12.5 }} onClick={() => setOpen((v) => !v)}>
+                {open ? '▾' : '▸'} How this was found · {a.steps.length} look-up{a.steps.length === 1 ? '' : 's'}
+              </Button>
+              {open && (
+                <ol style={{ margin: '8px 0 0', padding: '10px 14px 10px 32px', background: C.canvas, borderRadius: 9, fontSize: 13, color: C.soft, lineHeight: 1.8 }}>
+                  {a.steps.map((s, i) => (
+                    <li key={i}>
+                      {describeStep(s)}
+                      {s.error && <span style={{ color: C.muted }}> — not available: {s.error}</span>}
+                    </li>
+                  ))}
+                </ol>
+              )}
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  )
+}
+
+export default function AskPanel({ datapoint, page }: { datapoint: Datapoint | null; page: Page }) {
+  const [turns, setTurns] = useState<Turn[]>([])
+  const [text, setText] = useState('')
+  const busy = turns.some((t) => !t.answer && !t.error)
+  const end = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    end.current?.scrollIntoView?.({ block: 'end' })
+  }, [turns])
+
+  if (!datapoint) {
+    return <Alert type="info" showIcon title="Choose a study in the side bar to ask about it." />
+  }
+  const dp = datapoint
+
+  async function send(question: string) {
+    const q = question.trim()
+    if (!q || busy) return
+    setText('')
+    setTurns((ts) => [...ts, { question: q }])
+    const done = (patch: Partial<Turn>) =>
+      setTurns((ts) => ts.map((t, i) => (i === ts.length - 1 ? { ...t, ...patch } : t)))
+    try {
+      done({ answer: await askQuestion(dp.id, q, PAGE_CODE[page]) })
+    } catch (e) {
+      done({ error: e instanceof ApiError ? e.message : 'Could not get an answer.' })
+    }
+  }
+
+  const suggestions = SUGGESTIONS[page] ?? DEFAULT_SUGGESTIONS
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
+      <div style={{ flex: 1, overflowY: 'auto', paddingRight: 4 }}>
+        {turns.length === 0 && (
+          <Typography.Paragraph type="secondary" style={{ fontSize: 13.5 }}>
+            Ask about the data, the factor review or the results of {dp.name}. Answers use only this study; every number
+            comes from the calculation, and the activities an answer is based on are listed under it.
+          </Typography.Paragraph>
+        )}
+        {turns.map((t, i) => (
+          <Answer key={i} turn={t} />
+        ))}
+        <div ref={end} />
+      </div>
+      <div style={{ borderTop: `1px solid ${C.lineSoft}`, paddingTop: 12 }}>
+        <div style={{ fontSize: 12, color: C.muted, marginBottom: 6 }}>Try asking</div>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 12 }}>
+          {suggestions.map((s) => (
+            <button
+              key={s}
+              type="button"
+              disabled={busy}
+              onClick={() => send(s)}
+              style={{
+                border: `1px solid ${C.line}`,
+                background: C.surface,
+                borderRadius: 999,
+                padding: '4px 11px',
+                fontFamily: 'inherit',
+                fontSize: 12.5,
+                color: C.soft,
+                cursor: busy ? 'default' : 'pointer',
+              }}
+            >
+              {s}
+            </button>
+          ))}
+        </div>
+        <div style={{ display: 'flex', gap: 8 }}>
+          <Input
+            aria-label="Question"
+            placeholder={`Ask a question about ${dp.name}…`}
+            maxLength={500}
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            onPressEnter={() => send(text)}
+          />
+          <Button type="primary" loading={busy} disabled={!text.trim()} onClick={() => send(text)}>
+            Ask
+          </Button>
+        </div>
+      </div>
+    </div>
+  )
+}

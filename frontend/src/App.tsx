@@ -5,6 +5,8 @@ import CradleLogo from './CradleLogo'
 import DashboardPage from './DashboardPage'
 import FactorsPage from './FactorsPage'
 import GoalScopePage from './GoalScopePage'
+import AskLauncher from './AskLauncher'
+import AskPanel from './AskPanel'
 import Guide from './Guide'
 import Icon, { type IconName } from './Icon'
 import OverviewPage from './OverviewPage'
@@ -23,7 +25,7 @@ import { useUser } from './user'
 const { Sider, Content } = Layout
 
 // 页面框架（系统名 CRADLE；10/23 照“舒适版”效果图）：
-// 左边白色侧栏——研究卡片（上层 All studies、下层当前研究，点开切换）、Overview、LCA 四步（带图标；完成打勾、Review 显示待审数）、Library（因子库）、Guide；
+// 左边白色侧栏——研究卡片（上层 All studies、下层当前研究，点开切换）、Overview、LCA 四步（带图标；完成打勾、Review 显示待审数）、细线下 Emission factors、Guide；研究问答 Ask 是右下角浮动按钮；
 // 右边浅灰绿底——各页（页头和内容由各页自己画）。10/31 起没有顶栏：账号在侧栏左下角（AccountMenu）。
 
 const TITLES: Record<Page, string> = {
@@ -240,6 +242,7 @@ function App() {
   const [refreshKey, setRefreshKey] = useState(0)
   const [rows, setRows] = useState<DashboardRow[]>([])
   const [guideOpen, setGuideOpen] = useState(false)
+  const [askOpen, setAskOpen] = useState(false) // 研究问答（C1）：任何一页都能打开
   const [activityOpen, setActivityOpen] = useState(false) // “全部最近操作”抽屉
   // 从结果页的完整性列表点一条 flow：跳到审核页（或导入页）并定位到它
   const [focusActivity, setFocusActivity] = useState<number | null>(null)
@@ -329,7 +332,8 @@ function App() {
                 />
               ))}
             </nav>
-            <SectionLabel>Library</SectionLabel>
+            {/* 11/3：Library 只有一项，不再单独一个分区标题；一条细线和四步隔开。侧栏列表只放“去哪一页” */}
+            <div style={{ height: 1, background: C.lineSoft, margin: '12px 8px' }} />
             <NavItem icon="book" title="Emission factors" active={page === 'factors'} onClick={() => go('factors')} />
             <div style={{ flex: 1, minHeight: 24 }} />
             <NavItem icon="help" title="Guide" active={guideOpen} onClick={() => setGuideOpen(true)} />
@@ -338,8 +342,8 @@ function App() {
             <AccountMenu onManageUsers={() => go('users')} />
           </div>
         </Sider>
-        {/* 左右留白随窗口变化（24–56 px）；内容区最宽 1440，在侧栏右边居中，全屏时左右留白一样（10/30） */}
-        <Content style={{ padding: '0 clamp(24px, 3.2vw, 56px) 48px', flex: 1, minWidth: 0 }}>
+        {/* 左右留白随窗口变化（24–56 px）；内容区最宽 1440，在侧栏右边居中，全屏时左右留白一样（10/30）；底部留 104 px，滚到底时最后一行露在 Ask 浮动按钮上面（11/3） */}
+        <Content style={{ padding: '0 clamp(24px, 3.2vw, 56px) 104px', flex: 1, minWidth: 0 }}>
           <div style={{ maxWidth: 1440, margin: '0 auto' }}>
             {/* 10/31：账号挪到侧栏左下角，顶栏去掉（以前只剩一个头像，右上角空）；留一点上边距，页面标题和 logo 差不多齐 */}
             <div style={{ height: 28 }} />
@@ -412,6 +416,23 @@ function App() {
 
       <Drawer open={guideOpen} onClose={() => setGuideOpen(false)} title="Guide" size={440}>
         <Guide page={page} />
+      </Drawer>
+      {/* 研究问答（C1）入口：页面右下角的浮动按钮（11/3 用户选方案 B：面板从右边出来，按钮也在右边）；面板打开时藏起来 */}
+      {!askOpen && <AskLauncher onOpen={() => setAskOpen(true)} />}
+      {/* 研究问答：关掉再打开对话还在；换 datapoint 时重新开始（key） */}
+      <Drawer
+        open={askOpen}
+        onClose={() => setAskOpen(false)}
+        size={520}
+        title={
+          <div>
+            <div>Ask about this study</div>
+            <div style={{ fontSize: 13, fontWeight: 400, color: C.muted, marginTop: 4 }}>{datapoint?.name ?? 'No study chosen'}</div>
+          </div>
+        }
+        styles={{ body: { display: 'flex', flexDirection: 'column' } }}
+      >
+        <AskPanel key={dpKey} datapoint={datapoint} page={page} />
       </Drawer>
       <Drawer open={activityOpen} onClose={() => setActivityOpen(false)} title="Activity" size={520} destroyOnHidden>
         {datapoint && <RecentActivity datapointId={datapoint.id} refreshKey={refreshKey} full />}

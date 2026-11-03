@@ -887,3 +887,28 @@ export const changeParameter = (activityId: number, cell: string, value: number 
     method: 'PUT',
     body: JSON.stringify({ value, note }),
   })
+
+// ---- 研究问答（C1，FR-22）：侧栏 Ask，每一页都能问；Agent 自己查工具，回答注明依据的活动 ----
+
+export interface AskAnswer {
+  question: string
+  answer: string
+  activities: { activity_id: number; name: string; stage: string | null }[]
+  steps: { tool: string; args: Record<string, unknown>; error: string | null }[]
+  tokens: number
+  // 回答下面的小条形图（数字来自工具，不经过 LLM）；没有可画的为 null
+  chart?: AskChart | null
+}
+
+export interface AskChart {
+  title: string
+  kind: 'share' | 'change' // 占比 / 换因子后总量的变化（有正有负）
+  rows: { label: string; activity_id: number | null; value: number; text: string }[]
+}
+
+// page：研究员在哪一页提问（overview / goal_scope / inventory / review / results）
+export const askQuestion = (datapointId: number, question: string, page?: string) =>
+  requestJson<AskAnswer>(`/api/v1/datapoints/${datapointId}/ask`, {
+    method: 'POST',
+    body: JSON.stringify({ question, page }),
+  })

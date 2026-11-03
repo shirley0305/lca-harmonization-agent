@@ -17,6 +17,15 @@ class LLMError(Exception):
     """LLM 没给出能用的回答（网络 / 账户问题、返回的不是 JSON）。"""
 
 
+class LLMFormatError(LLMError):
+    """请求成功了，但回的不是一个 JSON 对象（真实模型偶尔会这样）。调用方可以让它重说一次。"""
+
+    def __init__(self, message: str, text: str, tokens: int = 0):
+        super().__init__(message)
+        self.text = text  # 原文（排查用）
+        self.tokens = tokens
+
+
 class LLMClient(Protocol):
     """节点眼里的 LLM：给 system + user 两段文字，返回 (解析好的 JSON, 用了多少 token)。"""
 
@@ -51,9 +60,13 @@ class OpenAICompatibleClient:
         text = response.choices[0].message.content or ""
         tokens = response.usage.total_tokens if response.usage else 0
         try:
-            return json.loads(text), tokens
+            # strict=False：字符串里有换行等控制字符也能读（模型写长回答时常见）
+            data = json.loads(text, strict=False)
         except json.JSONDecodeError as e:
-            raise LLMError("LLM did not return valid JSON.") from e
+            raise LLMFormatError("LLM did not return valid JSON.", text, tokens) from e
+        if not isinstance(data, dict):
+            raise LLMFormatError("LLM did not return a JSON object.", text, tokens)
+        return data, tokens
 
 
 def llm_from_env() -> OpenAICompatibleClient:
