@@ -22,7 +22,13 @@ const PAGE_CODE: Partial<Record<Page, string>> = {
 const SUGGESTIONS: Partial<Record<Page, string[]>> = {
   inventory: ['Which data problems are open?', 'Which activities are not classified?', 'Where does the electricity quantity come from?'],
   review: ['Which factors still need review?', 'Which suggestions are uncertain?', 'Which activities have no suitable factor?'],
-  results: ['What are the main hotspots?', 'Which activity contributes most, and why?', 'How sensitive is the result to the factors?'],
+  // 11/3：加上不确定性（FR-34）和 GHG scope（FR-35）的问题
+  results: [
+    'What are the main hotspots?',
+    'Which activity contributes most, and why?',
+    'How reliable is the total?',
+    'How much is Scope 1, 2 and 3?',
+  ],
 }
 const DEFAULT_SUGGESTIONS = ['What does this study cover?', 'How far is the factor review?', 'What are the main hotspots?']
 
@@ -40,6 +46,8 @@ function describeStep(s: AskAnswer['steps'][number]): string {
     top_activities: 'Largest contributors',
     sensitivity: a.activity_id ? `Sensitivity of activity ${String(a.activity_id)}` : 'Activities most sensitive to the factor choice',
     completeness: 'Activities not counted in the result',
+    uncertainty: 'The 95% range of the total',
+    ghg_scopes: 'Totals by GHG scope',
   }
   return text[s.tool] ?? s.tool
 }

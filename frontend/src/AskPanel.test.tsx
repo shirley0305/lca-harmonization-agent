@@ -73,7 +73,7 @@ describe('AskPanel chart', () => {
       },
     })
     render(<AskPanel datapoint={DP} page="results" />)
-    fireEvent.click(screen.getByRole('button', { name: 'How sensitive is the result to the factors?' }))
+    fireEvent.click(screen.getByRole('button', { name: 'How reliable is the total?' })) // 假后端：回答和问题无关，只看图
     const chart = await screen.findByRole('figure', { name: /if one factor is swapped/ })
     expect(chart).toHaveTextContent('+8.2%')
     expect(chart).toHaveTextContent('-0.2%')

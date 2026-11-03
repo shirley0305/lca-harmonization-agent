@@ -281,6 +281,7 @@ LCA 第 ④ 步，结果页 Analysis 卡片的 **Breakdown**（热点 + 贡献�
 - **局限**（页面上写明）：只算活动数据质量带来的不确定性，因子本身的不确定性不在因子库里；各 flow 当作互相独立（同一个因子用在多条 flow 上其实相关，范围可能偏窄）；没有分的维度按 3 分算并报告条数
 - `GET /api/v1/datapoints/{id}/uncertainty?category=gwp100`：总量、95% 范围、中位数、直方图（覆盖 0.5%–99.5%）、每条 flow 的分和贡献。一般研究（几十条 flow）约 0.5 秒
 - 页面：结果页顶部总量下面一行 “95% range a – b”；**Reliability** 标签（`ReliabilityPanel.tsx`）上面三格——95% 范围（可展开分布图）、加权 DQR、换因子的最大变化；一句结论（范围主要被哪条 flow 撑宽、它最差的是哪个维度）；下面一张表，每行一条 flow：占比、5 个 DQR 分、对范围的贡献、换因子的变化
+- 导出（11/3 补）：Summary 第 5 节多一行 “95% range”（GWP100，没选时第一个指标），JSON 的 summary 多 `uncertainty`
 - 例（端到端测试的演示合同）：332.9 kg CO2-eq / FU，95% 范围 312.4 – 355.9（−6.2% / +6.9%）；Electricity (workstation) 占结果 53%、占范围宽度 91%
 
 ### GHG scope（FR-35，11/3）
@@ -367,7 +368,7 @@ LCA 第 ④ 步，结果页 Analysis 卡片的 **Breakdown**（热点 + 贡献�
 页面右下角的 **Ask** 浮动按钮 → 右侧面板，任何一页都能用一句话问当前研究：数据、因子审核、结果。11/2 用户决定入口不放在结果页——每一步都可能有问题；11/3 用户选方案 B：入口从侧栏移到右下角浮动按钮（面板从右边出来、按钮也在右边；侧栏只放“去哪一页”，Library 标题去掉，Emission factors 用细线隔开）；按钮（`frontend/src/AskLauncher.tsx`）可以上下拖动，松手贴回右边缘，位置记在浏览器里；轻点或回车打开，拖完不会误开
 
 - **planner + tools**（`backend/app/agent/ask.py`）：LLM 每步回一个 JSON，要么选一个工具 + 参数，要么写回答；工具是确定性代码，数字只来自工具，LLM 不算数。和分类 / 匹配的固定流程（workflow）不同，这里由 LLM 决定查什么（agent）
-- 10 个工具：`overview`、`find_activities`、`activity_details`（数量、审核状态和 Agent 建议、结果、数据问题、计算表的推算公式和假设）、`review_status`、`data_issues`、`assumptions`（计算表里标为假设的参数，按所在活动的占比排）、`hotspots`、`top_activities`、`sensitivity`、`completeness`
+- 12 个工具：`overview`、`find_activities`、`activity_details`（数量、审核状态和 Agent 建议、结果、数据问题、计算表的推算公式和假设）、`review_status`、`data_issues`、`assumptions`（计算表里标为假设的参数，按所在活动的占比排）、`hotspots`、`top_activities`、`sensitivity`、`completeness`、`uncertainty`（95% 范围和撑宽范围最多的活动，11/3 补）、`ghg_scopes`（按 Scope 1 / 2 / 3 的总量和要确认的活动，11/3 补）；回答下面的图也能画这两种
 - 11/3 用 DeepSeek 在 Pro test 上实测后改：不合法的 JSON 回复让模型重说一次、连续两次就礼貌回答（`LLMFormatError`）；回答最多 4 句、不写 id 和字段名；占比、变化都写成带 % 的文字（以前只给 0.082，模型当成了 0.082 kg）；问“假设”时用 assumptions 工具，不拿因子敏感性代替
 - 安全：最多 5 次工具调用，到了必须回答；回答引用的活动必须在工具结果里出现过，否则去掉；发给 LLM 的是脱敏名（NFR-07）；还没有结果时结果类工具回 “No results yet: 原因”，不编数字
 - `POST /api/v1/datapoints/{id}/ask` `{"question", "page"}` → 回答、依据的活动、查过的工具、token；审核人也能问；每次提问记在审计表（datapoint 名下，action `ask`），不进研究的修改记录

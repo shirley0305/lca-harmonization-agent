@@ -37,6 +37,7 @@ from app.models import (
     MappingStatus,
     SourceFile,
 )
+from app.uncertainty import analyse
 
 NOT_REVIEWED = "NOT REVIEWED"
 
@@ -245,6 +246,28 @@ def _quality_summary(result: LciaResult, quality) -> dict[str, Any] | None:
     return {"category": code, "scores": {d: v.score for d, v in dims.items()}}
 
 
+def _uncertainty_summary(result: LciaResult, quality) -> dict[str, Any] | None:
+    """95% 范围（FR-34；11/3 补：导出以前没有），指标同 DQR：GWP100，没选时第一个。"""
+    codes = [c.category.code for c in result.categories]
+    if not codes:
+        return None
+    code = "gwp100" if "gwp100" in codes else codes[0]
+    if not any(f.impacts.get(code) for f in result.flows):
+        return None  # 还没有算进结果的 flow
+    u = analyse(result, code, quality)
+    unit = next(c.category.unit for c in result.categories if c.category.code == code)
+    return {
+        "category": code,
+        "unit": unit,
+        "per_functional_unit": u.total,
+        "low_2_5": u.low,
+        "high_97_5": u.high,
+        "runs": u.runs,
+        "method": "Monte Carlo over each flow's data quality scores (ecoinvent pedigree); "
+        "the factors' own uncertainty is not included.",
+    }
+
+
 def _basis(a: dict) -> str:
     return f" {a['basis']}" if a["basis"] else ""
 
@@ -373,6 +396,7 @@ def _summary(
         "hotspots": hotspots,
         "completeness": completeness,
         "data_quality": _quality_summary(result, quality),
+        "uncertainty": _uncertainty_summary(result, quality),
         "limitations": limitations,
     }
 
@@ -416,7 +440,10 @@ def to_xlsx(data: dict[str, Any]) -> bytes:
     ]  # fmt: skip
     _table(
         ws,
-        [c.replace("_", " ").capitalize() for c in cols],
+        [
+            "GHG scope" if c == "ghg_scope" else c.replace("_", " ").capitalize()
+            for c in cols
+        ],
         [[r[c] for c in cols] for r in data["activities"]],
         flag_col=len(cols) - 1,
     )
@@ -601,6 +628,13 @@ def _summary_sheet(ws, data: dict[str, Any]) -> None:
                 f"{d}: {v:.1f}" if v is not None else f"{d}: n/a"
                 for d, v in dq["scores"].items()
             ),
+        )
+
+    un = s.get("uncertainty")
+    if un:
+        pair(
+            f"95% range ({SHORT.get(un['category'], un['category'])}, {un['unit']} per FU)",
+            f"{un['low_2_5']:.4g} – {un['high_97_5']:.4g} ({un['runs']:,} runs; {un['method']})",
         )
 
     title("6. Limitations")
