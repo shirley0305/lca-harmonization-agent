@@ -61,7 +61,45 @@ def _tier1(name: str) -> str:
     return "Materials and equipment"
 
 
+def ask_answer(user: str) -> dict:
+    """研究问答（C1）的剧本：第一步按问题里的词选一个工具；拿到结果后把工具给的数字写成一句话。"""
+    body = json.loads(user)
+    q = body["question"].lower()
+    done = body["tool_results_so_far"]
+    if not done:
+        tool = (
+            "data_issues"
+            if "problem" in q
+            else "review_status"
+            if "review" in q
+            else "top_activities"
+        )
+        return {"tool": tool, "args": {}}
+    step = done[0]
+    if "error" in step:
+        return {"answer": f"Not available yet: {step['error']}", "activity_ids": []}
+    r = step["result"]
+    if step["tool"] == "top_activities":
+        top = r["activities"][0]
+        return {
+            "answer": f"The largest contributor is {top['name']} with {top['value']} "
+            f"per functional unit ({top['share']} of {r['total_per_functional_unit']}).",
+            "activity_ids": [top["id"]],
+        }
+    if step["tool"] == "review_status":
+        return {
+            "answer": f"{r['approved']} of {r['activities']} activities are approved.",
+            "activity_ids": [],
+        }
+    return {
+        "answer": f"There are {r['open_issues']} open data problems.",
+        "activity_ids": [i["id"] for i in r["issues"]],
+    }
+
+
 def answer(system: str, user: str) -> dict:
+    if system.startswith("You answer a researcher's questions"):  # 研究问答（C1）
+        return ask_answer(user)
     if system == EXPAND_PROMPT:
         rows = json.loads(user)["activities"]
         return {"results": [{"id": a["id"], "queries": [a["activity"]]} for a in rows]}

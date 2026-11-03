@@ -89,6 +89,17 @@ test('a study goes through all four steps in the browser', async ({ page }) => {
   await page.getByRole('button', { name: 'Export anyway' }).click() // 还有没审核的行：确认后照样导出
   expect((await download).suggestedFilename()).toMatch(/\.xlsx$/)
 
+  // ---- 研究问答（C1）：侧栏 Ask → 点示例问题 → 回答 + 依据的活动 + 查了哪些工具（测试服务器的假 LLM 按剧本答）----
+  await page.getByRole('button', { name: 'Ask', exact: true }).click()
+  const ask = page.getByRole('dialog', { name: /Ask about this study/ })
+  await ask.getByRole('button', { name: 'What are the main hotspots?' }).click()
+  await expect(ask.getByText(/The largest contributor is .+ per functional unit/)).toBeVisible()
+  await expect(ask.getByText('Based on')).toBeVisible()
+  await expect(ask.getByRole('figure', { name: /largest activities/ })).toBeVisible() // 回答下面的小条形图
+  await ask.getByRole('button', { name: /How this was found · 1 look-up/ }).click()
+  await expect(ask.getByText('Largest contributors')).toBeVisible()
+  await page.keyboard.press('Escape')
+
   // ---- 管理员：头像菜单 → Manage users；最后退出，回到登录页 ----
   await page.getByRole('button', { name: 'Account menu' }).click()
   await page.getByRole('menuitem', { name: 'Manage users' }).click()

@@ -19,6 +19,7 @@ from test_api_inventory import new_datapoint
 from test_api_mappings import client  # noqa: F401
 from test_calculation_sheet import HEADER
 
+from app.api.runs import get_session_factory
 from app.auth import current_user
 from app.derivation import classify, describe, evaluate, read_derivation
 from app.excel_formula import Formula, FormulaError
@@ -311,3 +312,21 @@ def test_activities_from_other_layouts_have_no_derivation(client):
         f"/api/v1/activities/{a['id']}/derivation/H1", json={"value": 1, "note": "x"}
     )
     assert r.json()["code"] == "no_derivation"
+
+
+def test_the_ask_agent_lists_the_assumptions_behind_quantities(client):
+    """研究问答（C1）的 assumptions 工具：计算表里标为假设的参数，和所在活动。"""
+    from app.agent.ask import TOOLS, Context
+    from app.models import Datapoint
+
+    dp, _ = import_calc(client)
+    with app.dependency_overrides[get_session_factory]()() as session:
+        ctx = Context(session, session.get(Datapoint, dp), None, "no results yet")
+        out = TOOLS["assumptions"].run(ctx, {})
+    names = {(r["activity"]["name"], r["parameter"]) for r in out["largest"]}
+    assert (
+        "Laptop",
+        "Operating hours for this stage",
+    ) in names  # H7：A*STAR assumption
+    assert ("Electricity (Laptop)", "Load factor") in names  # H11：备注写 Assumed
+    assert out["assumptions"] == len(out["largest"])
