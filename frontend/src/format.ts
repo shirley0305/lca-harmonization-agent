@@ -1,5 +1,5 @@
 // 预览表格用的小工具函数（单独一个文件：组件文件只导出组件，热更新才正常）
-import type { Cell, Mapping, MissingReason, NextStep } from './api'
+import type { Cell, DqrDimension, Mapping, MissingReason, NextStep } from './api'
 
 // 列名像 Excel 一样用 A、B、…、Z、AA、AB…，方便研究员对照原文件
 export function columnLetter(index: number): string {
@@ -133,4 +133,26 @@ export function formatImpact(x: number): string {
   if (abs >= 1) return x.toLocaleString('en', { maximumFractionDigits: 1 })
   if (abs >= 0.01) return x.toFixed(2)
   return x > 0 ? '<0.01' : '>−0.01'
+}
+
+// 数据质量（DQR）5 个维度的名字（Reliability 标签和改分抽屉共用）
+export const DQR_NAMES: Record<DqrDimension, string> = {
+  technological: 'Technological',
+  temporal: 'Temporal',
+  geographical: 'Geographical',
+  completeness: 'Completeness',
+  reliability: 'Reliability',
+}
+export const DQR_SHORT: Record<DqrDimension, string> = {
+  technological: 'Tech.',
+  temporal: 'Time',
+  geographical: 'Geo.',
+  completeness: 'Compl.',
+  reliability: 'Reliab.',
+}
+
+// 变化百分比：+8.2% / −0.2% / ±0%（敏感性）
+export const signedPct = (x: number) => {
+  const v = Math.round(x * 1000) / 10
+  return `${v > 0 ? '+' : v < 0 ? '−' : '±'}${Math.abs(v)}%`
 }

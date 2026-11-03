@@ -6,13 +6,14 @@ import { categoryLabel, formatImpact, MISSING_TEXT, SHORT_NAMES } from './format
 import { C, SHADES } from './theme'
 import { Bar, Mono, SectionLabel } from './ui'
 
-// ④ Interpretation（M6，#19；10/23 照“舒适版”效果图）。结果页 Analysis 卡片里的三个视图：
+// ④ Interpretation（M6，#19；10/23 照“舒适版”效果图）。结果页 Analysis 卡片里的视图
+// （11/3 起 breakdown = hotspots + contributors 一起显示；completeness 放在 Raw data 的 “Not counted” 里）：
 // hotspots —— 左边 阶段 × 类别（同专家 Hotspot sheet，底色深浅 = 占比），右边各类别占比条；
 // contributors —— 贡献最大的 flow；completeness —— 算不出的 flow（点名字跳过去处理）。
 // scale：整页统一的单位倍数（kg 太大时显示 t），由结果页给。
 
 type Tier = 'tier1' | 'tier2'
-export type View = 'hotspots' | 'contributors' | 'completeness'
+export type View = 'breakdown' | 'hotspots' | 'contributors' | 'completeness'
 
 // 完整性面板里各原因的顺序和“去哪里处理”：没匹配的去导入页跑匹配，其余去审核页
 const REASONS: MissingReason[] = [
@@ -104,7 +105,7 @@ export default function InterpretationPanel({
   category,
   shortName,
   onOpenFlow,
-  show = 'hotspots',
+  show = 'breakdown',
   scale = { factor: 1, unit: '' },
 }: Props) {
   const [data, setData] = useState<Interpretation | null>(null)
@@ -144,7 +145,7 @@ export default function InterpretationPanel({
       f.name
     )
 
-  if (show === 'hotspots') {
+  const hotspots = () => {
     const { rows, stages } = hotspotRows(data[tier])
     if (rows.length === 0) {
       return <p style={{ color: C.muted, margin: 0 }}>Nothing is counted yet: accept factors on the Review page first.</p>
@@ -170,6 +171,8 @@ export default function InterpretationPanel({
           </div>
           <HotspotTable rows={rows} stages={stages} total={data.total} k={k} />
         </div>
+        {/* 11/3：Breakdown 标签里不再单独画 “Share by category”（热点表的 Total 列已有各类别占比）；单独的 hotspots 视图仍显示 */}
+        {show !== 'breakdown' && (
         <div style={{ minWidth: 0, maxWidth: 640 }}>
           <SectionLabel>Share by category</SectionLabel>
           <div style={{ display: 'flex', height: 14, borderRadius: 7, overflow: 'hidden', gap: 2, margin: '6px 0 14px' }}>
@@ -191,11 +194,12 @@ export default function InterpretationPanel({
             </div>
           ))}
         </div>
+        )}
       </div>
     )
   }
 
-  if (show === 'contributors') {
+  const contributors = () => {
     return (
       <div>
         <SectionLabel>
@@ -237,6 +241,18 @@ export default function InterpretationPanel({
       </div>
     )
   }
+
+  // 11/3：Breakdown 标签 = 热点 + 最大贡献（原来两个标签），回答“排放主要来自哪里？”
+  if (show === 'breakdown') {
+    return (
+      <div style={{ display: 'grid', gap: 32 }}>
+        {hotspots()}
+        {data.top_contributors.length > 0 && contributors()}
+      </div>
+    )
+  }
+  if (show === 'hotspots') return hotspots()
+  if (show === 'contributors') return contributors()
 
   // completeness
   const missingTotal = REASONS.reduce((n, r) => n + (data.missing[r]?.length ?? 0), 0)

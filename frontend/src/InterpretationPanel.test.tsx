@@ -42,7 +42,7 @@ afterEach(() => {
 describe('InterpretationPanel', () => {
   it('shows the hotspot table by stage and category and the share of each category', async () => {
     fakeBackend({ 'GET /api/v1/datapoints/3/interpretation?category=gwp100': DATA })
-    render(<InterpretationPanel datapointId={3} category="gwp100" shortName="GWP100" />)
+    render(<InterpretationPanel datapointId={3} category="gwp100" shortName="GWP100" show="hotspots" />)
     expect(await screen.findByText(/Hotspots — GWP100 by stage and category/)).toBeInTheDocument()
     const row = screen.getAllByText('Electricity')[0].closest('tr') as HTMLElement
     expect(row).toHaveTextContent('6')
@@ -51,6 +51,14 @@ describe('InterpretationPanel', () => {
     fireEvent.click(screen.getByText('Tier 2'))
     // Tier 2 的类别显示成短写法：热点表的行 + 占比图例
     expect(screen.getAllByText('Electricity · Office')).toHaveLength(2)
+  })
+
+  it('shows the hotspots and the top contributors together on the Breakdown tab, without repeating the shares', async () => {
+    fakeBackend({ 'GET /api/v1/datapoints/3/interpretation?category=gwp100': DATA })
+    render(<InterpretationPanel datapointId={3} category="gwp100" shortName="GWP100" show="breakdown" />)
+    expect(await screen.findByText(/Hotspots — GWP100 by stage and category/)).toBeInTheDocument()
+    expect(screen.getByText(/Top contributors/)).toBeInTheDocument()
+    expect(screen.queryByText('Share by category')).not.toBeInTheDocument() // 热点表的 Total 列已有占比
   })
 
   it('lists the top contributors, linking to the review page', async () => {

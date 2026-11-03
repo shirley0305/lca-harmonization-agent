@@ -63,13 +63,17 @@ const interpretation = (category: string) => ({
   datapoint_id: 3, category, unit: '', total: 0, tier1: emptyHotspot, tier2: emptyHotspot,
   top_contributors: [], missing: {}, coverage: [],
 })
+const uncertainty = (category: string, low: number, high: number) => ({
+  datapoint_id: 3, category, total: 0, low, median: 0, high, runs: 10000, histogram: [], flows: [],
+  flows_defaulted: 0, default_score: 3, basic_factor: 1.05,
+})
 const INTERPRETATION = {
   'GET /api/v1/datapoints/3/interpretation?category=gwp100': interpretation('gwp100'),
   'GET /api/v1/datapoints/3/interpretation?category=ced_total': interpretation('ced_total'),
-  // 敏感性面板（S5）另有测试
-  'GET /api/v1/datapoints/3/sensitivity?category=gwp100': { datapoint_id: 3, category: 'gwp100', categories: [], flows: [] },
-  'GET /api/v1/datapoints/3/sensitivity?category=ced_total': { datapoint_id: 3, category: 'ced_total', categories: [], flows: [] },
-  // 数据质量面板（S1）另有测试
+  // Reliability 标签（不确定性 + 数据质量 + 敏感性）另有测试
+  'GET /api/v1/datapoints/3/sensitivity?category=gwp100&top=100': { datapoint_id: 3, category: 'gwp100', categories: [], flows: [] },
+  'GET /api/v1/datapoints/3/uncertainty?category=gwp100': uncertainty('gwp100', 0.0031, 0.0052),
+  'GET /api/v1/datapoints/3/uncertainty?category=ced_total': uncertainty('ced_total', 0.081, 0.12),
   'GET /api/v1/datapoints/3/data-quality?category=gwp100': {
     datapoint_id: 3, dimensions: [], activities: [], summary: null, note: 'Complete the goal and scope first.',
   },
@@ -100,16 +104,20 @@ describe('ResultsPage', () => {
     expect(screen.getByText('of 2 flows')).toBeInTheDocument() // 覆盖率：1 of 2
     expect(screen.getByText('Not counted yet')).toBeInTheDocument()
     expect(screen.getByText(/converts one service into 2500/)).toBeInTheDocument()
-    // Analysis 卡片：默认 Hotspots；Completeness 上写着没算进去的条数
-    expect(screen.getByText('Completeness 1')).toBeInTheDocument()
-    // 没有 go（单独测这一页）时，Resolve in Review → Completeness 视图
+    // 不确定性（FR-34）：总量下面的 95% 范围
+    expect(await screen.findByTestId('total-range')).toHaveTextContent('0.0031 – 0.0052')
+    // Analysis 卡片三个标签
+    expect(screen.getByText('Breakdown')).toBeInTheDocument()
+    expect(screen.getByText('Raw data')).toBeInTheDocument()
+    // 没有 go（单独测这一页）时，Resolve in Review → Raw data 的 “Not counted”（原 Completeness）
     fireEvent.click(screen.getByRole('button', { name: /Resolve in Review/ }))
     expect(await screen.findByText('Every flow has a GWP100 value.')).toBeInTheDocument()
-    // Data quality 标签（S1）：整份研究的 DQR 和逐条打分
-    fireEvent.click(screen.getByText('Data quality'))
+    // Reliability 标签：数据质量 + 不确定性 + 换因子
+    fireEvent.click(screen.getByText('Reliability'))
     expect(await screen.findByText('Complete the goal and scope first.')).toBeInTheDocument()
-    // 清单在 Raw data：阶段 → 过程 → flow，算不出的标 “Not counted”，原因在悬停提示里
+    // 清单在 Raw data 的 All flows：阶段 → 过程 → flow，算不出的标 “Not counted”，原因在悬停提示里
     fireEvent.click(screen.getByText('Raw data'))
+    fireEvent.click(await screen.findByText('All 2 flows'))
     expect(await screen.findByText('Not counted')).toBeInTheDocument()
     fireEvent.mouseEnter(screen.getByText('Not counted'))
     expect(await screen.findByText('Not counted: not reviewed')).toBeInTheDocument()
@@ -146,6 +154,7 @@ describe('ResultsPage', () => {
     fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Impact category' }))
     fireEvent.click(await screen.findByTitle('CED — total (MJ-eq)'))
     expect(screen.getByTestId('total-per-fu')).toHaveTextContent('0.098')
+    expect(await screen.findByTestId('total-range')).toHaveTextContent('0.081 – 0.12')
     expect(screen.getByText('MJ-eq / m2 secured for one man-day', { normalizer: plainHyphen })).toBeInTheDocument()
   })
 

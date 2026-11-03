@@ -1,6 +1,6 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import SensitivityPanel from './SensitivityPanel'
+import { SensitivityDrawer } from './SensitivityPanel'
 import type { FlowSensitivity, Sensitivity } from './api'
 import { fakeBackend } from './testUtils'
 
@@ -65,36 +65,16 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-describe('SensitivityPanel', () => {
-  it('says for each flow how much the total would change with another suggestion, and whether to check it', async () => {
-    fakeBackend({ 'GET /api/v1/datapoints/3/sensitivity?category=gwp100': DATA })
-    render(<SensitivityPanel datapointId={3} category="gwp100" shortName="GWP100" />)
+// 11/3 起每条 flow 的变化并进结果页 Reliability 标签的 “Other factor” 列（ReliabilityPanel.test.tsx）；这里测点开后的抽屉
+describe('SensitivityDrawer', () => {
+  it('shows every impact category for each suggested factor and says why a value is missing', async () => {
+    fakeBackend({ 'GET /api/v1/datapoints/3/sensitivity/7': { ...ELECTRICITY, categories: DATA.categories } })
+    render(<SensitivityDrawer datapointId={3} activityId={7} onClose={vi.fn()} />)
     expect(await screen.findByText('Electricity (scrubber)')).toBeInTheDocument()
-    expect(screen.getByText('Singapore grid')).toBeInTheDocument() // 现在用的因子
-    // 只列变化最大的那个建议（#2 +14.5%，不列 #3 −9.9%）
-    expect(screen.getByText('+14.5%')).toBeInTheDocument()
-    expect(screen.queryByText('−9.9%')).not.toBeInTheDocument()
-    expect(screen.getByText('with market for electricity, low voltage')).toBeInTheDocument()
-    // ≥ 5% → 值得再看
-    expect(screen.getByText('Worth checking')).toBeInTheDocument()
-  })
-
-  it('opens a flow to show every impact category and says why a value is missing', async () => {
-    fakeBackend({
-      'GET /api/v1/datapoints/3/sensitivity?category=gwp100': DATA,
-      'GET /api/v1/datapoints/3/sensitivity/7': { ...ELECTRICITY, categories: DATA.categories },
-    })
-    render(<SensitivityPanel datapointId={3} category="gwp100" shortName="GWP100" />)
-    fireEvent.click(await screen.findByText('Electricity (scrubber)'))
     expect((await screen.findAllByText('CED')).length).toBeGreaterThan(0)
+    expect(screen.getByText('+14.5%')).toBeInTheDocument()
     expect(screen.getByText('+1.7%')).toBeInTheDocument()
     expect(screen.getByText('can’t compare (factor has no value for this category)')).toBeInTheDocument()
     expect(screen.getAllByText('current').length).toBeGreaterThan(0)
-  })
-
-  it('explains what to do when nothing can be compared yet', async () => {
-    fakeBackend({ 'GET /api/v1/datapoints/3/sensitivity?category=gwp100': { ...DATA, flows: [] } })
-    render(<SensitivityPanel datapointId={3} category="gwp100" shortName="GWP100" />)
-    expect(await screen.findByText(/No counted flow has other suggestions/)).toBeInTheDocument()
   })
 })

@@ -255,7 +255,7 @@ uv run scripts/evaluate_matching.py --memory-folds 5               # 纠错记�
 
 ### 结果解读（Issue #19，M6）
 
-LCA 第 ④ 步，结果页 Analysis 卡片的 Hotspots、Contributors 和 Completeness：`GET /api/v1/datapoints/{id}/interpretation?category=gwp100&top=10`（category 不写时用 Goal & Scope 的第一个指标）。
+LCA 第 ④ 步，结果页 Analysis 卡片的 **Breakdown**（热点 + 贡献最大的 flow）和 Raw data 里的 **Not counted**（完整性）：`GET /api/v1/datapoints/{id}/interpretation?category=gwp100&top=10`（category 不写时用 Goal & Scope 的第一个指标）。
 
 - **热点**：按 阶段 × 类别 汇总，Tier 1（Materials and equipment / Electricity / Waste / Transport）和 Tier 2（加上 Office / Service related / Employee Commute），和专家 Matrix 的 Hotspot categories sheet 同一个结构（行 = 类别，列 = 阶段）；没有类别的 flow 归到 Unclassified。各格加起来 = 总量（测试检查）；格子底色越深占比越大
 - **贡献最大的 flow**：按影响排序的前 N 条，带阶段、类别、占总量的比例
@@ -264,13 +264,28 @@ LCA 第 ④ 步，结果页 Analysis 卡片的 Hotspots、Contributors 和 Compl
 
 ### 敏感性分析（S5，FR-31）
 
-结果页 Analysis 卡片的 Sensitivity：**如果某条 flow 不用现在的因子、改用 Agent 的第 2 / 第 3 个建议，总量会变多少？**
+结果页 Analysis 卡片 **Reliability** 标签的 “Other factor” 列（11/3 前是单独的 Sensitivity 标签）：**如果某条 flow 不用现在的因子、改用 Agent 的第 2 / 第 3 个建议，总量会变多少？**
 变化大的 flow 值得多核对一下，变化小的可以放心接受——这是因子匹配 Agent（第 ③ 步）和结果解读（第 ④ 步）的结合点。
-- 页面上每条 flow 一行：现在用的因子、换成变化最大的那个建议后总量变多少（如 “+8.2% total GWP100 / with …”）和一句结论——变化 ≥ 5% **Worth checking**、1–5% **Small effect**、< 1% **Almost no effect**；算不出时写 “Can’t compare”，原因在悬停提示里
-- `GET /api/v1/datapoints/{id}/sensitivity?category=gwp100&top=10`：已算进结果的 flow 里，换成其他建议后总量变化最大的 N 条
+- 页面上每条 flow 显示换成变化最大的那个建议后总量变多少（如 “+8.2%”，≥ 5% 用琥珀色），上面的 Factor choice 卡片写变化最大的那条；点数字打开抽屉看每个候选在每个指标下的结果
+- `GET /api/v1/datapoints/{id}/sensitivity?category=gwp100&top=10`（Reliability 标签用 top=100）：已算进结果的 flow 里，换成其他建议后总量变化最大的 N 条
 - `GET /api/v1/datapoints/{id}/sensitivity/{activity_id}`：一条 flow 的每个候选在每个指标下的 flow 影响、总量和变化（页面上点 flow 名字打开）
 - 计算在 `backend/app/sensitivity.py`：换成某个候选后的总量 = 现在的总量 − 这条 flow 现在的影响 + 换成候选后的影响（其余 flow 不变，用和结果页同一套数量、单位换算、因子值）；
   单位对不上又没有换算、因子在该指标下没有值时写明原因，不当 0。只是“假如”，不改数据库；要换因子还是去审核页
+
+### 不确定性分析（FR-34，11/3）
+
+结果不只给一个数，再给 **95% 范围**：清单里很多数是估的（问卷、按金额换算），只报 “828 t” 会显得比实际精确。ADVISE 有 “Uncertainty Analysis” 页但锁着；这里用已有的 DQR 分（S1）把它做出来。
+
+- **做法**（ecoinvent 的标准做法，`backend/app/uncertainty.py`）：每条算进结果的 flow 当作对数正态分布，中位数 = 算出来的值；离散程度由它的 5 个 DQR 分决定：σ² = σ²_basic + Σ σ²_维度，每个维度 σ² = (ln U)² / 4，U 是 ecoinvent 数据质量指南（v3）表 10.5 的不确定性因子（如技术 4 分 U = 1.5、5 分 U = 2.0）。PACT 的 5 个维度和 pedigree matrix 一一对应；basic uncertainty 统一取 U = 1.05。然后 Monte Carlo 跑 10,000 轮，取 2.5% / 97.5% 分位数；种子固定，同样的数据每次结果一样
+- **每条 flow 对范围宽度的贡献** = 它的方差 / 所有 flow 方差之和（用对数正态方差公式直接算，不受抽样误差影响）——告诉研究员先改进哪条数据最能把范围收窄
+- **局限**（页面上写明）：只算活动数据质量带来的不确定性，因子本身的不确定性不在因子库里；各 flow 当作互相独立（同一个因子用在多条 flow 上其实相关，范围可能偏窄）；没有分的维度按 3 分算并报告条数
+- `GET /api/v1/datapoints/{id}/uncertainty?category=gwp100`：总量、95% 范围、中位数、直方图（覆盖 0.5%–99.5%）、每条 flow 的分和贡献。一般研究（几十条 flow）约 0.5 秒
+- 页面：结果页顶部总量下面一行 “95% range a – b”；**Reliability** 标签（`ReliabilityPanel.tsx`）上面三格——95% 范围（可展开分布图）、加权 DQR、换因子的最大变化；一句结论（范围主要被哪条 flow 撑宽、它最差的是哪个维度）；下面一张表，每行一条 flow：占比、5 个 DQR 分、对范围的贡献、换因子的变化
+- 例（端到端测试的演示合同）：332.9 kg CO2-eq / FU，95% 范围 312.4 – 355.9（−6.2% / +6.9%）；Electricity (workstation) 占结果 53%、占范围宽度 91%
+
+### 结果页的三个标签（11/3）
+
+用户觉得结果页标签太多（加上不确定性有 7 个），按“回答哪个问题”合成 3 个：**Breakdown**（排放来自哪里：热点 + 贡献最大的 flow）、**Reliability**（这个数多可信：不确定性 + 数据质量 + 换因子，一张表）、**Raw data**（全部明细；“Not counted” 看没算进去的 flow 和原因，原 Completeness）。功能都还在，只是换了位置。
 
 ### 纠错记忆（S2，FR-18）
 
@@ -296,7 +311,7 @@ LCA 第 ④ 步，结果页 Analysis 卡片的 Hotspots、Contributors 和 Compl
 - `GET /api/v1/datapoints/{id}/data-quality?category=gwp100`：逐条的分、理由、来自规则还是研究员 + 加权汇总（Goal & Scope 不完整时没有汇总）
 - `PUT /api/v1/activities/{id}/data-quality`：`{"temporal": {"score": 2, "reason": "…"}, "reliability": null}`，只改写到的维度，`null` = 回到规则建议；改分必须写理由；每次修改写审计日志
 - 导出：Activity Table 每条加 5 列 DQR 分（JSON 里还有理由），Summary 第 5 节写整份研究的加权 DQR
-- 页面（`frontend/src/DataQualityPanel.tsx`，10/26 照用户确认的效果图）：结果页 Analysis 卡片的 **Data quality** 标签——上面一排 5 个维度的加权分（1–5 细线上一个小圆点），下面是算进结果的 flow，占比大的在前（先列 10 条，可展开），每个维度一个分：4–5 用琥珀色小字、研究员改过的旁边一个绿色小点；可只看 4–5 分或改过的。点一条 flow 打开抽屉：每个维度选 1–5，下面是规则的建议和理由；改了分必须写理由才能保存，“Use suggestion” 回到建议。接口另外返回每条 flow 的因子地区、影响、占比，和规则原本的建议（`suggested_score` / `suggested_reason`）
+- 页面：11/3 起在结果页 Analysis 卡片的 **Reliability** 标签（`ReliabilityPanel.tsx`；10/26–11/3 是单独的 Data quality 标签）——Data quality 卡片写 5 个维度加权分的平均（悬停看每个维度），表里每条 flow 5 个分：4–5 用琥珀色、研究员改过的旁边一个绿色小点。点 flow 名字打开抽屉（`DataQualityPanel.tsx` 的 `QualityDrawer`）：每个维度选 1–5，下面是规则的建议和理由；改了分必须写理由才能保存，“Use suggestion” 回到建议。接口另外返回每条 flow 的因子地区、影响、占比，和规则原本的建议（`suggested_score` / `suggested_reason`）
 - 对照专家（3 个专业服务 Matrix、75 条打过分的 flow）：逐条一致率 技术 68%、时间 64%、地域 84%、完整性 100%、可靠性 81%；按专家的贡献权重算整份研究的分，5 个维度和专家汇总行相差都不超过 0.01（主要贡献的 flow 都一致，不一致的多是员工通勤这类贡献很小的行）
 
 ### 自动发现数据问题（FR-16）
