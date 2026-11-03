@@ -515,6 +515,39 @@ describe('UploadPage import (#7)', () => {
     expect(await screen.findByText('Saved: Waste (laptop) → Waste (Service related)')).toBeInTheDocument()
   })
 
+  it('shows the GHG scope under the category and saves a change (FR-35)', async () => {
+    const scope = (code: string, label: string, sure = true, by: 'rule' | 'researcher' = 'rule') => ({
+      code, label, reason: 'Purchased electricity.', sure, by,
+    })
+    const withScope = [
+      { ...ACTIVITIES[0], ghg_scope: scope('2', 'Scope 2 · Purchased electricity') },
+      { ...ACTIVITIES[1], category: 'Transport (Service related)', ghg_scope: scope('3.6', 'Scope 3 · 6 Business travel', false) },
+    ]
+    const calls = fakeBackend({
+      'GET /api/v1/datapoints/3/files': FILES,
+      'GET /api/v1/datapoints/3/activities': withScope,
+      'GET /api/v1/datapoints/3/runs/latest': null,
+      'GET /api/v1/categories': ['Electricity (Office)', 'Transport (Service related)'],
+      'GET /api/v1/ghg-scopes': [
+        { code: '1', label: 'Scope 1 · Direct emissions' },
+        { code: '3.6', label: 'Scope 3 · 6 Business travel' },
+      ],
+      'PUT /api/v1/activities/2/ghg-scope': () => ({
+        status: 200,
+        body: { ...withScope[1], ghg_scope: scope('1', 'Scope 1 · Direct emissions', true, 'researcher') },
+      }),
+    })
+    render(<UploadPage datapoint={DP} />)
+    expect(await screen.findByText('Scope 2 · Electricity')).toBeInTheDocument() // 表里用短名字
+    expect(screen.getByText('· check')).toBeInTheDocument() // 规则拿不准：车是不是公司的
+    fireEvent.mouseDown(screen.getByRole('combobox', { name: 'GHG scope of Waste (laptop)' }))
+    fireEvent.click(await screen.findByTitle('Scope 1 · Direct emissions'))
+    await waitFor(() => expect(calls.find((c) => c.method === 'PUT')?.body).toEqual({ code: '1' }))
+    expect(await screen.findByText('Saved: Waste (laptop) → Scope 1 · Direct emissions')).toBeInTheDocument()
+    expect(screen.queryByText('· check')).not.toBeInTheDocument()
+    expect(screen.getByLabelText('edited')).toBeInTheDocument() // 研究员改过的有小绿点
+  })
+
   it('says when a category could not be saved and shows the saved value again', async () => {
     fakeBackend({
       'GET /api/v1/datapoints/3/files': FILES,

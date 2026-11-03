@@ -20,10 +20,11 @@ from app.agent.graph import UNCLASSIFIED
 from app.agent.llm import LLMClient, LLMError, llm_from_env
 from app.agent.runner import active_run, execute_run
 from app.api.errors import api_error
-from app.api.types import UtcDatetime
+from app.api.types import UtcDatetime, ghg_out
 from app.audit import record
 from app.auth import require_editor
 from app.db import SessionDep, SessionLocal
+from app.ghg_scope import ghg_scope
 from app.models import Activity, AgentRun, Datapoint, QualityFlag, RunStatus
 
 router = APIRouter(prefix="/api/v1", tags=["agent"])
@@ -186,4 +187,15 @@ def set_category(activity_id: int, body: CategoryIn, session: SessionDep):
             )
         )
     session.commit()
-    return {"id": activity.id, "category": activity.category}
+    # GHG scope 按类别现算（FR-35）：一起返回，页面不用重新读整张表
+    g = ghg_scope(
+        activity.raw_name,
+        activity.category,
+        activity.std_unit or activity.unit,
+        activity.ghg_scope,
+    )
+    return {
+        "id": activity.id,
+        "category": activity.category,
+        "ghg_scope": ghg_out(g).model_dump() if g else None,
+    }

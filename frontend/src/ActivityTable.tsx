@@ -1,7 +1,7 @@
 import { Select, Table, Tooltip, Typography } from 'antd'
 import type { TableColumnsType } from 'antd'
 import type { Activity, DataIssue, Mapping } from './api'
-import { categoryLabel, formatAmount, formatCell } from './format'
+import { categoryLabel, formatAmount, formatCell, ghgShort } from './format'
 import Status from './Status'
 import { C } from './theme'
 import Icon from './Icon'
@@ -159,6 +159,9 @@ interface Props {
   // 有类别清单时 Category 是下拉框，可手动改
   categories?: string[]
   onCategoryChange?: (activity: Activity, category: string | null) => void
+  // FR-35：GHG scope 的选项；有就在类别下面显示一行可以改的 GHG scope
+  ghgScopes?: { code: string; label: string }[]
+  onGhgScopeChange?: (activity: Activity, code: string | null) => void
   // 每条活动还没处理的数据问题（FR-16）；没有就不显示
   issues?: Map<number, DataIssue[]>
   // 第 6 项：哪些文件是计算表（数量能看推算过程）；点 ƒx 时调用
@@ -166,7 +169,68 @@ interface Props {
   onShowDerivation?: (activity: Activity) => void
 }
 
-export default function ActivityTable({ activities, categories, onCategoryChange, mappings, issues, derivedFiles, onShowDerivation }: Props) {
+// 类别下面一行小字：GHG scope（FR-35）。浅灰、无边框，点开是下拉框；规则拿不准的标琥珀色 “check”，
+// 研究员改过的旁边一个绿色小点（和 DQR 分一样）。不单独占一列：活动表已经很满（11/3）
+function GhgScopeCell({
+  a,
+  options,
+  onChange,
+  canEdit,
+}: {
+  a: Activity
+  options?: { code: string; label: string }[]
+  onChange?: (activity: Activity, code: string | null) => void
+  canEdit: boolean
+}) {
+  const g = a.ghg_scope
+  if (!g) return null
+  const text = (
+    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, minWidth: 0, maxWidth: '100%', fontSize: 12.5 }}>
+      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: C.muted }}>{ghgShort(g.code)}</span>
+      {!g.sure && <span style={{ color: C.amber, fontWeight: 500, flex: 'none' }}>· check</span>}
+      {g.by === 'researcher' && (
+        <span aria-label="edited" style={{ width: 6, height: 6, borderRadius: '50%', background: C.leaf, flex: 'none' }} />
+      )}
+    </span>
+  )
+  return (
+    <Tooltip title={`${g.label}. ${g.reason}${g.by === 'researcher' ? ' (set by the researcher)' : ''}`} mouseEnterDelay={0.3}>
+      <div style={{ fontSize: 12.5, color: C.muted, marginTop: 4, paddingLeft: 11, minWidth: 0 }}>
+        {options && canEdit && onChange ? (
+          <Select
+            variant="borderless"
+            size="small"
+            aria-label={`GHG scope of ${a.name}`}
+            value={g.code}
+            popupMatchSelectWidth={false}
+            style={{ width: 'calc(100% + 22px)', marginLeft: -11, marginRight: -11, fontSize: 12.5 }}
+            labelRender={() => text}
+            suffixIcon={null}
+            options={[
+              ...options.map((o) => ({ value: o.code, label: o.label })),
+              ...(g.by === 'researcher' ? [{ value: '__rule', label: 'Use the suggested scope' }] : []),
+            ]}
+            onChange={(code: string) => onChange(a, code === '__rule' ? null : code)}
+          />
+        ) : (
+          text
+        )}
+      </div>
+    </Tooltip>
+  )
+}
+
+export default function ActivityTable({
+  activities,
+  categories,
+  onCategoryChange,
+  ghgScopes,
+  onGhgScopeChange,
+  mappings,
+  issues,
+  derivedFiles,
+  onShowDerivation,
+}: Props) {
   const canEdit = useCanEdit()
   const byActivity = new Map((mappings ?? []).map((m) => [m.activity_id, m]))
   const columns: TableColumnsType<Activity> = [
@@ -213,8 +277,9 @@ export default function ActivityTable({ activities, categories, onCategoryChange
       title: 'Category',
       key: 'category',
       width: 232,
-      render: (_: unknown, a: Activity) =>
-        categories ? (
+      render: (_: unknown, a: Activity) => (
+        <div style={{ minWidth: 0 }}>
+        {categories ? (
           // 浅灰底 + 小箭头：一眼看出是可以改的下拉框（10/28 修：以前无边框、无箭头，看起来像普通文字）
           <Select
             variant="filled"
@@ -238,7 +303,10 @@ export default function ActivityTable({ activities, categories, onCategoryChange
           />
         ) : (
           <span style={{ color: a.category ? C.soft : C.amber }}>{a.category ? categoryLabel(a.category) : 'Not classified'}</span>
-        ),
+        )}
+          <GhgScopeCell a={a} options={ghgScopes} onChange={onGhgScopeChange} canEdit={canEdit} />
+        </div>
+      ),
     },
     {
       title: 'Amount',

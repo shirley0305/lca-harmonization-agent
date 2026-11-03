@@ -12,7 +12,32 @@ import { Bar, Mono, SectionLabel } from './ui'
 // contributors —— 贡献最大的 flow；completeness —— 算不出的 flow（点名字跳过去处理）。
 // scale：整页统一的单位倍数（kg 太大时显示 t），由结果页给。
 
-type Tier = 'tier1' | 'tier2'
+// 热点表的行按什么分组（11/3：原来叫 Tier 1 / Tier 2，用户看不懂 → 改成说清楚的名字，并加 GHG scope，FR-35）
+type Tier = 'tier1' | 'tier2' | 'ghg'
+const GROUP_BY: { value: Tier; label: string; rows: string }[] = [
+  { value: 'tier1', label: 'Category', rows: 'category' },
+  { value: 'tier2', label: 'Category and use', rows: 'category and use' },
+  { value: 'ghg', label: 'GHG scope', rows: 'GHG scope' },
+]
+
+// GHG scope 视图上面一排三个数：Scope 1 / 2 / 3 各占多少（行名以 “Scope N” 开头）
+function ScopeTotals({ rows, total, k, unit }: { rows: HotspotRow[]; total: number; k: number; unit: string }) {
+  const sums = [1, 2, 3].map((n) => rows.filter((r) => r.category.startsWith(`Scope ${n} `)).reduce((a, r) => a + r.total, 0))
+  const names = ['Scope 1 · direct (own fuel, refrigerant)', 'Scope 2 · purchased electricity', 'Scope 3 · value chain']
+  return (
+    <div role="group" aria-label="Totals by GHG scope" style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', margin: '14px 0 18px' }}>
+      {sums.map((v, i) => (
+        <div key={i} style={{ padding: '2px 22px', paddingLeft: i === 0 ? 0 : 22, borderLeft: i === 0 ? 0 : `1px solid ${C.lineSoft}`, minWidth: 0 }}>
+          <div style={{ fontSize: 13, color: C.muted, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{names[i]}</div>
+          <div style={{ fontSize: 22, fontWeight: 600, margin: '2px 0' }}>{total ? pct(v / total) : '—'}</div>
+          <div style={{ fontSize: 12.5, color: C.muted }}>
+            {formatImpact(v * k)} {unit}
+          </div>
+        </div>
+      ))}
+    </div>
+  )
+}
 export type View = 'breakdown' | 'hotspots' | 'contributors' | 'completeness'
 
 // 完整性面板里各原因的顺序和“去哪里处理”：没匹配的去导入页跑匹配，其余去审核页
@@ -59,12 +84,24 @@ function hotspotRows(hotspot: Hotspot): { rows: HotspotRow[]; stages: string[] }
   return { rows: rows.sort((a, b) => b.total - a.total), stages }
 }
 
-function HotspotTable({ rows, stages, total, k }: { rows: HotspotRow[]; stages: string[]; total: number; k: number }) {
+function HotspotTable({
+  rows,
+  stages,
+  total,
+  k,
+  firstWidth = 190,
+}: {
+  rows: HotspotRow[]
+  stages: string[]
+  total: number
+  k: number
+  firstWidth?: number // GHG scope 的行名长（Scope 3 · 4 Upstream transportation…），第一列宽一些
+}) {
   // 格子底色深浅 = 占总量的比例（最深也只是浅绿，字一直是深色）
   const shade = (v: number | undefined) =>
     v && total ? { background: `rgba(31, 107, 78, ${Math.min(0.04 + (v / total) * 0.26, 0.28).toFixed(3)})` } : undefined
   const columns: TableColumnsType<HotspotRow> = [
-    { title: 'Category', dataIndex: 'category', fixed: 'left', width: 190, render: (c: string) => <span style={{ fontWeight: 500 }}>{categoryLabel(c)}</span> },
+    { title: firstWidth > 190 ? 'GHG scope' : 'Category', dataIndex: 'category', fixed: 'left', width: firstWidth, render: (c: string) => <span style={{ fontWeight: 500 }}>{categoryLabel(c)}</span> },
     ...stages.map((s) => ({
       key: s,
       align: 'right' as const,
@@ -95,7 +132,7 @@ function HotspotTable({ rows, stages, total, k }: { rows: HotspotRow[]; stages: 
       columns={columns}
       dataSource={rows}
       pagination={false}
-      scroll={{ x: 190 + 140 * stages.length + 120 }}
+      scroll={{ x: firstWidth + 140 * stages.length + 120 }}
     />
   )
 }
@@ -155,21 +192,21 @@ export default function InterpretationPanel({
       <div style={{ display: 'grid', gap: 28 }}>
         <div style={{ minWidth: 0 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, marginBottom: 10 }}>
-            <SectionLabel style={{ margin: 0 }}>
-              Hotspots — {shortName} by stage and category{' '}
-              <span style={{ color: C.muted, fontWeight: 400 }}>{unit} / FU</span>
-            </SectionLabel>
+            {/* 11/3 用户选 D：分组按钮放在表的左上方（小号），右边写指标和单位；
+                和卡片右上角的 Breakdown / Reliability / Raw data 错开，不再叠在一起 */}
             <Segmented<Tier>
               size="small"
               value={tier}
               onChange={setTier}
-              options={[
-                { value: 'tier1', label: 'Tier 1' },
-                { value: 'tier2', label: 'Tier 2' },
-              ]}
+              aria-label="Group by"
+              options={GROUP_BY.map((g) => ({ value: g.value, label: g.label }))}
             />
+            <span style={{ fontSize: 13, color: C.muted, whiteSpace: 'nowrap' }}>
+              {shortName} · {unit} / FU
+            </span>
           </div>
-          <HotspotTable rows={rows} stages={stages} total={data.total} k={k} />
+          {tier === 'ghg' && <ScopeTotals rows={rows} total={data.total} k={k} unit={unit} />}
+          <HotspotTable rows={rows} stages={stages} total={data.total} k={k} firstWidth={tier === 'ghg' ? 300 : 190} />
         </div>
         {/* 11/3：Breakdown 标签里不再单独画 “Share by category”（热点表的 Total 列已有各类别占比）；单独的 hotspots 视图仍显示 */}
         {show !== 'breakdown' && (

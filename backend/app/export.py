@@ -27,6 +27,7 @@ from sqlalchemy.orm import Session
 from app.api.data_quality import activity_ratings
 from app.api.mappings import audit_log, conversion_for, latest_suggestions
 from app.dqr import DIMENSIONS, summarise
+from app.ghg_scope import ghg_scope, label
 from app.interpretation import interpret, tier1_of
 from app.lcia import LciaResult, calculate
 from app.models import (
@@ -125,6 +126,7 @@ def build_export(session: Session, dp: Datapoint) -> dict[str, Any]:
         a = f.activity
         m = mappings.get(a.id)
         flag = None if _reviewed(m) else NOT_REVIEWED
+        g = ghg_scope(a.raw_name, a.category, a.std_unit or a.unit, a.ghg_scope)
         base = {
             "activity_id": a.id,
             "stage": stage_names.get(a.stage_id) or a.stage,
@@ -141,6 +143,7 @@ def build_export(session: Session, dp: Datapoint) -> dict[str, Any]:
                 "standard_unit": f.unit,
                 "category_tier1": tier1_of(a.category) if a.category else None,
                 "category_tier2": a.category,
+                "ghg_scope": label(g.code) if g else None,
                 "source_file": files.get(a.source_file_id),
                 "source_row": a.source_row,
             }
@@ -408,7 +411,7 @@ def to_xlsx(data: dict[str, Any]) -> bytes:
     ws = wb.create_sheet("Activity Table")
     cols = [
         "stage", "process", "flow", "type", "quantity", "unit", "standard_quantity",
-        "standard_unit", "category_tier1", "category_tier2", "source_file",
+        "standard_unit", "category_tier1", "category_tier2", "ghg_scope", "source_file",
         "source_row", *(f"dqr_{d}" for d in DIMENSIONS), "review_status", "flag",
     ]  # fmt: skip
     _table(
