@@ -156,3 +156,28 @@ export const signedPct = (x: number) => {
   const v = Math.round(x * 1000) / 10
   return `${v > 0 ? '+' : v < 0 ? '−' : '±'}${Math.abs(v)}%`
 }
+
+// GHG scope 的短名字（活动表里放得下；完整名字在悬停提示和下拉选项里，FR-35）
+const SCOPE3_SHORT: Record<string, string> = {
+  '1': 'Purchased goods',
+  '2': 'Capital goods',
+  '3': 'Fuel and energy',
+  '4': 'Upstream transport',
+  '5': 'Waste',
+  '6': 'Business travel',
+  '7': 'Commuting',
+  '8': 'Upstream leased',
+  '9': 'Downstream transport',
+  '10': 'Processing of sold',
+  '11': 'Use of sold',
+  '12': 'End of life of sold',
+  '13': 'Downstream leased',
+  '14': 'Franchises',
+  '15': 'Investments',
+}
+export function ghgShort(code: string): string {
+  if (code === '1') return 'Scope 1 · Direct'
+  if (code === '2') return 'Scope 2 · Electricity'
+  const n = code.split('.')[1]
+  return `Scope 3 · ${n} ${SCOPE3_SHORT[n] ?? ''}`.trim()
+}

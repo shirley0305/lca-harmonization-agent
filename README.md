@@ -283,6 +283,16 @@ LCA 第 ④ 步，结果页 Analysis 卡片的 **Breakdown**（热点 + 贡献�
 - 页面：结果页顶部总量下面一行 “95% range a – b”；**Reliability** 标签（`ReliabilityPanel.tsx`）上面三格——95% 范围（可展开分布图）、加权 DQR、换因子的最大变化；一句结论（范围主要被哪条 flow 撑宽、它最差的是哪个维度）；下面一张表，每行一条 flow：占比、5 个 DQR 分、对范围的贡献、换因子的变化
 - 例（端到端测试的演示合同）：332.9 kg CO2-eq / FU，95% 范围 312.4 – 355.9（−6.2% / +6.9%）；Electricity (workstation) 占结果 53%、占范围宽度 91%
 
+### GHG scope（FR-35，11/3）
+
+公司碳报告（GHG Protocol）按 **Scope 1**（自己直接排：自有车辆 / 发电机的燃料、制冷剂泄漏）、**Scope 2**（外购电力）、**Scope 3**（上下游 15 个类别：采购、废物、员工通勤、出差…）拆分；ADVISE 的 Classification 页也给每条活动标 Scope。系统里原来的 “scope”（Office / Service related / Employee Commute）是另一回事，所以这里叫 **GHG scope**。
+
+- **规则，不用 LLM**（`backend/app/ghg_scope.py`，每条带一句理由）：电 → Scope 2；名字写明制冷剂泄漏、固定 / 移动燃烧、发电机、公司自有车辆 / 公司货车 / 巡逻车 → Scope 1；员工通勤 → 3.7；运废物 → 3.5；车辆隐含排放（kg）→ 3.2；废物 → 3.5；材料设备、用水 → 3.1（理由里写明耐用设备也可以报 3.2）；其他运输（拜访客户、运设备）数据里没写车是谁的，按人·公里归 3.6、按吨·公里归 3.4，**标为拿不准（check）**。还没分类的活动没有 GHG scope
+- 核对（11/3，1,447 条专家分类过的真实活动）：Scope 1 14 条、Scope 2 241 条、Scope 3 1,192 条；拿不准的 73 条（5%），全是没写车是不是公司的运输
+- 只存研究员改过的（`activity.ghg_scope`，迁移 f7b9d1e3a5c6），其余每次按规则现算；改类别时 GHG scope 跟着变
+- 接口：活动清单每条带 `ghg_scope`（code、label、reason、sure、by）；`GET /api/v1/ghg-scopes`（17 个选项）；`PUT /api/v1/activities/{id}/ghg-scope {"code": "1" | null}`（null = 回到规则建议，写审计日志）；改类别的 `PATCH /activities/{id}` 也返回新的 GHG scope；解读接口多一组 `ghg` 热点；导出的 Activity Table 多一列 GHG scope
+- 页面：Inventory 活动表类别下面一行浅灰小字（短名字，如 “Scope 3 · 1 Purchased goods”，悬停看全名和理由，点开可改；拿不准的标琥珀色 “check”，改过的有绿色小点）；结果页 Breakdown 的热点表 “Group by” 选 **GHG scope**：上面一排 Scope 1 / 2 / 3 各占多少，表的行是各 scope / 类别、列是阶段（原 “Tier 1 / Tier 2” 改名为 Category / Category and use）
+
 ### 结果页的三个标签（11/3）
 
 用户觉得结果页标签太多（加上不确定性有 7 个），按“回答哪个问题”合成 3 个：**Breakdown**（排放来自哪里：热点 + 贡献最大的 flow）、**Reliability**（这个数多可信：不确定性 + 数据质量 + 换因子，一张表）、**Raw data**（全部明细；“Not counted” 看没算进去的 flow 和原因，原 Completeness）。功能都还在，只是换了位置。

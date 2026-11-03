@@ -39,6 +39,7 @@ const GUIDES: Record<Page, Section> = {
     how: [
       'Import a file (Matrix, activity list, calculation sheet or a Word LCA report). Unknown layouts ask you to confirm the columns.',
       'Classify: the agent gives each activity a hotspot category; you can change any of them in the table.',
+      'Under each category is its GHG scope (Scope 1 direct, Scope 2 purchased electricity, Scope 3 value chain), set by rules from the category and name. “check” marks transport where the data does not say whose vehicle it is; click the scope to change it.',
       'Match factors: the agent suggests up to three emission factors per activity, with its reasons.',
       'Table or Process map: the same activities as a list, or as a diagram of processes and the flows between them.',
     ],
@@ -60,7 +61,7 @@ const GUIDES: Record<Page, Section> = {
     what: 'Step 4: impacts per functional unit and where they come from.',
     how: [
       'The total per functional unit comes with a 95% range: how far it could move given the data quality of each flow.',
-      'Breakdown: where the impact comes from. Hotspots by stage × category (the same view as the expert’s Hotspot sheet), then the flows that add the most.',
+      'Breakdown: where the impact comes from. Hotspots by stage, grouped by category (the same view as the expert’s Hotspot sheet), category and use, or GHG scope; then the flows that add the most.',
       'Reliability: how far to trust the total. The 95% range (10,000 simulated runs, wider for flows with poor data quality scores), the data quality of each flow (1 best to 5 worst; click a flow to change a score with a reason), and how much the total would change with the agent’s other suggested factor.',
       'Raw data: every flow by stage and process, with its quantity, factor and result. “Not counted” lists the flows left out and why; click one to fix it.',
       'Export the dataset (Excel or JSON) with the audit log.',

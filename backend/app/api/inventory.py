@@ -16,11 +16,14 @@ from sqlalchemy import select
 
 from app.api import files
 from app.api.errors import api_error
+from app.api.types import GhgScopeOut, ghg_out
+from app.audit import record
 from app.auth import require_editor
 from app.column_mapping import extract_mapped
 from app.db import SessionDep
 from app.derivation import add_derivation
 from app.file_preview import FilePreviewError, read_rows
+from app.ghg_scope import CODES, ghg_scope, label
 from app.inventory_import import (
     ImportConflictError,
     ImportSummary,
@@ -87,6 +90,7 @@ class ActivityOut(BaseModel):
     stage: str | None  # 文件里写的阶段
     stage_id: int | None  # 对应的 Goal & Scope 阶段（对应不上为空）
     process_id: int | None
+    ghg_scope: GhgScopeOut | None = None  # FR-35：还没分类时为空
 
 
 def not_found(datapoint_id: int):
@@ -255,4 +259,54 @@ def _activity_out(a: Activity) -> ActivityOut:
         stage=a.stage,
         stage_id=a.stage_id,
         process_id=a.process_id,
+        ghg_scope=ghg_out(
+            ghg_scope(a.raw_name, a.category, std_unit or a.unit, a.ghg_scope)
+        ),
     )
+
+
+# ---- GHG scope（FR-35）：规则建议，研究员可以改 ----
+
+
+class GhgOption(BaseModel):
+    code: str
+    label: str
+
+
+@router.get("/ghg-scopes", response_model=list[GhgOption])
+def list_ghg_scopes():
+    """下拉框的选项：Scope 1、Scope 2、Scope 3 的 15 个类别。"""
+    return [GhgOption(code=c, label=label(c)) for c in CODES]
+
+
+class GhgScopeIn(BaseModel):
+    code: str | None  # None = 回到规则建议
+
+
+@router.put(
+    "/activities/{activity_id}/ghg-scope",
+    response_model=ActivityOut,
+    dependencies=[Depends(require_editor)],
+)
+def set_ghg_scope(activity_id: int, body: GhgScopeIn, session: SessionDep):
+    """研究员改一条活动的 GHG scope（写审计日志）；null = 回到规则建议。"""
+    a = session.get(Activity, activity_id)
+    if a is None:
+        return api_error(
+            404, "activity_not_found", f"Activity {activity_id} not found."
+        )
+    if body.code is not None and body.code not in CODES:
+        return api_error(422, "unknown_ghg_scope", f"'{body.code}' is not a GHG scope.")
+    if a.ghg_scope != body.code:
+        record(
+            session,
+            "activity",
+            a.id,
+            "set_ghg_scope",
+            {"ghg_scope": a.ghg_scope},
+            {"ghg_scope": body.code},
+        )
+        a.ghg_scope = body.code
+    session.commit()
+    session.refresh(a)
+    return _activity_out(a)

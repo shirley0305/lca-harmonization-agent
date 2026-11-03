@@ -271,6 +271,8 @@ class Activity(Base):
     # 研究员改过的数据质量分（S1，见 app/dqr.py）：维度 → {"score": 1–5, "reason": "…"}；
     # 没改的维度不存，按规则现算。10/26 起替换原来没用过的 data_quality 文字列
     dqr: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+    # 研究员改过的 GHG scope（FR-35，见 app/ghg_scope.py）："1"、"2"、"3.7"…；没改为空，按规则现算
+    ghg_scope: Mapped[str | None] = mapped_column(String(8))
 
     datapoint: Mapped[Datapoint] = relationship(back_populates="activities")
     # 一对一：每条活动最多一个最终映射

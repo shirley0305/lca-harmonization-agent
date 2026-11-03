@@ -1,7 +1,8 @@
 """LCA 第 ④ 步 Interpretation（M6，#19）：在 LCIA 结果（app/lcia.py）上做三件事。
 
 1. 热点：按 阶段 × 类别 汇总（Tier 1 = 4 大类，Tier 2 = 大类 + 范围），和专家 Matrix 的
-   Hotspot categories sheet 同一个结构（行 = 类别，列 = 阶段）。所有格子加起来 = 总量
+   Hotspot categories sheet 同一个结构（行 = 类别，列 = 阶段）。所有格子加起来 = 总量；
+   11/3 起还可以按 GHG scope（Scope 1 / 2 / 3 的各类别，app/ghg_scope.py）分行
 2. 贡献分析：影响最大的 N 条 flow 和它们占总量的比例
 3. 完整性：哪些 flow 没算进结果、为什么（没匹配 / 未审核 / 没有合适因子 / 缺换算…），
    以及每个指标的覆盖率——研究员据此判断结果能不能用
@@ -13,9 +14,11 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 
 from app.agent.classify import TIER1
+from app.ghg_scope import CODES, ghg_scope, label
 from app.lcia import FlowImpact, LciaResult
 
 UNCLASSIFIED = "Unclassified"
+NO_GHG_SCOPE = "No GHG scope (not classified)"
 NO_STAGE = "No stage"
 
 
@@ -51,6 +54,8 @@ class Interpretation:
     tier2: list[str]  # 行：有值的 Tier 2 类别
     tier1_cells: list[HotspotCell]
     tier2_cells: list[HotspotCell]
+    ghg: list[str]  # 行：有值的 GHG scope（Scope 1、2、3 的各类别，按编号）
+    ghg_cells: list[HotspotCell]
     contributors: list[Contributor]
     # 原因 → 这些 flow（只列这个指标下算不出的；同一条 flow 只出现在一个原因下）
     missing: dict[str, list[tuple[FlowImpact, str]]] = field(default_factory=dict)
@@ -67,6 +72,7 @@ def interpret(result: LciaResult, code: str, top: int = 10) -> Interpretation:
     total = next(c.per_fu for c in result.categories if c.category.code == code)
     t1: dict[tuple[str, str], float] = defaultdict(float)
     t2: dict[tuple[str, str], float] = defaultdict(float)
+    tg: dict[tuple[str, str], float] = defaultdict(float)
     counted: list[tuple[FlowImpact, float]] = []
     missing: dict[str, list[tuple[FlowImpact, str]]] = defaultdict(list)
     for f in result.flows:
@@ -78,6 +84,9 @@ def interpret(result: LciaResult, code: str, top: int = 10) -> Interpretation:
         counted.append((f, value))
         t1[(stage, tier1_of(f.activity.category))] += value
         t2[(stage, f.activity.category or UNCLASSIFIED)] += value
+        a = f.activity
+        g = ghg_scope(a.raw_name, a.category, a.std_unit or a.unit, a.ghg_scope)
+        tg[(stage, label(g.code) if g else NO_GHG_SCOPE)] += value
 
     used_stages = {s for s, _ in t1} | {stage_of(f) for f in result.flows}
     stages = [s for s in stage_order] + ([NO_STAGE] if NO_STAGE in used_stages else [])
@@ -89,6 +98,9 @@ def interpret(result: LciaResult, code: str, top: int = 10) -> Interpretation:
             c,
         ),
     )
+
+    ghg_order = [label(c) for c in CODES] + [NO_GHG_SCOPE]
+    ghg_rows = [c for c in ghg_order if any(k[1] == c for k in tg)]
 
     def cells(d: dict[tuple[str, str], float]) -> list[HotspotCell]:
         return [HotspotCell(s, c, v) for (s, c), v in d.items()]
@@ -106,6 +118,8 @@ def interpret(result: LciaResult, code: str, top: int = 10) -> Interpretation:
         tier2=tier2_rows,
         tier1_cells=cells(t1),
         tier2_cells=cells(t2),
+        ghg=ghg_rows,
+        ghg_cells=cells(tg),
         contributors=contributors,
         missing=dict(missing),
     )

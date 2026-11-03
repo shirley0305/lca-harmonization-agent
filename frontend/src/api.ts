@@ -277,7 +277,26 @@ export interface Activity {
   stage: string | null // 文件里写的阶段
   stage_id: number | null // 对应的 Goal & Scope 阶段；对应不上为 null
   process_id: number | null
+  ghg_scope?: GhgScope | null // FR-35：还没分类时为 null
 }
+
+// GHG scope（FR-35）：Scope 1 / 2 / 3 的各类别，规则建议、研究员可以改
+export interface GhgScope {
+  code: string // "1"、"2"、"3.7"
+  label: string // "Scope 3 · 7 Employee commuting"
+  reason: string
+  sure: boolean // false = 规则拿不准（车是不是公司的），请研究员确认
+  by: 'rule' | 'researcher'
+}
+
+export const listGhgScopes = () => requestJson<{ code: string; label: string }[]>('/api/v1/ghg-scopes')
+
+// code = null：回到规则建议
+export const setGhgScope = (activityId: number, code: string | null) =>
+  requestJson<Activity>(`/api/v1/activities/${activityId}/ghg-scope`, {
+    method: 'PUT',
+    body: JSON.stringify({ code }),
+  })
 
 // sheet = 预览里选着的工作表：计算表一个合同一张，靠它选；不是活动表时后端自动找
 // mapping = 研究员确认的列映射（#7 ①）：专家版式以外的表按它一行一条活动读
@@ -433,7 +452,7 @@ export const getLatestRun = (datapointId: number, kind: RunKind) =>
 export const listCategories = () => requestJson<string[]>('/api/v1/categories')
 
 export const setCategory = (activityId: number, category: string | null) =>
-  requestJson<{ id: number; category: string | null }>(`/api/v1/activities/${activityId}`, {
+  requestJson<{ id: number; category: string | null; ghg_scope: GhgScope | null }>(`/api/v1/activities/${activityId}`, {
     method: 'PATCH',
     body: JSON.stringify({ category }),
   })
@@ -623,6 +642,7 @@ export interface Interpretation {
   total: number // 每功能单位
   tier1: Hotspot
   tier2: Hotspot
+  ghg: Hotspot // 行 = GHG scope（FR-35），如 "Scope 3 · 7 Employee commuting"
   top_contributors: (FlowRef & { category: string | null; value: number; share: number })[]
   missing: Partial<Record<MissingReason, FlowRef[]>>
   coverage: { code: string; name: string; unit: string; coverage: CategoryResult['coverage'] }[]

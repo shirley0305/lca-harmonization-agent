@@ -60,6 +60,7 @@ class InterpretationOut(BaseModel):
     total: float  # 每功能单位
     tier1: HotspotOut
     tier2: HotspotOut
+    ghg: HotspotOut  # 行 = GHG scope（FR-35）
     top_contributors: list[ContributorOut]
     missing: dict[str, list[FlowRef]]  # 原因（见 app/lcia.py）→ flow
     coverage: list[CategoryCoverage]  # 所有选中的指标
@@ -115,6 +116,7 @@ def get_interpretation(
         total=it.total,
         tier1=hotspot(it.tier1, it.tier1_cells),
         tier2=hotspot(it.tier2, it.tier2_cells),
+        ghg=hotspot(it.ghg, it.ghg_cells),
         top_contributors=[
             ContributorOut(
                 activity_id=c.flow.activity.id,

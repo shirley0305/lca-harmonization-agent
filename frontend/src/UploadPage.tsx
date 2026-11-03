@@ -23,6 +23,8 @@ import {
   importMatrix,
   listActivities,
   listCategories,
+  listGhgScopes,
+  setGhgScope,
   listImportedFiles,
   listMappings,
   previewFile,
@@ -234,6 +236,7 @@ export default function UploadPage({ datapoint, onImported, go }: Props) {
   const [deletingId, setDeletingId] = useState<number | null>(null)
   const [deleted, setDeleted] = useState<string | null>(null)
   const [categories, setCategories] = useState<string[]>([])
+  const [ghgScopes, setGhgScopes] = useState<{ code: string; label: string }[]>([])
   const [mappings, setMappings] = useState<Mapping[]>([])
   // 下面卡片显示什么：活动表 / Process map / 文件；第一次读到活动时决定（有活动 → 表，没有 → 文件）
   const [tab, setTab] = useState<'activities' | 'map' | 'checks' | 'files'>('files')
@@ -255,7 +258,21 @@ export default function UploadPage({ datapoint, onImported, go }: Props) {
     listCategories()
       .then(setCategories)
       .catch(() => {}) // 读不到就不显示 Category 列，不影响别的
+    listGhgScopes()
+      .then(setGhgScopes)
+      .catch(() => {}) // 读不到：GHG scope 只显示、不能改
   }, [needCategories])
+
+  // GHG scope（FR-35）：研究员改一条；保存后用接口返回的活动替换（带新的 scope 和理由）
+  async function changeGhgScope(a: Activity, code: string | null) {
+    try {
+      const updated = await setGhgScope(a.id, code)
+      setActivities((list) => list.map((x) => (x.id === a.id ? updated : x)))
+      toast.success(`Saved: ${a.name} → ${updated.ghg_scope?.label ?? 'no GHG scope'}`, 2)
+    } catch (e) {
+      toast.error(e instanceof ApiError ? e.message : 'Could not save the GHG scope.', 4)
+    }
+  }
 
   // 页面顶部的轻提示（几秒后自己消失），用来告诉研究员改动已经保存
   const [toast, toastHolder] = message.useMessage()
@@ -265,7 +282,9 @@ export default function UploadPage({ datapoint, onImported, go }: Props) {
     if (datapointId === undefined) return
     setActivities((list) => list.map((x) => (x.id === a.id ? { ...x, category } : x)))
     try {
-      await setCategory(a.id, category)
+      const saved = await setCategory(a.id, category)
+      // GHG scope 按类别现算（FR-35）：用接口返回的新 scope
+      setActivities((list) => list.map((x) => (x.id === a.id ? { ...x, ghg_scope: saved.ghg_scope } : x)))
       toast.success(`Saved: ${a.name} → ${category ?? 'no category'}`, 2)
     } catch (e) {
       toast.error(e instanceof ApiError ? e.message : 'Could not save the category.', 4)
@@ -605,6 +624,8 @@ export default function UploadPage({ datapoint, onImported, go }: Props) {
           derivedFiles={derivedFiles}
           onShowDerivation={setDerivationOf}
           onCategoryChange={changeCategory}
+          ghgScopes={ghgScopes.length > 0 ? ghgScopes : undefined}
+          onGhgScopeChange={changeGhgScope}
         />
       </Space>
     )
