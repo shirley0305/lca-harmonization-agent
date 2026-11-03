@@ -4,28 +4,32 @@ import type { TableColumnsType } from 'antd'
 import {
   ApiError,
   getResults,
+  getUncertainty,
   type Datapoint,
   type MissingReason,
   type ResultFlow,
   type Results,
+  type Uncertainty,
 } from './api'
 import { formatNumber, impactScale, LONG_NAMES, MISSING_TEXT, perUnit, SHORT_NAMES } from './format'
 import ExportButtons from './ExportButtons'
 import InterpretationPanel, { type FixStep, type View } from './InterpretationPanel'
 import type { Go } from './pages'
-import DataQualityPanel from './DataQualityPanel'
-import SensitivityPanel from './SensitivityPanel'
+import ReliabilityPanel from './ReliabilityPanel'
 import { C, FONT_DISPLAY, NUM } from './theme'
 import { ArrowLink, Bar, CalmNote, Card, Mono, NoStudy, PageHeader } from './ui'
 
 // ④ 结果页（M4 #11 + M6 #19 + S5；10/23 照“舒适版”效果图）：
 // 上面一张卡片四格——选影响指标 / 每功能单位的总量 / 覆盖率 / 还没算进去的条数；
-// 下面 Analysis 卡片分五个视图：Hotspots（阶段 × 类别 + 类别占比）/ Contributors / Completeness /
-// Sensitivity（换成 Agent 的其他建议，总量变多少）/ Data quality（S1：DQR 加权分 + 逐条打分，10/26）/
-// Raw data（按 阶段 → 过程 → flow 分组的清单）。
+// 下面 Analysis 卡片三个标签（11/3 用户要求合并，按“回答哪个问题”分）：
+// - Breakdown：排放主要来自哪里？（热点 阶段 × 类别 + 最大贡献，原 Hotspots / Contributors）
+// - Reliability：这个数有多可信？（不确定性 FR-34 + 数据质量 S1 + 换因子 S5，一张表，见 ReliabilityPanel）
+// - Raw data：按 阶段 → 过程 → flow 分组的清单；“Not counted” = 原 Completeness（没算进去的 flow 和原因）
+// 每功能单位的总量下面写 95% 范围（不确定性分析）。
 // 算不出的 flow 不当 0：显示原因，并在覆盖率里说明有几条没算进去。kg 太大时整页改用 t。
 
-type Tab = View | 'sensitivity' | 'quality' | 'raw'
+type Tab = 'breakdown' | 'reliability' | 'raw'
+type RawView = 'all' | 'missing'
 
 // 表格的一行：阶段、过程或 flow（阶段和过程用 children 展开成树）
 interface Row {
@@ -78,7 +82,11 @@ export default function ResultsPage({ datapoint, onOpenFlow, go }: Props) {
   const [results, setResults] = useState<Results | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [code, setCode] = useState<string | null>(null)
-  const [tab, setTab] = useState<Tab>('hotspots')
+  const [tab, setTab] = useState<Tab>('breakdown')
+  const [rawView, setRawView] = useState<RawView>('all')
+  const [uncertainty, setUncertainty] = useState<Uncertainty | null>(null)
+  const [uncertaintyError, setUncertaintyError] = useState<string | null>(null)
+  const [version, setVersion] = useState(0) // 改了 DQR 分 → 重新算范围
 
   useEffect(() => {
     if (!datapoint) return
@@ -91,6 +99,24 @@ export default function ResultsPage({ datapoint, onOpenFlow, go }: Props) {
   }, [datapoint])
 
   const category = results?.categories.find((c) => c.code === code) ?? null
+  const counted = (category?.coverage.with_value ?? 0) > 0
+
+  // 不确定性（FR-34）：顶部卡片的 95% 范围和 Reliability 标签共用一次计算
+  useEffect(() => {
+    if (!results || !code || !counted) return
+    let active = true
+    getUncertainty(results.datapoint_id, code)
+      .then((u) => {
+        if (!active) return
+        setUncertainty(u)
+        setUncertaintyError(null)
+      })
+      .catch((e: unknown) => active && setUncertaintyError(e instanceof ApiError ? e.message : 'Could not work out the range.'))
+    return () => {
+      active = false
+    }
+  }, [results, code, counted, version])
+  const range = uncertainty && uncertainty.category === code ? uncertainty : null
 
   const rows = useMemo<Row[]>(() => {
     if (!results || !code) return []
@@ -265,6 +291,16 @@ export default function ResultsPage({ datapoint, onOpenFlow, go }: Props) {
               <span style={{ color: C.soft, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}>{/* 连字符换成不断行的连字符：man-day、CO2-eq 不会拆到两行 */}
                 {coverage.with_value === 0 ? 'No flows counted yet' : `${scale.unit} / ${fu}`.replace(/-/g, '\u2011')}</span>
             </div>
+            {coverage.with_value > 0 && range && (
+              <Tooltip title="95% of 10,000 simulated runs fall in this range, given the data quality of each flow. See Reliability.">
+                <div style={{ marginTop: 6, color: C.soft, fontSize: 13.5, whiteSpace: 'nowrap' }}>
+                  95% range{' '}
+                  <span data-testid="total-range" style={{ color: C.ink, fontWeight: 500, ...NUM }}>
+                    {formatNumber(range.low * k)} – {formatNumber(range.high * k)}
+                  </span>
+                </div>
+              </Tooltip>
+            )}
           </Cell>
           <Cell label="Coverage">
             <div style={{ display: 'flex', alignItems: 'baseline', gap: 6 }}>
@@ -284,7 +320,7 @@ export default function ResultsPage({ datapoint, onOpenFlow, go }: Props) {
                     <span>flows</span>
                   </div>
                 </Tooltip>
-                <ArrowLink onClick={() => (go ? go('review') : setTab('completeness'))}>Resolve in Review</ArrowLink>
+                <ArrowLink onClick={() => (go ? go('review') : (setTab('raw'), setRawView('missing')))}>Resolve in Review</ArrowLink>
               </>
             ) : (
               <div style={{ color: C.leaf, fontWeight: 500, marginTop: 8 }}>Every flow is counted</div>
@@ -306,32 +342,45 @@ export default function ResultsPage({ datapoint, onOpenFlow, go }: Props) {
           <Segmented<Tab>
             value={tab}
             onChange={setTab}
-            style={{ maxWidth: '100%', overflowX: 'auto' }} // 再窄也不超出卡片：可以左右滑
+            // 11/3：三个按钮一样宽（block = 平分整个宽度），观感更整齐；窄窗口时不超出卡片
+            block
+            style={{ width: 324, maxWidth: '100%' }}
             options={[
-              { value: 'hotspots', label: 'Hotspots' },
-              { value: 'contributors', label: 'Contributors' },
-              {
-                value: 'completeness',
-                label: notCounted > 0 ? `Completeness ${notCounted}` : 'Completeness',
-              },
-              { value: 'sensitivity', label: 'Sensitivity' },
-              { value: 'quality', label: 'Data quality' },
+              { value: 'breakdown', label: 'Breakdown' },
+              { value: 'reliability', label: 'Reliability' },
+              // 11/3：三个标签一样短；没算进去的条数在顶部 “Not counted yet” 和 Raw data 里的筛选上
               { value: 'raw', label: 'Raw data' },
             ]}
           />
         }
         padding="18px 24px 24px"
       >
-        {tab === 'hotspots' && panel('hotspots')}
-        {tab === 'contributors' && panel('contributors')}
-        {tab === 'completeness' && panel('completeness')}
-        {tab === 'sensitivity' && (
-          <SensitivityPanel datapointId={results.datapoint_id} category={category.code} shortName={shortName} />
+        {tab === 'breakdown' && panel('breakdown')}
+        {tab === 'reliability' && (
+          <ReliabilityPanel
+            datapointId={results.datapoint_id}
+            category={category.code}
+            shortName={shortName}
+            scale={scale}
+            uncertainty={range}
+            uncertaintyError={uncertaintyError}
+            onSaved={() => setVersion((v) => v + 1)}
+          />
         )}
-        {tab === 'quality' && (
-          <DataQualityPanel datapointId={results.datapoint_id} category={category.code} shortName={shortName} />
+        {tab === 'raw' && notCounted > 0 && (
+          <Segmented<RawView>
+            size="small"
+            value={rawView}
+            onChange={setRawView}
+            style={{ marginBottom: 14 }}
+            options={[
+              { value: 'all', label: `All ${coverage.flows} flows` },
+              { value: 'missing', label: `Not counted ${notCounted}` },
+            ]}
+          />
         )}
-        {tab === 'raw' && (
+        {tab === 'raw' && rawView === 'missing' && notCounted > 0 && panel('completeness')}
+        {tab === 'raw' && (rawView === 'all' || notCounted === 0) && (
           <Table<Row>
             size="small"
             rowKey="key"

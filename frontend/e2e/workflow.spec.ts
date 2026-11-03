@@ -71,17 +71,18 @@ test('a study goes through all four steps in the browser', async ({ page }) => {
   await page.getByRole('button', { name: /Accept suggested factor/ }).click()
   await expect(page.getByText(/Accepted \d+ suggestions?/)).toBeVisible()
 
-  // ---- ④ Results：总量、数据质量（改一个分）、导出 ----
+  // ---- ④ Results：总量和 95% 范围、Reliability（改一个 DQR 分，范围重算）、导出 ----
   await page.getByRole('button', { name: 'Continue to Results' }).click()
   await expect(page.getByTestId('total-per-fu')).not.toHaveText('—')
-  await page.getByText('Data quality', { exact: true }).click()
-  await expect(page.getByText('Technological', { exact: true })).toBeVisible()
-  await page.locator('tbody tr').first().click()
+  await expect(page.getByTestId('total-range')).toBeVisible() // 不确定性分析（FR-34）
+  await page.getByText('Reliability', { exact: true }).click()
+  await expect(page.getByTestId('uncertainty-range')).toBeVisible()
+  await page.locator('tbody tr td a').first().click()
   const drawer = page.getByRole('dialog')
   await drawer.getByLabel('Temporal').getByText('3', { exact: true }).click()
   await drawer.getByLabel('Reason for Temporal').fill('Bill from two years before the study')
   await drawer.getByRole('button', { name: 'Save' }).click()
-  await expect(page.getByText('Edited (1)')).toBeVisible()
+  await expect(page.getByLabel('edited')).toBeVisible() // 改过的分旁边一个绿色小点
 
   await page.getByRole('button', { name: 'Export' }).click()
   await page.getByText('Excel', { exact: true }).click()

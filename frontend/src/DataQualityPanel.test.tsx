@@ -1,11 +1,10 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import DataQualityPanel from './DataQualityPanel'
+import { QualityDrawer } from './DataQualityPanel'
 import type { ActivityQuality, DataQuality, DqrDimension, DqrRating } from './api'
 import { fakeBackend } from './testUtils'
 
 const DIMS: DqrDimension[] = ['technological', 'temporal', 'geographical', 'completeness', 'reliability']
-const URL = 'GET /api/v1/datapoints/3/data-quality?category=gwp100'
 
 const rule = (score: number | null, reason = `rule reason ${score}`): DqrRating => ({
   score,
@@ -65,42 +64,18 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-const show = () => render(<DataQualityPanel datapointId={3} category="gwp100" shortName="GWP100" />)
-const rowNames = () =>
-  screen
-    .getAllByRole('row')
-    .slice(1)
-    .map((r) => r.querySelector('td span')?.textContent)
+// 11/3 起数据质量的表格并进结果页的 Reliability 标签（ReliabilityPanel.test.tsx）；这里测改分的抽屉
+const open = (f: ActivityQuality, onSaved = vi.fn()) => {
+  render(<QualityDrawer flow={f} dims={DIMS} shortName="GWP100" onClose={vi.fn()} onSaved={onSaved} />)
+  return onSaved
+}
 
-describe('DataQualityPanel', () => {
-  it('shows the weighted study scores and the rated flows, largest first', async () => {
-    fakeBackend({ [URL]: DATA })
-    show()
-    expect(await screen.findByText('3.1')).toBeInTheDocument() // 技术 3.125
-    expect(screen.getByText('2.8')).toBeInTheDocument()
-    expect(screen.getByText(/4 of 5 flows rated/)).toBeInTheDocument()
-    expect(rowNames()).toEqual(['Laptop', 'Stationery', 'Electricity', 'Commute']) // Paper 没算进结果
-    expect(screen.getByText('50.0%')).toBeInTheDocument()
-    expect(screen.getByText('factor 2 (GLO)', { exact: false })).toBeInTheDocument()
-    expect(screen.getAllByLabelText('edited')).toHaveLength(1) // 研究员改过的分有小圆点
-  })
-
-  it('filters to scores of 4–5 and to edited flows', async () => {
-    fakeBackend({ [URL]: DATA })
-    show()
-    fireEvent.click(await screen.findByText('Score 4–5 (3)'))
-    expect(rowNames()).toEqual(['Laptop', 'Stationery', 'Commute'])
-    fireEvent.click(screen.getByText('Edited (1)'))
-    expect(rowNames()).toEqual(['Laptop'])
-  })
-
+describe('QualityDrawer', () => {
   it('needs a reason before a changed score can be saved', async () => {
     const calls = fakeBackend({
-      [URL]: DATA,
       'PUT /api/v1/activities/1/data-quality': () => ({ status: 200, body: DATA.activities[0] }),
     })
-    show()
-    fireEvent.click(await screen.findByText('Electricity'))
+    const onSaved = open(DATA.activities[0])
     const dialog = await screen.findByRole('dialog')
     expect(within(dialog).getAllByText('Suggested 1 ·').length).toBeGreaterThan(0) // 规则的建议和理由
     expect(within(dialog).getAllByText('rule reason 1').length).toBeGreaterThan(0)
@@ -111,41 +86,22 @@ describe('DataQualityPanel', () => {
     fireEvent.change(within(dialog).getByLabelText('Reason for Temporal'), { target: { value: 'Survey from 2021' } })
     expect(save).toBeEnabled()
     fireEvent.click(save)
-    await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true))
+    await waitFor(() => expect(onSaved).toHaveBeenCalled())
     const put = calls.find((c) => c.method === 'PUT')
     expect(put?.url).toBe('/api/v1/activities/1/data-quality')
     expect(put?.body).toEqual({ temporal: { score: 3, reason: 'Survey from 2021' } })
-    await waitFor(() => expect(calls.filter((c) => c.method === 'GET')).toHaveLength(2)) // 保存后重新读取
   })
 
   it('goes back to the suggestion for an edited score', async () => {
     const calls = fakeBackend({
-      [URL]: DATA,
       'PUT /api/v1/activities/2/data-quality': () => ({ status: 200, body: LAPTOP }),
     })
-    show()
-    fireEvent.click(await screen.findByText('Laptop'))
+    open(LAPTOP)
     const dialog = await screen.findByRole('dialog')
     expect(within(dialog).getByDisplayValue('Estimated from guard posts')).toBeInTheDocument()
     expect(within(dialog).getByText(/Suggested 2 · Company-provided records/)).toBeInTheDocument()
     fireEvent.click(within(dialog).getByText('Use suggestion'))
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(calls.find((c) => c.method === 'PUT')?.body).toEqual({ reliability: null }))
-  })
-
-  it('says what is missing when the goal and scope is incomplete', async () => {
-    fakeBackend({ [URL]: { ...DATA, summary: null, note: 'Complete the goal and scope first.' } })
-    show()
-    expect(await screen.findByText('Complete the goal and scope first.')).toBeInTheDocument()
-  })
-
-  it('lists the ten largest flows first', async () => {
-    const many = Array.from({ length: 12 }, (_, i) => flow(10 + i, `Flow ${i + 1}`, (12 - i) / 100, [2, 1, 1, 2, 2]))
-    fakeBackend({ [URL]: { ...DATA, activities: many } })
-    show()
-    await screen.findByText('Flow 1')
-    expect(rowNames()).toHaveLength(10)
-    fireEvent.click(screen.getByText(/Show all 12 rated flows/))
-    expect(rowNames()).toHaveLength(12)
   })
 })

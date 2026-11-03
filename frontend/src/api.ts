@@ -743,10 +743,38 @@ export interface Sensitivity {
   flows: FlowSensitivity[]
 }
 
-export const getSensitivity = (datapointId: number, category: string) =>
+export const getSensitivity = (datapointId: number, category: string, top = 10) =>
   requestJson<Sensitivity>(
-    `/api/v1/datapoints/${datapointId}/sensitivity?category=${encodeURIComponent(category)}`,
+    `/api/v1/datapoints/${datapointId}/sensitivity?category=${encodeURIComponent(category)}${top === 10 ? '' : `&top=${top}`}`,
   )
+
+// 不确定性分析（FR-34）：DQR 分 → 每条 flow 的波动（pedigree）→ Monte Carlo 的 95% 范围
+export interface UncertaintyFlow {
+  activity_id: number
+  name: string
+  value: number // 每功能单位
+  share: number
+  scores: Record<DqrDimension, number | null>
+  spread_share: number // 对范围宽度的贡献
+}
+
+export interface Uncertainty {
+  datapoint_id: number
+  category: string
+  total: number
+  low: number // 2.5%
+  median: number
+  high: number // 97.5%
+  runs: number
+  histogram: { low: number; high: number; runs: number }[]
+  flows: UncertaintyFlow[] // 贡献大的在前
+  flows_defaulted: number
+  default_score: number
+  basic_factor: number
+}
+
+export const getUncertainty = (datapointId: number, category: string) =>
+  requestJson<Uncertainty>(`/api/v1/datapoints/${datapointId}/uncertainty?category=${encodeURIComponent(category)}`)
 
 export const getFlowSensitivity = (datapointId: number, activityId: number) =>
   requestJson<FlowSensitivity & { categories: SensitivityCategory[] }>(

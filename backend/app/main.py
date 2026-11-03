@@ -30,6 +30,7 @@ from app.api import (
     results,
     runs,
     sensitivity,
+    uncertainty,
     users,
 )
 from app.api.errors import api_error, validation_error_handler
@@ -67,6 +68,7 @@ for module in (
     results,
     interpretation,
     sensitivity,
+    uncertainty,
     export,
     dashboard,
     data_checks,
