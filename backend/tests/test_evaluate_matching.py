@@ -17,9 +17,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 
 import evaluate_matching as ev
 
-from app.agent import retrieve
+from app.agent import match, retrieve
 from app.agent.llm import FakeLLM
-from app.agent import match
 from app.agent.match import EXPAND_PROMPT
 from app.db import Base, make_engine
 from app.factor_import import import_factors
