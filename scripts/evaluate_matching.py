@@ -24,10 +24,12 @@ import argparse
 import csv
 import hashlib
 import json
+import re
 import sys
 import threading
 from collections import Counter
 from pathlib import Path
+from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "backend"))
@@ -63,33 +65,68 @@ def read_csv(name: str) -> list[dict]:
         return list(csv.DictReader(f))
 
 
+def usable(system: str, user: str, answer: dict) -> bool:
+    """回答能不能用：不能用的不缓存（否则流水线重试时又从缓存拿到同一个坏回答）。
+
+    排序回答用系统自己的 parse_ranking 检查（候选条数从 prompt 里数出来，编号只看范围）；
+    查询扩展的回答 parse_expansions 会跳过坏的条目，只要求是非空的 JSON 对象。
+    """
+    if not isinstance(answer, dict) or not answer:
+        return False
+    if system == match.RANK_PROMPT:
+        n = len(re.findall(r"^C\d{2} \|", user, flags=re.MULTILINE))
+        candidates = [SimpleNamespace(id=k) for k in range(n)]
+        return match.parse_ranking(answer, candidates) is not None
+    return True
+
+
 class CachingLLM:
-    """评估专用：把 LLM 的回答按（模型 + 两段 prompt）的哈希存进文件；同样的问题不再请求。"""
+    """评估专用：把 LLM 的回答按（模型 + 两段 prompt）的哈希存进文件；同样的问题不再请求。
+
+    11/5 修了两个问题：
+    - --fresh 以前从空缓存开始、保存时整个文件被这次的回答覆盖（别的子集、别的折的回答都丢了）；
+      现在 --fresh 只是不读旧回答，新回答合并进文件
+    - 回答以前先缓存再校验：坏回答进了缓存，重试拿到的还是它；现在只缓存 usable() 的回答
+    保存时先读一遍文件再合并，同一次运行里的两个 CachingLLM（查询扩展、完整流水线）不会互相覆盖。
+    """
 
     def __init__(self, inner: LLMClient, path: Path, fresh: bool = False):
         self.inner, self.path, self.model = inner, path, inner.model
-        self.cache = (
-            {} if fresh or not path.exists() else json.loads(path.read_text("utf-8"))
-        )
+        self.cache = self._read()
+        self.fresh = fresh
+        self.asked: set[str] = set()  # --fresh 时这次已经问过的（同一次运行里仍然复用）
         self.hits = 0
+        self.rejected = 0  # 不能用、没缓存的回答
         self._lock = threading.Lock()  # 排序节点用多个线程同时问
+
+    def _read(self) -> dict:
+        return json.loads(self.path.read_text("utf-8")) if self.path.exists() else {}
 
     def complete_json(self, system: str, user: str) -> tuple[dict, int]:
         key = hashlib.sha256(
             json.dumps([self.model, system, user]).encode()
         ).hexdigest()
         with self._lock:
-            if key in self.cache:
+            if key in self.cache and (not self.fresh or key in self.asked):
                 self.hits += 1
                 return self.cache[key], 0
         answer, tokens = self.inner.complete_json(system, user)  # 出错时不缓存
         with self._lock:
-            self.cache[key] = answer
+            if usable(system, user, answer):
+                self.cache[key] = answer
+                self.asked.add(key)
+            else:
+                self.rejected += 1
         return answer, tokens
 
     def save(self) -> None:
         self.path.parent.mkdir(exist_ok=True)
-        self.path.write_text(json.dumps(self.cache, ensure_ascii=False), "utf-8")
+        with self._lock:
+            merged = {**self._read(), **self.cache}
+            tmp = self.path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(merged, ensure_ascii=False), "utf-8")
+            tmp.replace(self.path)  # 写一半中断也不会留下坏文件
+            self.cache = merged
 
 
 def copy_factor_library(target: Session) -> None:
@@ -290,7 +327,9 @@ def memory_simulation(acts, answers, folds, llm, truth, identity, names) -> None
         before.update({r["activity_id"]: r for r in plain})
         after.update({r["activity_id"]: r for r in remembered})
 
-    print(f"\n{llm.hits} answers from cache")
+    print(
+        f"\n{llm.hits} answers from cache, {llm.rejected} unusable answers not cached"
+    )
     print(
         "group            n    without memory (Top-1 | Top-3)      with memory (Top-1 | Top-3)"
     )
@@ -496,7 +535,8 @@ def main() -> None:
         w.writeheader()
         w.writerows(out_rows)
     print(
-        f"{result.items} asked, {result.tokens} tokens, {llm.hits} answers from cache"
+        f"{result.items} asked, {result.tokens} tokens, {llm.hits} answers from cache, "
+        f"{llm.rejected} unusable answers not cached"
     )
     print(
         f"no suggestion (failed): {result.no_suggestion}; no suitable factor: {result.no_suitable}; errors: {len(result.errors)}"
