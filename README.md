@@ -214,7 +214,7 @@ uv run scripts/evaluate_classification.py               # 全部；逐条结果�
 
 在网页上运行：Inventory 页顶部 Match factors 卡片点 **Run**（和分类共用同一套后台运行和进度条：`POST /api/v1/datapoints/{id}/runs`，`{"kind": "match"}`；`GET .../runs/latest?kind=match`）。结果用 `GET /api/v1/datapoints/{id}/mappings` 读（每条活动的预填因子、最近一次运行的 Top-3 和理由、是否“没有合适因子 / 没给出建议”），活动表的 **Factor** 列显示 Matched / No suitable factor / No suggestion，悬停看 Agent 选的因子、Top-3 和理由。逐条确认 / 改选在审核页（#9）。跑过之后如果还有没结果的活动（请求失败的、后来新导入的），卡片上会出现 “Match N without suggestions” / “Classify N unclassified”：只处理这些（`{"scope": "missing"}`），已有结果的不动、不再花 token；“Run again” 是全部重跑。
 
-评估（答案 = 专家在 Matrix 里选的因子，只在本机；在内存数据库里跑，不改动 `data/app.db`；LLM 回答缓存在 `outputs/match_llm_cache.json`）：
+评估（答案 = 专家在 Matrix 里选的因子，只在本机；在内存数据库里跑，不改动 `data/app.db`；LLM 回答缓存在 `outputs/match_llm_cache.json`）；只缓存能用的回答——编造候选编号等不合格的回答不缓存，流水线重试时真的再问一次；`--fresh` 不读旧回答，新回答合并进缓存文件、不删别的回答）：
 ```bash
 uv run scripts/evaluate_matching.py --retrieval-only               # 只测 BM25 召回率（不调用 LLM）
 uv run scripts/evaluate_matching.py --retrieval-only --expand      # 带系统的 LLM 查询扩展的召回率（只调扩展，有缓存就不调）

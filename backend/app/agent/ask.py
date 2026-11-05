@@ -586,6 +586,26 @@ def ghg_scopes(ctx: Context, args: dict) -> dict:
         n: sum(v for k, v in rows.items() if k.startswith(f"Scope {n} "))
         for n in (1, 2, 3)
     }
+    # 每个 scope、每一行贡献最大的活动（11/5：以前只引用待确认的活动，回答的 “Based on” 只列那几条）
+    largest: dict[str, tuple[FlowImpact, float]] = {}
+    for f in ctx.results().flows:
+        value = f.impacts.get(code)
+        if value is None:
+            continue
+        a = f.activity
+        g = ghg_scope(a.raw_name, a.category, a.std_unit or a.unit, a.ghg_scope)
+        if g is None:
+            continue
+        for key in (label(g.code), f"Scope {g.code.split('.')[0]}"):
+            if key not in largest or abs(value) > abs(largest[key][1]):
+                largest[key] = (f, value)
+
+    def biggest(key: str) -> dict | None:
+        if key not in largest:
+            return None
+        f, value = largest[key]
+        return {**ctx.cite(f), "value": _r(value)}
+
     unsure = []
     for a in ctx.activities():
         g = ghg_scope(a.raw_name, a.category, a.std_unit or a.unit, a.ghg_scope)
@@ -600,6 +620,7 @@ def ghg_scopes(ctx: Context, args: dict) -> dict:
                 "scope": f"Scope {n}",
                 "value": _r(v),
                 "share": _pct(v / total) if total else None,
+                "largest_activity": biggest(f"Scope {n}"),
             }
             for n, v in by_scope.items()
         ],
@@ -608,6 +629,7 @@ def ghg_scopes(ctx: Context, args: dict) -> dict:
                 "ghg_scope": k,
                 "value": _r(v),
                 "share": _pct(v / total) if total else None,
+                "largest_activity": biggest(k),
             }
             for k, v in sorted(rows.items(), key=lambda x: -abs(x[1]))
         ],
@@ -639,7 +661,7 @@ TOOLS: dict[str, Tool] = {
     "top_activities": Tool(top_activities, "Results: the activities that contribute most, with their share and factor.", '{"category"?: code, "n"?: 1-20}'),
     "sensitivity": Tool(sensitivity, "Results: how the total changes if an activity's factor is replaced by the agent's other suggestions; without activity_id, the activities whose factor choice matters most.", '{"category"?: code, "activity_id"?: id, "n"?: 1-10}'),
     "uncertainty": Tool(uncertainty, "Results: the 95% range of the total from the data quality of each activity, and the activities that widen it most.", '{"category"?: code}'),
-    "ghg_scopes": Tool(ghg_scopes, "Results: totals by GHG scope (Scope 1 direct, Scope 2 purchased electricity, Scope 3 value chain and its categories), and activities whose scope needs checking.", '{"category"?: code}'),
+    "ghg_scopes": Tool(ghg_scopes, "Results: totals by GHG scope (Scope 1 direct, Scope 2 purchased electricity, Scope 3 value chain and its categories) with the largest activity in each, and activities whose scope needs checking.", '{"category"?: code}'),
     "completeness": Tool(completeness, "Results: activities not counted in the result and why.", '{"category"?: code}'),
 }  # fmt: skip
 

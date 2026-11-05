@@ -17,7 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 
 import evaluate_matching as ev
 
-from app.agent import retrieve
+from app.agent import match, retrieve
 from app.agent.llm import FakeLLM
 from app.agent.match import EXPAND_PROMPT
 from app.db import Base, make_engine
@@ -113,3 +113,52 @@ def test_the_simulation_compares_with_and_without_memory(sample_library, capsys)
     assert {r["memory"] for r in rows} <= {"exact", "similar", "none"}
     # 不带记忆的那次和平时的评估是同样的问题：第二次运行全部来自缓存
     assert (sample_library / "cache.json").exists()
+
+
+# ---------- LLM 缓存（11/5 修的两个问题） ----------
+
+RANK_USER = "ACTIVITY\n  name: x\n\nCANDIDATES (id | name)\nC01 | a | unit=kg\nC02 | b | unit=kg"
+GOOD = {"candidates": [{"rank": 1, "id": "C02", "reason": "r", "confidence": 0.7}]}
+MADE_UP = {"candidates": [{"rank": 1, "id": "C09", "reason": "r", "confidence": 0.7}]}
+
+
+def test_only_usable_answers_are_cached(tmp_path):
+    answers = iter([MADE_UP, GOOD])
+    fake = FakeLLM(lambda s, u: next(answers))
+    cache = ev.CachingLLM(fake, tmp_path / "cache.json")
+    assert cache.complete_json(match.RANK_PROMPT, RANK_USER)[0] == MADE_UP
+    # 编造的编号没进缓存 → 重试真的再问一次，拿到能用的回答
+    assert cache.complete_json(match.RANK_PROMPT, RANK_USER)[0] == GOOD
+    assert cache.complete_json(match.RANK_PROMPT, RANK_USER)[0] == GOOD
+    assert (len(fake.calls), cache.hits, cache.rejected) == (2, 1, 1)
+    assert ev.usable(match.RANK_PROMPT, RANK_USER, {"no_suitable_factor": True})
+    assert not ev.usable(EXPAND_PROMPT, "x", {})
+
+
+def test_fresh_keeps_other_answers_in_the_file(tmp_path):
+    path = tmp_path / "cache.json"
+    old = ev.CachingLLM(FakeLLM(lambda s, u: {"q": u}), path)
+    old.complete_json(EXPAND_PROMPT, "first")
+    old.complete_json(EXPAND_PROMPT, "second")
+    old.save()
+
+    fake = FakeLLM(lambda s, u: {"q": u + " again"})
+    fresh = ev.CachingLLM(fake, path, fresh=True)
+    assert fresh.complete_json(EXPAND_PROMPT, "first")[0] == {"q": "first again"}
+    assert fresh.complete_json(EXPAND_PROMPT, "first")[0] == {"q": "first again"}
+    assert len(fake.calls) == 1  # 同一次运行里问过的仍然复用
+    fresh.save()
+    saved = list(json.loads(path.read_text("utf-8")).values())
+    # 以前 --fresh 保存后只剩这次问过的；现在 “second” 还在，“first” 换成新回答
+    assert sorted(a["q"] for a in saved) == ["first again", "second"]
+
+
+def test_two_caches_on_one_file_do_not_overwrite_each_other(tmp_path):
+    path = tmp_path / "cache.json"
+    a = ev.CachingLLM(FakeLLM(lambda s, u: {"q": u}), path)
+    b = ev.CachingLLM(FakeLLM(lambda s, u: {"q": u}), path)
+    a.complete_json(EXPAND_PROMPT, "from a")
+    b.complete_json(EXPAND_PROMPT, "from b")
+    a.save()
+    b.save()
+    assert len(json.loads(path.read_text("utf-8"))) == 2

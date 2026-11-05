@@ -220,6 +220,12 @@ def test_uncertainty_and_ghg_scope_tools(ctx):
     # 柴油（Transport (Service related)，单位 l）：数据里没写车是谁的 → 请研究员确认
     assert g["activities_to_check"]["count"] == 1
     assert g["activities_to_check"]["examples"][0]["name"] == "Diesel"
+    # 每个 scope / 每一行都给出贡献最大的活动，回答的 “Based on” 能引用它（11/5）
+    assert scopes["Scope 2"]["largest_activity"]["name"] == "Electricity"
+    for r in g["rows"]:
+        assert r["largest_activity"]["value"] <= r["value"] + 1e-9 or r["value"] < 0
+    assert all(r["largest_activity"] is None for r in g["by_scope"] if not r["value"])
+    assert ctx.seen[scopes["Scope 2"]["largest_activity"]["id"]] == "Electricity"
 
 
 def test_charts_for_uncertainty_and_ghg_scope(ctx):
