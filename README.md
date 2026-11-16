@@ -570,7 +570,26 @@ docker compose exec backend python scripts/import_factors.py --sources public --
 
 **没有域名时**用 `<IP>.sslip.io`（一个把名字里的 IP 原样解析回去的免费 DNS 服务），这样也能拿到 HTTPS 证书：`.env` 里 `SITE_ADDRESS=203-0-113-10.sslip.io`、`APP_URL=https://203-0-113-10.sslip.io`。EC2 没有固定 IP 时每次开机 IP 都会变，开机后在服务器上运行 `deploy/set-address.sh`：自动读出新 IP、改好这两行并重启容器。
 
-更新版本：`git pull && docker compose up --build --detach --wait`（数据库结构由后端启动时的 `alembic upgrade head` 自动升级，数据在 `db-data` 卷里不受影响）。看日志：`docker compose logs -f backend`。
+更新版本：`deploy/update.sh`（拉 main → 改地址 → 构建并重启 → 清理旧镜像）。正常情况下不用手动运行，见下面“持续部署”。
+
+### 持续部署（CD）
+
+服务器上的代码是 `git clone` 下来的 main（用只读的 deploy key：GitHub 仓库 Settings → Deploy keys），更新只做一件事：`deploy/update.sh`。有两个时机自动运行它：
+
+| 时机 | 怎么触发 | 文件 |
+|---|---|---|
+| 服务器开机时 | systemd 服务 `cradle-update`：等 Docker 起来后运行 | `deploy/cradle-update.service` |
+| 合并到 main、CI 全部通过后 | GitHub Actions 的 **Deploy** 工作流：服务器开着 → 通过 AWS SSM 让它运行；关着 → 跳过（下次开机会更新） | `.github/workflows/deploy.yml` |
+
+为什么用 SSM 而不是 SSH：22 端口只对管理员的 IP 开放，GitHub 的机器连不进来；SSM 走 AWS 自己的通道，不用开任何入站端口。GitHub 用 **OIDC** 换一个短期的 AWS 身份，仓库里不存任何 AWS 密码。
+
+一次性设置：
+1. 服务器上安装开机服务：`sudo cp ~/cradle/deploy/cradle-update.service /etc/systemd/system/ && sudo systemctl daemon-reload && sudo systemctl enable cradle-update`（看结果：`journalctl -u cradle-update -b`）
+2. EC2 实例挂一个 IAM 角色，带 `AmazonSSMManagedInstanceCore` 权限（让 SSM 能管理它；Ubuntu 官方镜像自带 SSM agent）
+3. IAM 添加 OIDC 身份提供者 `token.actions.githubusercontent.com`（audience `sts.amazonaws.com`），建一个只允许本仓库 main 扮演的角色，权限只有：查实例（`ec2:DescribeInstances`）、对这台机器发 `AWS-RunShellScript`（`ssm:SendCommand`）、看结果（`ssm:GetCommandInvocation`）
+4. 仓库 Settings → Secrets and variables → Actions → **Variables**：`AWS_DEPLOY_ROLE_ARN` = 上一步角色的 ARN（不是密钥，所以放 Variables）。没设时 Deploy 工作流直接跳过
+
+手动部署一次：GitHub → Actions → Deploy → Run workflow。（数据库结构由后端启动时的 `alembic upgrade head` 自动升级，数据在 `db-data` 卷里不受影响）。看日志：`docker compose logs -f backend`。
 
 ## 持续集成（CI）
 

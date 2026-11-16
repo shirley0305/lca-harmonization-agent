@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # 服务器重新开机后运行：EC2 没有固定 IP 时，每次开机公网 IP 都会变，访问地址要跟着改。
 #   cd ~/cradle && deploy/set-address.sh
+#   deploy/set-address.sh --no-restart   只改 .env，不重启（deploy/update.sh 用它，之后自己重启）
 # 做三件事：问 EC2 本机现在的公网 IP → 把 .env 里的 SITE_ADDRESS、APP_URL 改成 <IP>.sslip.io → 重启受影响的容器
 # 只用于 sslip.io 地址；以后换成自己的域名后就不需要它了（脚本会拒绝改写自己的域名）
 set -euo pipefail
@@ -27,6 +28,8 @@ else
   sed -i "s|^SITE_ADDRESS=.*|SITE_ADDRESS=$host|; s|^APP_URL=.*|APP_URL=https://$host|" .env
   echo "address changed: $current -> $host"
 fi
+
+[[ "${1:-}" == "--no-restart" ]] && exit 0
 
 # 环境变量变了的容器（proxy、backend）会被重建；数据在卷里不受影响
 docker compose up --detach --wait
