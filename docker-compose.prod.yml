@@ -1,0 +1,85 @@
+# 生产配置：放到公网服务器上运行时用这一份（本机开发、CI 仍用 docker-compose.yml，互不影响）
+#   服务器上：cp .env.prod.example .env，填好后  docker compose up --build --detach
+#   本机试跑：docker compose --env-file .env.prod -f docker-compose.prod.yml up --build
+#
+# 和开发配置的区别（为什么不能直接把开发配置搬上去）：
+#   1. 对外只开一个入口：proxy（80 / 443）。数据库和后端没有 ports，只有同一个 Docker 网络里的容器能连
+#   2. 密码和密钥不写在文件里：从 .env 读，没填就拒绝启动（${变量:?提示}）
+#   3. HTTPS：proxy 用 Caddy，SITE_ADDRESS 填域名时自动申请并续期证书
+#   4. 容器意外退出或服务器重启后自动拉起（restart: unless-stopped）
+#   5. 因子库只挂公开版（data/public/，由 scripts/import_factors.py --export-public 生成）；ecoinvent 不上服务器
+
+name: cradle   # 项目名：容器、卷都以 cradle- 开头，不会和开发配置的混在一起
+
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: lca
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: lca
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U lca -d lca"]
+      interval: 5s
+      retries: 30
+
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgresql+psycopg://lca:${POSTGRES_PASSWORD}@db:5432/lca
+      SESSION_SECRET: ${SESSION_SECRET:?set SESSION_SECRET in .env}
+      COOKIE_SECURE: ${COOKIE_SECURE:-1}          # 1 = 登录 cookie 只在 https 下发送；用 http 试跑时设 0
+      APP_URL: ${APP_URL:?set APP_URL in .env}    # 重置密码邮件里的链接指向这里
+      ALLOW_SIGN_UP: ${ALLOW_SIGN_UP:-0}          # 公网上默认不让人自己注册，由管理员加人
+      FACTOR_SOURCES: public
+      LLM_BASE_URL: ${LLM_BASE_URL:-}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_MODEL: ${LLM_MODEL:-}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      MAIL_FROM: ${MAIL_FROM:-}
+    volumes:
+      - ./data/public:/app/data/public:ro   # 公开版因子文件：只读挂进容器，导入时用
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/v1/health')"]
+      interval: 5s
+      retries: 30
+
+  frontend:
+    build: ./frontend
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+
+  # 唯一对外的容器：收 80 / 443，转给 frontend（nginx 再把 /api 转给 backend）
+  proxy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:?set SITE_ADDRESS in .env}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data       # 证书存在这里：重建容器不用重新申请
+      - caddy-config:/config
+    depends_on:
+      - frontend
+
+volumes:
+  db-data:
+  caddy-data:
+  caddy-config:

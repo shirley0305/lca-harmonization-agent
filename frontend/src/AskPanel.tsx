@@ -154,6 +154,19 @@ function Answer({ turn }: { turn: Turn }) {
   )
 }
 
+// 推荐问题（11/6 微调）：鼠标移上去 / 键盘选中时变浅绿，看得出能点；等回答时变浅、不能点
+const ASK_CSS = `
+.ask-chip {
+  border: 1px solid ${C.line}; background: ${C.surface}; border-radius: 999px; padding: 5px 12px;
+  font-family: inherit; font-size: 13px; color: ${C.soft}; cursor: pointer;
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+.ask-chip:hover:not(:disabled), .ask-chip:focus-visible {
+  background: ${C.leafTint}; border-color: ${C.leafPale}; color: ${C.leaf}; outline: none;
+}
+.ask-chip:disabled { opacity: 0.5; cursor: default; }
+`
+
 export default function AskPanel({ datapoint, page }: { datapoint: Datapoint | null; page: Page }) {
   const [turns, setTurns] = useState<Turn[]>([])
   const [text, setText] = useState('')
@@ -184,11 +197,14 @@ export default function AskPanel({ datapoint, page }: { datapoint: Datapoint | n
   }
 
   const suggestions = SUGGESTIONS[page] ?? DEFAULT_SUGGESTIONS
+  const empty = !text.trim()
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
+      <style>{ASK_CSS}</style>
       <div style={{ flex: 1, overflowY: 'auto', paddingRight: 4 }}>
         {turns.length === 0 && (
-          <Typography.Paragraph type="secondary" style={{ fontSize: 13.5 }}>
+          // 11/6 微调：说明字大一点、颜色深一点、行距松一点，更好读
+          <Typography.Paragraph style={{ fontSize: 14, color: C.soft, lineHeight: 1.65, marginTop: 2 }}>
             Ask about the data, the factor review or the results of {dp.name}. Answers use only this study; every number
             comes from the calculation, and the activities an answer is based on are listed under it.
           </Typography.Paragraph>
@@ -198,26 +214,12 @@ export default function AskPanel({ datapoint, page }: { datapoint: Datapoint | n
         ))}
         <div ref={end} />
       </div>
-      <div style={{ borderTop: `1px solid ${C.lineSoft}`, paddingTop: 12 }}>
-        <div style={{ fontSize: 12, color: C.muted, marginBottom: 6 }}>Try asking</div>
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 12 }}>
+      {/* 11/6 用户：输入框太贴底 → 底部多留 12px，和上面的间距协调 */}
+      <div style={{ borderTop: `1px solid ${C.lineSoft}`, paddingTop: 16, paddingBottom: 12 }}>
+        <div style={{ fontSize: 12.5, color: C.muted, marginBottom: 8 }}>Try asking</div>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 16 }}>
           {suggestions.map((s) => (
-            <button
-              key={s}
-              type="button"
-              disabled={busy}
-              onClick={() => send(s)}
-              style={{
-                border: `1px solid ${C.line}`,
-                background: C.surface,
-                borderRadius: 999,
-                padding: '4px 11px',
-                fontFamily: 'inherit',
-                fontSize: 12.5,
-                color: C.soft,
-                cursor: busy ? 'default' : 'pointer',
-              }}
-            >
+            <button key={s} type="button" className="ask-chip" disabled={busy} onClick={() => send(s)}>
               {s}
             </button>
           ))}
@@ -231,7 +233,14 @@ export default function AskPanel({ datapoint, page }: { datapoint: Datapoint | n
             onChange={(e) => setText(e.target.value)}
             onPressEnter={() => send(text)}
           />
-          <Button type="primary" loading={busy} disabled={!text.trim()} onClick={() => send(text)}>
+          <Button
+            type="primary"
+            loading={busy}
+            disabled={empty}
+            onClick={() => send(text)}
+            // 没输入时和输入框同样的浅边框（默认是灰底灰边，和输入框不像一组）；输入后才是绿色实心
+            style={empty && !busy ? { background: C.surface, borderColor: C.line, color: C.faint } : undefined}
+          >
             Ask
           </Button>
         </div>
