@@ -36,7 +36,7 @@ jobs:
 
     steps:
       - name: Sign in to AWS (OIDC, short-lived)
-        uses: aws-actions/configure-aws-credentials@v4
+        uses: aws-actions/configure-aws-credentials@v6   # v6 起用 Node 24
         with:
           role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}

@@ -586,7 +586,7 @@ docker compose exec backend python scripts/import_factors.py --sources public --
 一次性设置：
 1. 服务器上安装开机服务：`sudo cp ~/cradle/deploy/cradle-update.service /etc/systemd/system/ && sudo systemctl daemon-reload && sudo systemctl enable cradle-update`（看结果：`journalctl -u cradle-update -b`）
 2. EC2 实例挂一个 IAM 角色，带 `AmazonSSMManagedInstanceCore` 权限（让 SSM 能管理它；Ubuntu 官方镜像自带 SSM agent）
-3. IAM 添加 OIDC 身份提供者 `token.actions.githubusercontent.com`（audience `sts.amazonaws.com`），建一个只允许本仓库 main 扮演的角色，权限只有：查实例（`ec2:DescribeInstances`）、对这台机器发 `AWS-RunShellScript`（`ssm:SendCommand`）、看结果（`ssm:GetCommandInvocation`）
+3. IAM 添加 OIDC 身份提供者 `token.actions.githubusercontent.com`（audience `sts.amazonaws.com`），建一个只允许本仓库 main 扮演的角色（信任条件的 `sub` 要写 GitHub 现在发的带数字 ID 的格式：`repo:<用户名>@<用户ID>/<仓库名>@<仓库ID>:ref:refs/heads/main`；只写名字的老格式会被拒绝。实际值可在 CloudTrail → Event history 里被拒的 `AssumeRoleWithWebIdentity` 记录的 `userName` 看到），权限只有：查实例（`ec2:DescribeInstances`）、对这台机器发 `AWS-RunShellScript`（`ssm:SendCommand`）、看结果（`ssm:GetCommandInvocation`）
 4. 仓库 Settings → Secrets and variables → Actions → **Variables**：`AWS_DEPLOY_ROLE_ARN` = 上一步角色的 ARN（不是密钥，所以放 Variables）。没设时 Deploy 工作流直接跳过
 
 手动部署一次：GitHub → Actions → Deploy → Run workflow。（数据库结构由后端启动时的 `alembic upgrade head` 自动升级，数据在 `db-data` 卷里不受影响）。看日志：`docker compose logs -f backend`。
