@@ -1,0 +1,20 @@
+# 开机自动更新：服务器每次开机后，等 Docker 起来，运行 deploy/update.sh（拉 main、改地址、重启）
+# 安装（服务器上做一次）：
+#   sudo cp ~/cradle/deploy/cradle-update.service /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable cradle-update
+# 看上一次的结果：journalctl -u cradle-update -b
+[Unit]
+Description=Update CRADLE to the latest main and set its address
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=ubuntu
+WorkingDirectory=/home/ubuntu/cradle
+ExecStart=/home/ubuntu/cradle/deploy/update.sh
+TimeoutStartSec=900
+
+[Install]
+WantedBy=multi-user.target
