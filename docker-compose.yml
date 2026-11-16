@@ -1,7 +1,7 @@
 # 一条命令启动整个系统：docker compose up --build
 #   浏览器打开 http://localhost:8080
 # 三个容器：db（PostgreSQL 数据库）、backend（FastAPI）、frontend（nginx + 打包好的 React 页面）
-# 注意：这里的数据库密码只用于本机开发；部署到云上时改用环境变量 / 密钥（Week 16–17）
+# 注意：这里的数据库密码只用于本机开发；部署到公网用 docker-compose.prod.yml（密码从 .env 读，数据库和后端端口不对外）
 
 services:
   db:
@@ -30,6 +30,10 @@ services:
       # 重置密码邮件里的链接指向这里（前端在 8080 端口）；要真的发邮件，在 .env 里填 SMTP_*（见 .env.example），这里转给容器
       APP_URL: ${APP_URL:-http://localhost:8080}
       ALLOW_SIGN_UP: ${ALLOW_SIGN_UP:-1}
+      # LLM：.env 不进镜像，要从这里转给容器，否则 Docker 里分类、匹配、问答会提示没配置
+      LLM_BASE_URL: ${LLM_BASE_URL:-}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_MODEL: ${LLM_MODEL:-}
       SMTP_HOST: ${SMTP_HOST:-}
       SMTP_PORT: ${SMTP_PORT:-587}
       SMTP_USER: ${SMTP_USER:-}

@@ -416,10 +416,10 @@ uv run scripts/evaluate_end_to_end.py --categories system   # 类别用系统的
 
 除了健康检查和登录、注册、忘记密码这几个接口，所有接口都要先登录（没登录返回 401 `not_signed_in`）。
 
-- **账号**：第一个管理员用命令行建（见上）。其他人在登录页 **Create an account** 自己注册（姓名、邮箱、密码），新账号是 Researcher、注册完直接登录；不想让人自己注册时设环境变量 `ALLOW_SIGN_UP=0`（登录页就不显示这个入口）。管理员也可以在侧栏左下角的账号 → **Manage users** 里加人，系统生成 12 位临时密码，只显示一次；这样加的人第一次登录必须改掉（在改之前其他接口都返回 403 `password_change_required`）。注册时不验证邮箱（还没有邮件服务时做不到），以后配好邮件可以补
+- **账号**：第一个管理员用命令行建（见上）。其他人在登录页 **Create an account** 自己注册（姓名、邮箱、密码），新账号是 Researcher、注册完直接登录；不想让人自己注册时设环境变量 `ALLOW_SIGN_UP=0`（登录页就不显示这个入口）。管理员也可以在侧栏左下角的账号 → **Manage users** 里加人，系统生成 12 位临时密码，只显示一次；这样加的人第一次登录必须改掉（在改之前其他接口都返回 403 `password_change_required`）。注册时不验证邮箱（11/6 用户决定：没有必要，邮件只用于找回密码）
 - **角色**：Researcher（LCA 四步都能做）、Reviewer（看全部、审核因子、导出；不能导入、运行 Agent、改 Goal & Scope、新建项目——这些接口返回 403 `not_allowed`，页面上对应按钮灰掉）、Admin（研究员的全部 + 用户管理）
 - **登录状态**：登录成功后发一个签名的 token，放在 httpOnly cookie（`cradle_session`，页面 JS 读不到，SameSite=Lax）；不勾 Remember me 有效 8 小时、关浏览器就没了，勾了保留 7 天。改密码、被重置、被停用时旧 token 马上失效（token 里带 `session_version`）
-- **密码**：只存 Argon2 哈希；至少 8 位、字母和数字都要有；连续输错 5 次锁 15 分钟。忘记密码：登录页 **Forgot password?** 填邮箱 → 系统给这个邮箱发重置链接（30 分钟内有效、只能用一次；不管邮箱有没有账号页面都说一样的话，不让人试出谁有账号）→ 打开链接设新密码、直接登录。**没配邮件（本机开发）时链接打印在后端终端里**（`WARNING: Password reset link for …`），复制到浏览器打开即可；要真的发邮件，在 `.env` 里配 `SMTP_HOST`、`SMTP_PORT`、`SMTP_USER`、`SMTP_PASSWORD`、`MAIL_FROM`，并把 `APP_URL` 设成页面地址（默认 `http://localhost:5173`）。备用：管理员在用户管理页点 Reset password；管理员自己进不去时 `uv run python backend/app/users.py reset-password 邮箱`
+- **密码**：只存 Argon2 哈希；至少 8 位、字母和数字都要有；连续输错 5 次锁 15 分钟。忘记密码：登录页 **Forgot password?** 填邮箱 → 系统给这个邮箱发重置链接（30 分钟内有效、只能用一次；不管邮箱有没有账号页面都说一样的话，不让人试出谁有账号）→ 打开链接设新密码、直接登录。**没配邮件（本机开发）时链接打印在后端终端里**（`WARNING: Password reset link for …`），复制到浏览器打开即可；要真的发邮件，在 `.env` 里配 `SMTP_HOST`、`SMTP_PORT`、`SMTP_USER`、`SMTP_PASSWORD`、`MAIL_FROM`，并把 `APP_URL` 设成页面地址（默认 `http://localhost:5173`）。发信用专门的发信服务（本项目用 Brevo 的 SMTP；Gmail 等个人邮箱的 SMTP 会拒绝程序登录）：`SMTP_USER` 是服务给的登录名，`MAIL_FROM` 是在服务里验证过的发件邮箱；发件邮箱不是自己的域名时，服务会把实际发件地址换成它自己的域名（显示的名字不变），个别邮箱服务商可能拒收这样的信。备用：管理员在用户管理页点 Reset password；管理员自己进不去时 `uv run python backend/app/users.py reset-password 邮箱`
 - **停用不删除**：停用的人不能登录，审计日志里的名字还在。审计日志从此记真实姓名（以前都是 researcher）；审核决定同时记 `ef_mapping.reviewer_id`
 - **签名密钥**：本机第一次运行自动生成 `data/session_secret`（不进 Git）；部署时设环境变量 `SESSION_SECRET`（长随机字符串），https 下再设 `COOKIE_SECURE=1`
 
@@ -508,7 +508,7 @@ docker-compose.yml        三个服务：db（postgres:17）、backend、fronten
 backend/Dockerfile        Python 3.12 + uv，只装运行依赖；启动时先 alembic upgrade head
 frontend/Dockerfile       两阶段：Node 打包 React → nginx 提供网页
 frontend/nginx.conf       nginx 把 /api 转给后端（作用同开发时的 Vite 代理）
-.dockerignore             data/、.env、.venv 等不进镜像（ecoinvent 等私有数据不会被打包）
+.dockerignore             data/、.env、.env.*、.venv 等不进镜像（ecoinvent 等私有数据不会被打包）
 ```
 
 因子库不会打包进镜像。需要时从本机导入到 Docker 里的数据库（数据库端口 5432 开放给本机）：
@@ -517,7 +517,60 @@ frontend/nginx.conf       nginx 把 /api 转给后端（作用同开发时的 Vi
 DATABASE_URL=postgresql+psycopg://lca:lca@localhost:5432/lca uv run scripts/import_factors.py
 ```
 
-同一份代码靠 `DATABASE_URL` 切换数据库：本机开发默认 SQLite（`data/app.db`），Docker 和以后部署用 PostgreSQL。
+同一份代码靠 `DATABASE_URL` 切换数据库：本机开发默认 SQLite（`data/app.db`），Docker 和部署用 PostgreSQL。
+
+`.env` 里的 `LLM_*`、`SMTP_*` 会由 `docker-compose.yml` 转给后端容器（`.env` 本身不进镜像）。
+
+## 部署到公网服务器（生产配置）
+
+上面的 `docker-compose.yml` 只适合本机：数据库密码写在文件里，数据库和后端的端口都开着，没有 HTTPS。放到公网用另一份 `docker-compose.prod.yml`：
+
+| | 开发配置 `docker-compose.yml` | 生产配置 `docker-compose.prod.yml` |
+|---|---|---|
+| 对外端口 | 8080（网页）、8000（后端）、5432（数据库） | 只有 80 / 443（`proxy`） |
+| 密码、密钥 | 写在文件里（`lca`） | 从 `.env` 读，没填就拒绝启动 |
+| HTTPS | 没有 | `proxy`（Caddy）：`SITE_ADDRESS` 填域名时自动申请、续期证书 |
+| 自己注册 | 默认可以 | 默认关闭（`ALLOW_SIGN_UP=0`），管理员加人 |
+| 因子库 | 从本机导入完整版 | 只有公开版（SEFR + 文献）；ecoinvent 不上服务器 |
+| 容器退出 / 重启后 | 不管 | 自动拉起（`restart: unless-stopped`） |
+
+```
+docker-compose.prod.yml   四个服务：db、backend、frontend、proxy（唯一对外）
+deploy/Caddyfile          proxy 的配置：HTTPS + 几个安全响应头，转给 frontend
+.env.prod.example         生产环境要填的值（模板）
+```
+
+**本机先试跑一遍**（http，不需要域名；项目名是 `cradle`，和开发配置的容器、数据互不影响）：
+
+```bash
+cp .env.prod.example .env.prod      # 填 SITE_ADDRESS=http://localhost、APP_URL=http://localhost、COOKIE_SECURE=0，两个密钥各用 openssl rand -hex 32 生成
+docker compose --env-file .env.prod -f docker-compose.prod.yml up --build --detach --wait
+curl http://localhost/api/v1/health                                   # {"status":"ok"}
+docker compose --env-file .env.prod -f docker-compose.prod.yml down   # 停掉；加 --volumes 连数据一起删
+```
+
+**服务器上**（Linux，已装 Docker；80、443 端口对外开放，SSH 只对自己的 IP 开放）：
+
+```bash
+git clone <仓库> && cd lca-harmonization-agent
+cp .env.prod.example .env           # 填值；文件里的 COMPOSE_FILE 让下面的命令默认用生产配置
+docker compose up --build --detach --wait
+docker compose exec backend python backend/app/users.py create-admin   # 第一个管理员
+```
+
+**公开版因子库**：ecoinvent 是商业许可数据，不离开本机。先在本机导出只含公开来源的文件，再只把这个文件夹传到服务器：
+
+```bash
+uv run scripts/import_factors.py --export-public data/public    # 本机：写出 data/public/factors.csv（+ 文献因子的 reference_product）
+scp -r data/public <服务器>:lca-harmonization-agent/data/         # 传到服务器
+docker compose exec backend python scripts/import_factors.py --sources public --data-dir data/public   # 服务器上：导入
+```
+
+**代码还没提交、或服务器上不用 git 时**：在本机 `deploy/upload.sh <服务器 IP> --dry-run` 先看会传哪些文件，再去掉 `--dry-run` 真的传（只传代码和 `data/public/`；真实数据、`.env`、开发配置都不传）。
+
+**没有域名时**用 `<IP>.sslip.io`（一个把名字里的 IP 原样解析回去的免费 DNS 服务），这样也能拿到 HTTPS 证书：`.env` 里 `SITE_ADDRESS=203-0-113-10.sslip.io`、`APP_URL=https://203-0-113-10.sslip.io`。EC2 没有固定 IP 时每次开机 IP 都会变，开机后在服务器上运行 `deploy/set-address.sh`：自动读出新 IP、改好这两行并重启容器。
+
+更新版本：`git pull && docker compose up --build --detach --wait`（数据库结构由后端启动时的 `alembic upgrade head` 自动升级，数据在 `db-data` 卷里不受影响）。看日志：`docker compose logs -f backend`。
 
 ## 持续集成（CI）
 
@@ -527,7 +580,7 @@ DATABASE_URL=postgresql+psycopg://lca:lca@localhost:5432/lca uv run scripts/impo
 - **端到端测试（UI，10/26）**：Playwright 用真的 Chromium 打开真的前端和后端，走完一个研究的四步——新建 project / datapoint → 填 Goal & Scope → 导入演示文件（`data/demo/`，73 条）→ 分类 → 匹配因子 → 审核页勾选 ≥ 90% 批量接受 → 结果页有总量 → Data quality 改一个分 → 导出 Excel（`frontend/e2e/workflow.spec.ts`）。后端由 `backend/tests/e2e_server.py` 启动：全新的临时数据库、样例因子库（`backend/tests/data/`）、不联网的假 LLM（规则很简单，只为走通流程），所以 CI 不需要 key、结果固定；失败时在 Actions 页面下载 playwright-report（每一步的截图和网络请求）
 - **账号的端到端测试（11/2，`frontend/e2e/account.spec.ts`）**：① 自己注册 → 直接进入系统、角色是 Researcher → 退出 → 再登录 ② 忘记密码 → 打开邮件里的重置链接 → 设新密码并登录；旧密码不能用、链接只能用一次 ③ 管理员 Manage users → Add user（Reviewer）→ 临时密码 → 审核人第一次登录必须改密码 → 新建按钮是灰的、后端拒绝新建（403）、菜单里没有 Manage users。测试服务器不真的发邮件：把重置链接记下来，测试用只有 `e2e_server.py` 才有的 `GET /api/v1/e2e/outbox?email=` 读出（正式后端没有这个接口）。这个文件不建研究，和流程测试同时跑也互不影响
 - **安全扫描**：pip-audit（Python 依赖的已知漏洞，按 uv.lock 导出的部署依赖）、Bandit（Python 代码里的常见不安全写法）、npm audit（前端依赖，高危及以上失败）
-- Docker：构建三个镜像、启动整个系统，访问 http://localhost:8080/api/v1/health 做冒烟测试；再用 **Trivy** 扫后端和前端镜像（已有修复版的高危漏洞才算失败）和仓库里误提交的密钥
+- Docker：构建三个镜像、启动整个系统，访问 http://localhost:8080/api/v1/health 做冒烟测试；再用**生产配置**起一遍（http），确认入口能通、后端和数据库端口从外面连不上；再用 **Trivy** 扫后端和前端镜像（已有修复版的高危漏洞才算失败）和仓库里误提交的密钥
 
 漏洞库每天更新：代码没改，某天安全扫描也可能突然失败——说明某个依赖新公布了漏洞，按提示升级那个包即可（如 `uv lock --upgrade-package <包名>`）。
 

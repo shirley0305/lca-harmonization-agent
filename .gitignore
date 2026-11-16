@@ -1,5 +1,6 @@
-# 密钥：绝不上传
+# 密钥：绝不上传（.env.prod = 本机试跑生产配置时用的那份）
 .env
+.env.prod
 
 # Python 虚拟环境和缓存
 .venv/
@@ -17,6 +18,9 @@ outputs/
 
 # SIMTech 真实数据：放在 data/private/，不进仓库
 data/private/
+
+# 公开版因子文件（SEFR + 文献，从 data/private/ 导出，上传到服务器用）：不进仓库
+data/public/
 
 # 本地数据库文件（SQLite，开发用）；-journal 是 SQLite 写到一半时的临时文件
 *.db

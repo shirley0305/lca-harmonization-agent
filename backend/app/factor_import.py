@@ -14,6 +14,9 @@
 
 重复运行是安全的：按因子编号（code）和“因子 × 指标”更新已有的行，不会产生重复，
 也不会改变已有因子的 id，所以已经指向它们的映射（ef_mapping）不受影响。
+
+公网部署：先在本机 --export-public <文件夹> 写出只含公开来源的文件，只把那个文件夹传到服务器，
+在服务器上 --sources public --data-dir <文件夹> 导入。这样 ecoinvent 的数据根本不离开本机。
 """
 
 import argparse
@@ -194,6 +197,36 @@ def import_factors(
     return report
 
 
+def export_public(
+    factors_csv: Path, out_dir: Path, reference_products_csv: Path | None = None
+) -> int:
+    """写出只含公开来源（SEFR、文献）的因子文件，给公网部署用；返回写出的因子数。
+
+    out_dir/factors.csv 和原文件同一种格式，所以服务器上用同一个导入命令。
+    文献因子的 reference_product 补充表也只留下公开因子的行。
+    """
+    with open(factors_csv, newline="", encoding="utf-8") as fh:
+        reader = csv.DictReader(fh)
+        columns = reader.fieldnames or []
+        rows = [row for row in reader if source_group(row["source"]).public_ok]
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    with open(out_dir / "factors.csv", "w", newline="", encoding="utf-8") as fh:
+        writer = csv.DictWriter(fh, fieldnames=columns)
+        writer.writeheader()
+        writer.writerows(rows)
+
+    if reference_products_csv is not None:
+        kept = {row["factor_id"] for row in rows}
+        extra = [r for r in read_csv(reference_products_csv) if r["factor_id"] in kept]
+        target = out_dir / "literature_reference_products.csv"
+        with open(target, "w", newline="", encoding="utf-8") as fh:
+            writer = csv.DictWriter(fh, fieldnames=["factor_id", "reference_product"])
+            writer.writeheader()
+            writer.writerows(extra)
+    return len(rows)
+
+
 def _upsert_category(session: Session, row: dict[str, str]) -> int:
     category = session.scalar(
         select(ImpactCategory).where(ImpactCategory.code == row["code"])
@@ -277,8 +310,6 @@ def _upsert_values(
 
 
 def main(argv: list[str] | None = None) -> None:
-    from app.db import SessionLocal
-
     parser = argparse.ArgumentParser(description="Import the factor library")
     parser.add_argument("--data-dir", default="data/private", type=Path)
     parser.add_argument(
@@ -287,11 +318,29 @@ def main(argv: list[str] | None = None) -> None:
         default=os.getenv("FACTOR_SOURCES", "full"),
         help="full = ecoinvent + SEFR + literature; public = SEFR + literature",
     )
+    parser.add_argument(
+        "--export-public",
+        metavar="DIR",
+        type=Path,
+        help="write the public factors (SEFR + literature) to DIR and stop; "
+        "the database is not touched",
+    )
     args = parser.parse_args(argv)
 
     def optional(name: str) -> Path | None:
         path = args.data_dir / name
         return path if path.exists() else None
+
+    if args.export_public is not None:
+        written = export_public(
+            args.data_dir / "factors.csv",
+            args.export_public,
+            optional("literature_reference_products.csv"),
+        )
+        print(f"wrote {written} public factors to {args.export_public}")
+        return
+
+    from app.db import SessionLocal
 
     with SessionLocal() as session:
         report = import_factors(

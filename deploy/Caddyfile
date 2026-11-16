@@ -1,0 +1,19 @@
+# Caddy：生产环境对外的入口（见 docker-compose.prod.yml 的 proxy）
+# SITE_ADDRESS 决定用不用 HTTPS：
+#   填域名（如 app.example.org）   → Caddy 自动向 Let's Encrypt 申请证书，http 自动跳到 https
+#   填 http://localhost 或 :80     → 只用 http（本机试跑、CI）
+{$SITE_ADDRESS} {
+	encode zstd gzip
+
+	header {
+		# 浏览器记住“这个站只用 https”（只在 https 下生效）
+		Strict-Transport-Security "max-age=31536000"
+		# 不让浏览器猜文件类型；不让别的网站把本站嵌进 iframe；跳到外站时不带完整地址
+		X-Content-Type-Options nosniff
+		X-Frame-Options DENY
+		Referrer-Policy strict-origin-when-cross-origin
+		-Server
+	}
+
+	reverse_proxy frontend:80
+}

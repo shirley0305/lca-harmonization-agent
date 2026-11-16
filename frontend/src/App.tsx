@@ -424,13 +424,19 @@ function App() {
         open={askOpen}
         onClose={() => setAskOpen(false)}
         size={520}
+        // 11/6 用户：关闭按钮放右上角（常见做法），只改这个面板
+        closable={{ placement: 'end' }}
         title={
           <div>
             <div>Ask about this study</div>
-            <div style={{ fontSize: 13, fontWeight: 400, color: C.muted, marginTop: 4 }}>{datapoint?.name ?? 'No study chosen'}</div>
+            {/* 11/6：只写 “L5” 看不出是什么 → “Study · L5” */}
+            <div style={{ fontSize: 13, fontWeight: 400, color: C.muted, marginTop: 4 }}>
+              {datapoint ? `Study · ${datapoint.name}` : 'No study chosen'}
+            </div>
           </div>
         }
-        styles={{ body: { display: 'flex', flexDirection: 'column' } }}
+        // 11/6：遮罩浅一些（默认太暗，像整页被挡住），后面的页面隐约可见
+        styles={{ body: { display: 'flex', flexDirection: 'column' }, mask: { background: 'rgba(23, 33, 28, 0.22)' } }}
       >
         <AskPanel key={dpKey} datapoint={datapoint} page={page} />
       </Drawer>

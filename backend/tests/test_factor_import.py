@@ -10,7 +10,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.db import Base, make_engine
-from app.factor_import import import_factors
+from app.factor_import import export_public, import_factors, main, read_csv
 from app.models import EmissionFactor, FactorImpact, FactorSource, ImpactCategory
 
 DATA = Path(__file__).parent / "data"
@@ -132,3 +132,67 @@ def test_literature_reference_products_fill_only_empty_ones(session):
     assert products["L001"] == "electricity, grid (synthetic)"
     assert products["E00001"] == "electricity (synthetic)"
     assert products["S0001"] is None
+
+
+def test_export_public_writes_no_ecoinvent_rows(tmp_path):
+    written = export_public(
+        FILES["factors_csv"],
+        tmp_path,
+        DATA / "literature_reference_products_sample.csv",
+    )
+
+    rows = read_csv(tmp_path / "factors.csv")
+    assert written == len(rows) == 3
+    assert {row["factor_id"] for row in rows} == {"S0001", "S0002", "L001"}
+    assert not any("ecoinvent" in row["source"] for row in rows)
+    # 补充表里指向 ecoinvent 因子的那一行也不带出去
+    extra = read_csv(tmp_path / "literature_reference_products.csv")
+    assert [row["factor_id"] for row in extra] == ["L001"]
+
+
+def test_exported_files_import_the_same_as_a_public_import(session, tmp_path):
+    """服务器上导入“导出的文件”，结果要和本机直接按公开版导入一样。"""
+    products = DATA / "literature_reference_products_sample.csv"
+    export_public(FILES["factors_csv"], tmp_path, products)
+    import_factors(
+        session,
+        tmp_path / "factors.csv",
+        sources="public",
+        reference_products_csv=tmp_path / "literature_reference_products.csv",
+    )
+    exported = {
+        (f.code, f.name, f.unit, f.reference_product)
+        for f in session.scalars(select(EmissionFactor))
+    }
+
+    engine = make_engine("sqlite://")
+    Base.metadata.create_all(engine)
+    with Session(engine) as direct:
+        import_factors(
+            direct, **FILES, sources="public", reference_products_csv=products
+        )
+        expected = {
+            (f.code, f.name, f.unit, f.reference_product)
+            for f in direct.scalars(select(EmissionFactor))
+        }
+    engine.dispose()
+
+    assert exported == expected
+    assert value_of(session, "L001", "gwp100") == 0.54
+
+
+def test_export_public_from_the_command_line_leaves_the_database_alone(
+    tmp_path, capsys
+):
+    source = tmp_path / "private"
+    source.mkdir()
+    (source / "factors.csv").write_text(
+        FILES["factors_csv"].read_text(encoding="utf-8"), encoding="utf-8"
+    )
+
+    main(["--data-dir", str(source), "--export-public", str(tmp_path / "public")])
+
+    assert "wrote 3 public factors" in capsys.readouterr().out
+    assert (tmp_path / "public" / "factors.csv").exists()
+    # 没有补充表时不写补充表
+    assert not (tmp_path / "public" / "literature_reference_products.csv").exists()
