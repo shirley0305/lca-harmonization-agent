@@ -599,7 +599,7 @@ docker compose exec backend python scripts/import_factors.py --sources public --
 - 前端：oxlint + vitest + **测试覆盖率**（行覆盖率低于 70% 失败；10/21 约 91%）+ 构建
 - **端到端测试（UI，10/26）**：Playwright 用真的 Chromium 打开真的前端和后端，走完一个研究的四步——新建 project / datapoint → 填 Goal & Scope → 导入演示文件（`data/demo/`，73 条）→ 分类 → 匹配因子 → 审核页勾选 ≥ 90% 批量接受 → 手动录入一个因子（11/18）→ 结果页有总量 → Data quality 改一个分 → 导出 Excel（`frontend/e2e/workflow.spec.ts`）。后端由 `backend/tests/e2e_server.py` 启动：全新的临时数据库、样例因子库（`backend/tests/data/`）、不联网的假 LLM（规则很简单，只为走通流程），所以 CI 不需要 key、结果固定；失败时在 Actions 页面下载 playwright-report（每一步的截图和网络请求）
 - **账号的端到端测试（11/2，`frontend/e2e/account.spec.ts`）**：① 自己注册 → 直接进入系统、角色是 Researcher → 退出 → 再登录 ② 忘记密码 → 打开邮件里的重置链接 → 设新密码并登录；旧密码不能用、链接只能用一次 ③ 管理员 Manage users → Add user（Reviewer）→ 临时密码 → 审核人第一次登录必须改密码 → 新建按钮是灰的、后端拒绝新建（403）、菜单里没有 Manage users。测试服务器不真的发邮件：把重置链接记下来，测试用只有 `e2e_server.py` 才有的 `GET /api/v1/e2e/outbox?email=` 读出（正式后端没有这个接口）。这个文件不建研究，和流程测试同时跑也互不影响
-- **安全扫描**：pip-audit（Python 依赖的已知漏洞，按 uv.lock 导出的部署依赖）、Bandit（Python 代码里的常见不安全写法）、npm audit（前端依赖，高危及以上失败）
+- **安全扫描**：pip-audit（Python 依赖的已知漏洞，按 uv.lock 导出的部署依赖）、Bandit（Python 代码里的常见不安全写法）、npm audit（前端依赖，高危及以上失败；只挡会打包进网页的依赖，vite / vitest 等开发工具的漏洞列出来但不挡合并——11/18 picomatch 的公告还没有修复版本）
 - Docker：构建三个镜像、启动整个系统，访问 http://localhost:8080/api/v1/health 做冒烟测试；再用**生产配置**起一遍（http），确认入口能通、后端和数据库端口从外面连不上；再用 **Trivy** 扫后端和前端镜像（已有修复版的高危漏洞才算失败）和仓库里误提交的密钥
 
 漏洞库每天更新：代码没改，某天安全扫描也可能突然失败——说明某个依赖新公布了漏洞，按提示升级那个包即可（如 `uv lock --upgrade-package <包名>`）。
@@ -611,7 +611,7 @@ cd frontend && npm run coverage && cd ..                # 前端测试 + 覆盖�
 cd frontend && npx playwright install chromium && npm run e2e && cd ..   # 端到端测试（第一次要先下载浏览器；会自己启动 8000 / 5173，先关掉本机开着的后端和前端）
 uv export --no-dev --no-emit-project --format requirements-txt -o /tmp/req.txt && uvx --from pip-audit==2.10.1 pip-audit -r /tmp/req.txt --disable-pip
 uvx bandit==1.9.4 -r backend/app
-cd frontend && npm audit --audit-level=high && cd ..
+cd frontend && npm audit --audit-level=high --omit=dev && cd ..
 ```
 
 ## PoC 第二步：真实数据评估（Week 4，已完成）
