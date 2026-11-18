@@ -125,9 +125,18 @@ jobs:
         with:
           node-version: 24
 
-      # 前端依赖：按 package-lock.json 查已知漏洞，高危及以上才失败
-      - name: npm audit (frontend dependencies)
+      # 前端依赖：按 package-lock.json 查已知漏洞，高危及以上才失败。
+      # 只查会打包进网页的依赖（dependencies）：vite、vitest 等开发工具（devDependencies）只在本机和 CI 里
+      # 构建、测试时用，不进上线的网页（nginx 只发 build 出来的静态文件）。
+      # 11/18：picomatch（vite / vitest 用）出了一个还没有修复版本的 ReDoS 公告（GHSA-fc5q-39xc-vjpf，≤ 4.0.7），
+      # 让所有 PR 都过不了；开发工具的漏洞仍在下一步列出来（不挡合并），有修复版本后升级
+      - name: npm audit (frontend dependencies shipped in the app)
         working-directory: frontend
+        run: npm audit --audit-level=high --omit=dev
+
+      - name: npm audit (development tools, report only)
+        working-directory: frontend
+        continue-on-error: true
         run: npm audit --audit-level=high
 
   docker:

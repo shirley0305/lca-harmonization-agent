@@ -3,6 +3,7 @@ import { Alert, AutoComplete, Button, Empty, Input, InputNumber, Popover, Segmen
 import type { TableColumnsType } from 'antd'
 import {
   confirmMappings,
+  enterFactor,
   listActivities,
   listMappings,
   removeConversion,
@@ -13,11 +14,13 @@ import {
   type Attention,
   type Datapoint,
   type Factor,
+  type ManualFactorInput,
   type Mapping,
   type ReviewAction,
 } from './api'
 import { factorLine, formatAmount, formatCell, isRoutine, LOW_CONFIDENCE } from './format'
 import Icon from './Icon'
+import ManualFactorDrawer from './ManualFactorDrawer'
 import type { Go } from './pages'
 import Status, { type Tone } from './Status'
 import { C } from './theme'
@@ -26,13 +29,14 @@ import { Badge, CalmNote, Card, ContinueButton, Mono, NoStudy, PageHeader, Secti
 // ③ 审核页（#9）。10/30 按用户的审核流程改成一张表，不用逐条点开：
 // - 每行直接看到活动和 Agent 的第 1 个建议（因子、来源、单位、置信度、状态）
 // - 勾选多行 → 一次接受第 1 个建议，或一次标“没有合适因子”（FR-11 批量确认）；“Select all ≥ 90%” 一键勾选高置信度的
-// - 第 1 个不对 → 展开这一行：#1–#3 三张卡片并排，点 “Use this” 直接换；都不对就在下面搜因子库换一个，或标没有合适因子
+// - 第 1 个不对 → 展开这一行：#1–#3 三张卡片并排，点 “Use this” 直接换；都不对就在下面搜因子库换一个，
+//   因子库里也没有就 “Enter a factor” 手动录入（FR-10，右侧抽屉），或标没有合适因子
 // - 单位不同又没填换算的行，批量接受时跳过（没有换算算不出结果），展开后填换算
 // 每个操作后端都写审计日志（Overview 的 Recent activity → View all 可以看全部）。
 
 const ATTENTION_TEXT: Record<Attention, string> = {
   no_suggestion: 'The request failed: choose a factor below or run the matching again.',
-  no_suitable_factor: 'The agent found no suitable factor: confirm it or search the library.',
+  no_suitable_factor: 'The agent found no suitable factor: confirm it, search the library or enter a factor.',
   low_confidence: `Confidence is below ${LOW_CONFIDENCE * 100}%: check the factor before accepting.`,
   unit_mismatch: 'The factor uses a different unit: add a conversion.',
 }
@@ -314,10 +318,12 @@ function RowOptions({
   onAction,
   onSaveConversion,
   onRemoveConversion,
+  onEnterFactor,
 }: {
   m: Mapping
   busy: boolean
   onAction: (m: Mapping, action: ReviewAction, factor?: Factor) => Promise<void>
+  onEnterFactor: (m: Mapping) => void
   onSaveConversion: (m: Mapping, factor: number, source: string) => Promise<boolean>
   onRemoveConversion: (m: Mapping) => Promise<boolean>
 }) {
@@ -395,6 +401,7 @@ function RowOptions({
 
       <UnitRow m={m} onSave={onSaveConversion} onRemove={onRemoveConversion} />
 
+      {/* 11/18 用户选的布局 B：左边搜因子库；右边几个纯文字按钮（录入因子 | 没有合适因子 | 撤销），细竖线隔开 */}
       <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', marginTop: 16 }}>
         <span style={{ fontWeight: 600, color: C.soft, fontSize: 13.5 }}>None fits?</span>
         <FactorPicker
@@ -402,16 +409,26 @@ function RowOptions({
           busy={busy}
           onPick={(f) => (m.chosen?.id === f.id ? onAction(m, 'accept') : onAction(m, 'choose', f))}
         />
-        {m.status !== 'rejected' && (
-          <Button type="text" disabled={busy} onClick={() => onAction(m, 'no_suitable')} style={{ color: C.soft }}>
-            Mark no suitable factor
-          </Button>
-        )}
-        {m.status !== 'suggested' && (
-          <Button type="text" disabled={busy} onClick={() => onAction(m, 'reopen')} style={{ color: C.soft }}>
-            Undo review
-          </Button>
-        )}
+        <div style={{ flex: 1 }} />
+        <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+          {[
+            <Button key="enter" type="text" disabled={busy} onClick={() => onEnterFactor(m)} style={{ color: C.leaf, fontWeight: 500 }}>
+              Enter a factor
+            </Button>,
+            m.status !== 'rejected' && (
+              <Button key="none" type="text" disabled={busy} onClick={() => onAction(m, 'no_suitable')} style={{ color: C.soft }}>
+                Mark no suitable factor
+              </Button>
+            ),
+            m.status !== 'suggested' && (
+              <Button key="undo" type="text" disabled={busy} onClick={() => onAction(m, 'reopen')} style={{ color: C.soft }}>
+                Undo review
+              </Button>
+            ),
+          ]
+            .filter(Boolean)
+            .flatMap((b, i) => (i === 0 ? [b] : [<span key={`sep${i}`} aria-hidden style={{ width: 1, height: 16, background: C.line }} />, b]))}
+        </div>
       </div>
     </div>
   )
@@ -438,6 +455,7 @@ export default function ReviewPage({ datapoint, focusActivityId = null, onChange
   const [expanded, setExpanded] = useState<number[]>([]) // 展开的行
   const [busy, setBusy] = useState<number | null>(null) // 正在保存的行
   const [bulkBusy, setBulkBusy] = useState(false)
+  const [entering, setEntering] = useState<Mapping | null>(null) // 正在手动录入因子的行（FR-10）
   const [toast, toastHolder] = message.useMessage()
   const id = datapoint?.id
 
@@ -544,6 +562,25 @@ export default function ReviewPage({ datapoint, focusActivityId = null, onChange
       if (updated.status !== 'suggested' && updated.attention.length === 0) setExpanded((ex) => ex.filter((x) => x !== m.id))
     } catch (e) {
       toast.error((e as Error).message)
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  // 手动录入因子（FR-10）：存进因子库并选上；成功返回 true（抽屉关闭）
+  const saveManual = async (m: Mapping, input: ManualFactorInput) => {
+    setBusy(m.id)
+    try {
+      const updated = await enterFactor(m.id, input)
+      replace(updated)
+      setSelected((sel) => sel.filter((x) => x !== m.id))
+      onChanged?.()
+      toast.success(`Saved: ${nameOf(m)} → ${updated.chosen?.name} (${updated.chosen?.code})`)
+      if (updated.attention.length === 0) setExpanded((ex) => ex.filter((x) => x !== m.id))
+      return true
+    } catch (e) {
+      toast.error((e as Error).message)
+      return false
     } finally {
       setBusy(null)
     }
@@ -715,6 +752,13 @@ export default function ReviewPage({ datapoint, focusActivityId = null, onChange
   return (
     <div>
       {toastHolder}
+      {entering && (
+        <ManualFactorDrawer
+          activity={activities.get(entering.activity_id)}
+          onClose={() => setEntering(null)}
+          onSave={(input) => saveManual(entering, input)}
+        />
+      )}
       <PageHeader
         title="Review"
         subtitle="Accept the agent's first choice in bulk, or open a row to pick another suggestion or search the library."
@@ -779,6 +823,7 @@ export default function ReviewPage({ datapoint, focusActivityId = null, onChange
                 onAction={act}
                 onSaveConversion={saveConversion}
                 onRemoveConversion={dropConversion}
+                onEnterFactor={setEntering}
               />
             ),
           }}

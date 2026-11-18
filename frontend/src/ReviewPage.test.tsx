@@ -158,6 +158,60 @@ describe('ReviewPage', () => {
     expect(within(row('Electricity')).getByText('Changed')).toBeInTheDocument()
   })
 
+  it('enters a factor by hand when nothing in the library fits (FR-10)', async () => {
+    const MANUAL: Factor = { id: 50, code: 'M0001', name: 'Supplier PCF: grid', unit: 'kWh', geography: 'SG', source: 'Researcher-entered' }
+    const calls = backend({
+      'PATCH /api/v1/mappings/101': () => ({
+        status: 200,
+        body: { ...MAPPINGS[0], status: 'approved', chosen: MANUAL, confidence: null, attention: [], changed_from_agent: true },
+      }),
+    })
+    render(<ReviewPage datapoint={DP} />)
+    await screen.findByText('Grid electricity')
+    openOptions('Electricity')
+    fireEvent.click(await screen.findByRole('button', { name: 'Enter a factor' }))
+    // 抽屉：名字和单位先填好活动的
+    const drawer = await screen.findByRole('dialog')
+    expect(within(drawer).getByLabelText('Factor name')).toHaveValue('Electricity')
+    expect(within(drawer).getByLabelText('Per unit')).toHaveValue('kWh')
+    expect(within(drawer).getByText('kg CO2-eq per kWh')).toBeInTheDocument()
+    // 没填值和来源：不保存
+    fireEvent.click(within(drawer).getByRole('button', { name: 'Save and use' }))
+    expect(await within(drawer).findByText('Say where the value comes from.')).toBeInTheDocument()
+    expect(calls.some((c) => c.method === 'PATCH')).toBe(false)
+
+    fireEvent.change(within(drawer).getByLabelText('Factor name'), { target: { value: 'Supplier PCF: grid' } })
+    fireEvent.change(within(drawer).getByLabelText('GWP100'), { target: { value: '0.41' } })
+    fireEvent.change(within(drawer).getByLabelText('Geography (optional)'), { target: { value: 'SG' } })
+    fireEvent.change(within(drawer).getByLabelText('Source of the value'), { target: { value: 'Supplier report 2025' } })
+    fireEvent.click(within(drawer).getByRole('button', { name: 'Save and use' }))
+    expect(await screen.findByText('Saved: Electricity → Supplier PCF: grid (M0001)')).toBeInTheDocument()
+    expect(calls.find((c) => c.method === 'PATCH')?.body).toEqual({
+      action: 'manual',
+      manual: { name: 'Supplier PCF: grid', unit: 'kWh', geography: 'SG', values: { gwp100: 0.41 }, reference: 'Supplier report 2025' },
+    })
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(within(row('Electricity')).getByText('Changed')).toBeInTheDocument()
+  })
+
+  it('keeps the drawer open when saving a hand-entered factor fails', async () => {
+    backend({
+      'PATCH /api/v1/mappings/101': () => ({ status: 422, body: { code: 'unknown_category', message: 'Unknown impact category: gwp100.' } }),
+    })
+    render(<ReviewPage datapoint={DP} />)
+    await screen.findByText('Grid electricity')
+    openOptions('Electricity')
+    fireEvent.click(await screen.findByRole('button', { name: 'Enter a factor' }))
+    const drawer = await screen.findByRole('dialog')
+    fireEvent.change(within(drawer).getByLabelText('GWP100'), { target: { value: '1' } })
+    fireEvent.change(within(drawer).getByLabelText('Source of the value'), { target: { value: 'x' } })
+    fireEvent.click(within(drawer).getByRole('button', { name: 'Save and use' }))
+    expect(await screen.findByText('Unknown impact category: gwp100.')).toBeInTheDocument()
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+    fireEvent.click(within(drawer).getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  })
+
   it('changes a factor through the library search', async () => {
     const calls = backend({
       'GET /api/v1/factors?q=market%20electricity': [MARKET],

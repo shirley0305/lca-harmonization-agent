@@ -81,13 +81,16 @@ def decided(session, dp, chosen_code, changed):
     return mapping
 
 
-def test_a_correction_is_remembered_and_accepting_the_agent_is_not(session):
+def test_accepting_the_agent_is_remembered_too_and_a_correction_replaces_it(session):
+    # FR-19：直接接受 Agent 的第 1 名也记，同样的活动以后得到同一个已审核的因子
     dp = add_datapoint(session, [("Electricity (office)", "kWh")])
-    assert remember(session, decided(session, dp, "E00001", changed=False)) is None
-    assert session.scalars(select(CorrectionMemory)).all() == []
+    accepted = remember(session, decided(session, dp, "E00001", changed=False))
+    assert accepted.factor_id == factor_id(session, "E00001")
+    assert len(session.scalars(select(CorrectionMemory)).all()) == 1
 
     dp2 = add_datapoint(session, [("Electricity (office)", "kWh")])
     memory = remember(session, decided(session, dp2, "S0001", changed=True))
+    assert memory.id == accepted.id  # 同一条记忆，改成最新的决定
     assert memory.factor_id == factor_id(session, "S0001")
     assert (memory.activity_name, memory.unit, memory.times_used) == (
         "Electricity (office)",
@@ -169,7 +172,7 @@ def test_a_remembered_factor_is_ranked_first_and_the_llm_picks_move_down(session
     l001 = factor_id(session, "L001")
     assert mapping.chosen_factor_id == l001
     assert picks[0][:2] == (l001, MEMORY_CONFIDENCE)
-    assert "earlier correction" in picks[0][2] and "once" in picks[0][2]
+    assert "earlier review" in picks[0][2] and "once" in picks[0][2]
     assert [p[2] for p in picks[1:]] == ["pick 2"]
 
 
@@ -255,7 +258,7 @@ def test_fr18_after_a_correction_a_rerun_returns_the_corrected_factor_first(clie
     again = match(client, dp2)["Electricity (laptop)"]
     assert again["chosen"]["id"] == other["id"]
     assert again["suggestions"][0]["confidence"] == MEMORY_CONFIDENCE
-    assert "earlier correction" in again["suggestions"][0]["reason"]
+    assert "earlier review" in again["suggestions"][0]["reason"]
     # 接受它：不算改了 Agent，但记忆的次数 +1
     client.patch(f"/api/v1/mappings/{again['id']}", json={"action": "accept"})
     (memory,) = client.get("/api/v1/correction-memory").json()

@@ -169,6 +169,8 @@ def build_export(session: Session, dp: Datapoint) -> dict[str, Any]:
                 "database": (
                     f"{factor.source.name} {factor.source.version}" if factor else None
                 ),
+                # 手动录入因子的来源、专家推导因子的说明（NFR-06 可追溯）
+                "factor_note": factor.derivation_note if factor else None,
                 "geography": factor.geography if factor else None,
                 "factor_unit": factor.unit if factor else None,
                 "conversion_factor": f.conversion_factor,
@@ -451,7 +453,7 @@ def to_xlsx(data: dict[str, Any]) -> bytes:
     ws = wb.create_sheet("LCIA")
     cols = [
         "stage", "process", "flow", "factor_code", "factor_name", "reference_product",
-        "database", "geography", "factor_unit", "conversion_factor",
+        "database", "factor_note", "geography", "factor_unit", "conversion_factor",
         "conversion_source", "converted_quantity", "allocation_share",
     ]  # fmt: skip
     header = [c.replace("_", " ").capitalize() for c in cols]

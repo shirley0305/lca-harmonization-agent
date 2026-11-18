@@ -6,7 +6,8 @@ GET   /api/v1/datapoints/{id}/mappings?sort=activity|attention
       置信度低 / 单位和因子不同）。sort=attention：需要看的排最前
 PATCH /api/v1/mappings/{id}
       审核一行（FR-10）：accept 接受预填的 / choose 改选一个因子（Top-3 里的或因子库搜到的）/
-      no_suitable 标“没有合适因子” / reopen 撤销审核，回到待审
+      no_suitable 标“没有合适因子” / reopen 撤销审核，回到待审 /
+      manual 手动录入一个因子（存进因子库，来源 Researcher-entered，见 app/manual_factor.py）并选上
 POST  /api/v1/datapoints/{id}/mappings/confirm
       勾选的多行一起接受（FR-11）；已审核的、没有可接受内容的跳过
 PUT / DELETE /api/v1/mappings/{id}/conversion
@@ -32,6 +33,7 @@ from app.agent.memory import remember
 from app.api.errors import api_error
 from app.audit import record
 from app.db import SessionDep
+from app.manual_factor import ManualFactorIn, UnknownCategory, create_manual_factor
 from app.models import (
     Activity,
     AuditLog,
@@ -292,8 +294,9 @@ def list_mappings(
 
 
 class ReviewIn(BaseModel):
-    action: Literal["accept", "choose", "no_suitable", "reopen"]
+    action: Literal["accept", "choose", "no_suitable", "reopen", "manual"]
     factor_id: int | None = None  # choose 时必填
+    manual: ManualFactorIn | None = None  # manual 时必填：录入的因子
 
 
 def _snapshot(m: EfMapping, session: Session) -> dict[str, Any]:
@@ -321,6 +324,7 @@ def _decide(
     action: str,
     factor_id: int | None = None,
     audit_action: str | None = None,
+    extra: dict[str, Any] | None = None,
 ) -> None:
     """改一行并写审计日志（不 commit）。调用前已检查过操作是否可行。"""
     before = _snapshot(m, session)
@@ -349,9 +353,11 @@ def _decide(
                 QualityFlag.type == NO_SUGGESTION,
             )
         )
-        # 纠错记忆（S2）：改了 Agent 的第 1 名就记下来，以后同样的活动直接用（app/agent/memory.py）
+        # 纠错记忆（S2）+ 同一活动用同一因子（FR-19）：记下研究员定的因子，以后同样的活动直接用（app/agent/memory.py）
         remember(session, m)
     after = _snapshot(m, session) | {"changed_from_agent": m.changed_from_agent}
+    if extra:
+        after |= extra
     after["suggestions"] = [
         {
             "rank": s.rank,
@@ -390,6 +396,26 @@ def review_mapping(mapping_id: int, body: ReviewIn, session: SessionDep):
         return api_error(
             409, "not_reviewed", "This activity has not been reviewed yet."
         )
+    if body.action == "manual":
+        if body.manual is None:
+            return api_error(422, "manual_factor_required", "Enter the factor.")
+        try:
+            factor = create_manual_factor(session, body.manual)
+        except UnknownCategory as e:
+            session.rollback()
+            return api_error(422, "unknown_category", f"Unknown impact category: {e}.")
+        # 审计日志里记下录入的内容（名字、单位、每个指标的值、来源），和这次选择在同一条记录里
+        entered = {
+            "code": factor.code,
+            "name": factor.name,
+            "unit": factor.unit,
+            "geography": factor.geography,
+            "values": body.manual.values,
+            "reference": factor.derivation_note,
+        }
+        _decide(session, m, "choose", factor.id, "manual", {"manual_factor": entered})
+        session.commit()
+        return _rows(session, [m])[0]
     _decide(session, m, body.action, body.factor_id)
     session.commit()
     return _rows(session, [m])[0]
