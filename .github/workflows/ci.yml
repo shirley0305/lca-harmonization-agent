@@ -178,6 +178,11 @@ jobs:
           docker compose -f docker-compose.prod.yml up --build --detach --wait
           # 入口只有 proxy（80）：proxy → nginx → 后端 → 数据库
           curl --fail --silent --show-error --retry 10 --retry-delay 2 --retry-all-errors http://localhost/api/v1/health
+          # 安全响应头都在（Caddyfile；11/18 ZAP 扫描后加了 CSP、Permissions-Policy）
+          headers=$(curl --silent --show-error --head http://localhost/)
+          for h in Content-Security-Policy Permissions-Policy X-Frame-Options X-Content-Type-Options; do
+            echo "$headers" | grep -qi "^$h:" || { echo "missing header $h"; exit 1; }
+          done
           # 后端和数据库的端口不能从外面连上
           if curl --silent --max-time 3 http://localhost:8000/api/v1/health; then
             echo "backend port 8000 is reachable from outside"; exit 1

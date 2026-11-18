@@ -15,6 +15,8 @@ frontend/coverage/
 
 # 运行输出
 outputs/
+# 压测和 ZAP 扫描的报告（每次跑都重新生成；要留存的结果写进评估报告）
+loadtest/results/
 
 # SIMTech 真实数据：放在 data/private/，不进仓库
 data/private/

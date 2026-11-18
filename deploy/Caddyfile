@@ -12,6 +12,13 @@
 		X-Content-Type-Options nosniff
 		X-Frame-Options DENY
 		Referrer-Policy strict-origin-when-cross-origin
+		# 11/18 ZAP 基线扫描后加（WARN 10038、10063）：
+		# CSP = 浏览器只执行 / 加载这些来源的东西，网页被注入了别的脚本也不会运行。
+		#   脚本只能来自本站；样式允许内联（Ant Design 运行时生成 <style>）和 Google Fonts；
+		#   字体来自 Google Fonts；connect-src 也放行 Google Fonts（Process Map 导出 PNG 时 html-to-image 要读字体）
+		Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self' https://fonts.googleapis.com https://fonts.gstatic.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+		# 本系统不用摄像头、麦克风、定位等：一律关掉
+		Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
 		-Server
 	}
 
