@@ -614,6 +614,32 @@ uvx bandit==1.9.4 -r backend/app
 cd frontend && npm audit --audit-level=high --omit=dev && cd ..
 ```
 
+## 压力测试和线上安全扫描（NFR-05、NFR-09）
+
+对着**部署好的线上版本**跑（本机开发服务器不代表线上性能）；服务器开着时在 Mac 上运行，报告写到 `loadtest/results/`（不进 Git）。
+
+**Locust 压力测试**（`loadtest/locustfile.py`）：模拟 20 个研究员同时用——每人登录一次，随机看总览、活动表、审核页、结果、热点、Process Map、最近操作、不确定性，每次之间停 1–3 秒。只测不调用 LLM 的接口（分类 / 匹配 / 问答的速度取决于 DeepSeek，还会花 API 费用；它们另按 NFR-04 计时）。结束时对照 NFR-05（每个接口 p95 ≤ 2 s、没有出错）打印结果，不达标退出码为 1：
+
+```bash
+export CRADLE_EMAIL=<账号邮箱> CRADLE_PASSWORD=<密码>     # 先在浏览器里确认能登录：输错 5 次会锁 15 分钟
+uvx locust -f loadtest/locustfile.py --host https://<地址> \
+    --users 20 --spawn-rate 2 --run-time 3m --headless \
+    --csv loadtest/results/run --html loadtest/results/report.html
+```
+
+**OWASP ZAP 基线扫描**：像攻击者一样爬一遍网站，只看响应（不发攻击请求，所以可以对线上跑），检查安全响应头、cookie 设置、信息泄露等常见问题。需要 Docker：
+
+```bash
+docker run --rm -v "$PWD/loadtest/results:/zap/wrk:rw" -t ghcr.io/zaproxy/zaproxy:stable \
+    zap-baseline.py -t https://<地址> -r zap-baseline.html -J zap-baseline.json
+```
+
+退出码 0 = 没有问题，2 = 只有警告（WARN），1 = 有失败（FAIL）；报告 `loadtest/results/zap-baseline.html` 逐条列出问题和修法。
+
+**第一次结果（11/18，t3.small，演示研究 73 条活动）**：
+- Locust 3 分钟 1,705 个请求、0 出错；p95：网页 42 ms、总览 / 活动表 / 结果 / 热点 / Process Map / 最近操作 160–250 ms、审核页 550 ms、不确定性 500 ms、登录 560 ms（Argon2 故意慢），全部请求 360 ms → **NFR-05 通过**
+- ZAP：60 项通过、0 FAIL、8 WARN。据此在 `deploy/Caddyfile` 加了 Content-Security-Policy 和 Permissions-Policy，`frontend/nginx.conf` 给网页 `no-cache`、给带指纹的 JS / CSS 缓存一年；CI 的生产配置冒烟测试检查这些响应头都在。其余 WARN 不改：Cross-Origin-Embedder-Policy（只有用 SharedArrayBuffer 的网页才需要，加了会挡住 Google Fonts）、Sub Resource Integrity（Google Fonts 的样式表每次按浏览器生成，不能固定指纹）、Timestamp Disclosure（打包后 JS 里的普通数字被误认成时间戳）、Modern Web Application（只是提示这是单页应用）
+
 ## PoC 第二步：真实数据评估（Week 4，已完成）
 
 基线（362 个真实活动，DeepSeek）：检索召回 76%、Top-1 55%、Top-3 65%。
