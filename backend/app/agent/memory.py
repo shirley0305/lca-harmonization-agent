@@ -1,14 +1,16 @@
-"""纠错记忆（Should S2，FR-18）：研究员改过的因子，以后匹配时复用。
+"""纠错记忆（Should S2，FR-18）+ 同一活动用同一因子（FR-19）：研究员定过的因子，以后匹配时复用。
 
-类比“错题本”：研究员每纠正一次 Agent，就记一条“这种活动 → 这个因子”。下次匹配时先翻错题本：
+类比“错题本”：研究员每审核定一个因子，就记一条“这种活动 → 这个因子”。下次匹配时先翻错题本：
 - 原题（规范化后同名、同单位）：代码直接把记住的因子放到第 1 名（match_graph 的 prefer 节点），
   不交给 LLM——这是研究员已经做过的判断，FR-18 的验收标准就是“重新运行时纠正的因子排第一”
 - 相似的题（词语重合度够高）：只当参考例子。它们的因子一定加进候选（不会因为检索漏掉），
   并在排序 prompt 里列出来，由 LLM 判断这条活动是不是同一类东西
 
 什么时候记（remember，审核接口调用）：
-- 研究员最后选的因子 ≠ Agent 的第 1 名（changed_from_agent）→ 记下或改成这个因子（以最新一次为准）
-- 研究员接受的因子正好是已记住的那个 → times_used + 1（被再次确认）
+- 研究员接受或改选了一个因子 → 记下或改成这个因子（以最新一次为准）。
+  11/18 起直接接受 Agent 的第 1 名也记（FR-19：同样的活动在别的 datapoint 里要得到同一个已审核的因子；
+  以前只记“改过的”，接受的不记，LLM 下次可能选成别的）
+- 研究员定的因子正好是已记住的那个 → times_used + 1（被再次确认）
 - “没有合适因子”不记：表里每条记忆都指向一个因子
 
 记的都是脱敏后的活动名（scrub），不含客户信息；发给 LLM 的例子也只有活动名、单位和候选编号。
@@ -75,16 +77,13 @@ def remember(session: Session, mapping: EfMapping) -> CorrectionMemory | None:
     actor = session.info.get("actor", DEFAULT_ACTOR)
     if memory is not None and memory.factor_id == mapping.chosen_factor_id:
         memory.times_used += 1  # 同一个因子再次被选（纠正或确认）
-    elif mapping.changed_from_agent:
+    else:
         if memory is None:
             memory = CorrectionMemory(activity_name_norm=name_norm, unit=unit)
             session.add(memory)
-        memory.factor_id = (
-            mapping.chosen_factor_id
-        )  # 新纠正，或改了主意（以最新一次为准）
+        # 新的决定（纠正或接受），或改了主意（以最新一次为准）
+        memory.factor_id = mapping.chosen_factor_id
         memory.times_used = 1
-    else:
-        return None  # 接受了 Agent 的第 1 名，又没有对应的记忆：不是纠正，不记
     memory.activity_name = scrub(activity.raw_name)[:500]
     memory.updated_by = actor
     session.flush()
@@ -166,6 +165,6 @@ def recall(name: str, unit: str | None, memories: list[Memory]) -> Recall:
 def exact_reason(memory: Memory) -> str:
     times = "once" if memory.times_used == 1 else f"{memory.times_used} times"
     return (
-        "From the researcher's earlier correction: this factor was chosen for the "
+        "From the researcher's earlier review: this factor was chosen for the "
         f"same activity before ({times})."
     )

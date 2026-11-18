@@ -233,11 +233,12 @@ uv run scripts/evaluate_matching.py --memory-folds 5               # 纠错记�
 网页第 3 步 **Review**，一张表（10/30 改版，不用逐条点开）：每行一条活动——活动名、阶段和数量、Agent 的第 1 个建议（因子、来源、地区、单位）、置信度、状态（Low confidence / To review / Accepted 等）；需要注意的排在最前；筛选 All / To review / Needs a look / Reviewed。需要注意的原因：请求失败没有建议、Agent 说没有合适因子、置信度低于 90%、因子的单位和活动不同又没有换算。90% 的依据：10/18 全量评估里置信度 ≥ 0.9 的第 1 名 83% 和专家一致，0.8–0.9 只有 47%；10/21 改进排序后分别是 95% 和 72%，0.9 以下仍明显更容易错，门槛不变。
 
 - **批量**：勾选多行（只有待审的能勾）→ **Accept suggested factor** 一次接受第 1 个建议（批量确认接口；单位不同又没填换算的、没有因子的跳过、留着待审，提示跳过了几条），或 **Mark no suitable factor**；**Select all ≥ 90%** 一键勾选所有待审、置信度 ≥ 90%、没有其他问题的行
-- **逐条**：点一行的 **Other options**（已审核的是 **Change**）原地展开——Agent 的 #1–#3 三张卡片并排（因子、来源、单位、置信度、理由）；当前这个点 **Accept**，另一个点 **Use this** 直接换上并接受；都不对就在 **None fits?** 搜因子库（每个词都要出现在因子名里，也可以输编号；所有地区版本都列出）——结果出现在搜索框下面的下拉列表里，点一条就换上并接受，下拉自动关闭；点搜索框的 × 清空——或 **Mark no suitable factor**；已审核的可以 **Undo review** 回到待审
+- **逐条**：点一行的 **Other options**（已审核的是 **Change**）原地展开——Agent 的 #1–#3 三张卡片并排（因子、来源、单位、置信度、理由）；当前这个点 **Accept**，另一个点 **Use this** 直接换上并接受；都不对就在 **None fits?** 搜因子库（每个词都要出现在因子名里，也可以输编号；所有地区版本都列出）——结果出现在搜索框下面的下拉列表里，点一条就换上并接受，下拉自动关闭；点搜索框的 × 清空；右边几个文字按钮：**Enter a factor**、**Mark no suitable factor**，已审核的还有 **Undo review** 回到待审
+- **手动录入因子**（FR-10，11/18）：因子库里也没有合适的（如供应商给的产品碳足迹）→ **Enter a factor** 打开右侧抽屉：名字、单位（默认活动的单位）、地区（可不填）、GWP100 值、**来源（必填）**。保存后存进因子库（来源 “Researcher-entered”，编号 M0001、M0002…，`backend/app/manual_factor.py`），并选给这条活动；别的活动也能搜到再用，下次匹配时也进候选。只录 GWP100：其他指标把这条 flow 算作没有覆盖（和 SEFR / 文献因子一样）。录入的内容写进审计日志，来源在导出 LCIA 表的 Factor note 列
 - **单位换算**（展开后 Unit conversion 一行，FR-07）：活动和因子单位相同直接用；同一种量（kWh ↔ MJ、kg ↔ metric ton、l ↔ m3、m ↔ km、m2 ↔ ha；因子按 Wh、g 等非标准写法给值时也一样）按单位定义自动换算；不同的量（升柴油 → MJ 要热值、m3 水 → kg 要密度）不能猜，点 **Add conversion** 填“1 l = ? MJ”和来源 / 假设（必填）。缺换算的行一直标橙色（已审核的也是），因为算不出结果
 - **审计日志**：每个决定（和类别的手动修改）一条记录：前后的因子、当时 Agent 的 Top-3、谁、什么时间。页面上在 Overview 的 Recent activity → **View all** 里逐条看；导出文件的 Audit Log 表有全部字段。登录功能做好之前，“谁”都记为 researcher
 
-接口：`PATCH /api/v1/mappings/{id}`（`{"action": "accept" | "choose" | "no_suitable" | "reopen", "factor_id"}`）、`POST /api/v1/datapoints/{id}/mappings/confirm`、`GET /api/v1/factors?q=`、`GET /api/v1/datapoints/{id}/audit-log`、`GET /api/v1/datapoints/{id}/mappings?sort=attention`、`PUT / DELETE /api/v1/mappings/{id}/conversion`（`{"factor", "source"}`）。改动和它的审计日志在同一个数据库事务里保存，不会出现“改了却没记录”。
+接口：`PATCH /api/v1/mappings/{id}`（`{"action": "accept" | "choose" | "no_suitable" | "reopen", "factor_id"}`；手动录入：`{"action": "manual", "manual": {"name", "unit", "geography", "values": {"gwp100": 2.3}, "reference"}}`）、`POST /api/v1/datapoints/{id}/mappings/confirm`、`GET /api/v1/factors?q=`、`GET /api/v1/datapoints/{id}/audit-log`、`GET /api/v1/datapoints/{id}/mappings?sort=attention`、`PUT / DELETE /api/v1/mappings/{id}/conversion`（`{"factor", "source"}`）。改动和它的审计日志在同一个数据库事务里保存，不会出现“改了却没记录”。
 
 ### 结果计算（Issue #11，M4）
 
@@ -300,15 +301,15 @@ LCA 第 ④ 步，结果页 Analysis 卡片的 **Breakdown**（热点 + 贡献�
 
 ### 纠错记忆（S2，FR-18）
 
-研究员在审核页改了 Agent 的第 1 名，系统就记下“这种活动 → 这个因子”，以后匹配时复用（类比“错题本”）。代码在 `backend/app/agent/memory.py`，表 `correction_memory`（迁移 d4f6b8c0e2a3）。
+研究员在审核页定了一个因子（改选、手动录入，11/18 起直接接受 Agent 的第 1 名也算），系统就记下“这种活动 → 这个因子”，以后匹配时复用（类比“错题本”）。代码在 `backend/app/agent/memory.py`，表 `correction_memory`（迁移 d4f6b8c0e2a3）。
 
-- **什么时候记**：审核时最后选的因子 ≠ Agent 的第 1 名 → 记下（同一活动再被改成别的因子，以最新一次为准）；接受的因子正好是记住的那个 → 次数 +1；“没有合适因子”不记
+- **什么时候记**：审核时定了一个因子（改选、手动录入，或直接接受 Agent 的第 1 名）→ 记下（同一活动再被改成别的因子，以最新一次为准）；定的因子正好是记住的那个 → 次数 +1；“没有合适因子”不记。11/18 起接受第 1 名也记（FR-19：同样的活动在别的研究里得到同一个已审核的因子；以前只记改过的）
 - **活动怎么算同一个**：脱敏后的名字规范化（小写、去标点和虚词、复数变单数）+ 标准单位；同名不同单位是两条记忆。全局通用，不属于某个研究
-- **怎么用**：原题（同一活动）→ `prefer` 节点用代码把记住的因子放第 1 名，置信度 0.95，理由写 “From the researcher's earlier correction …”，LLM 的其他建议顺延（LLM 失败也照样有建议）；相似的题（同单位、词语重合度 ≥ 0.5，最多 3 条）→ 它们的因子一定加进候选（排最前面），排序 prompt 末尾列成 “PAST CORRECTIONS” 例子，由 LLM 判断要不要用。没有记忆时 prompt 和以前完全一样
+- **怎么用**：原题（同一活动）→ `prefer` 节点用代码把记住的因子放第 1 名，置信度 0.95，理由写 “From the researcher's earlier review …”，LLM 的其他建议顺延（LLM 失败也照样有建议）；相似的题（同单位、词语重合度 ≥ 0.5，最多 3 条）→ 它们的因子一定加进候选（排最前面），排序 prompt 末尾列成 “PAST CORRECTIONS” 例子，由 LLM 判断要不要用。没有记忆时 prompt 和以前完全一样
 - 只存脱敏后的活动名；发给 LLM 的例子只有活动名、单位和候选编号
 - `GET /api/v1/correction-memory`：全部记忆（活动名、单位、因子、次数、最后修改人和时间），最近改的在前
 - `DELETE /api/v1/correction-memory/{id}`：删一条记错的（写审计日志；审核人不能删）
-- 页面：这一版不改界面，审核页的理由里直接能看到 “From the researcher's earlier correction”
+- 页面：这一版不改界面，审核页的理由里直接能看到 “From the researcher's earlier review”
 - 效果评估：`uv run scripts/evaluate_matching.py --memory-folds 5`。活动固定分成 5 份，每次用另外 4 份的专家选择当“过去的纠正”，匹配剩下的 1 份；同一份活动不带 / 带记忆各跑一次（其他条件相同，差别只来自记忆），按“有原题记忆 / 只有相似记忆 / 没有”分组报告 Top-1 / Top-3；另外报告有多少活动在多个合同里重复出现（真实使用中第一次纠正后，以后都会命中原题）
 - 结果（11/2，362 条，DeepSeek）：Top-1 **66% → 75%**、Top-3 **80% → 84%**。有相似记忆的 167 条 Top-1 70% → 89%（32 条变对、1 条变错）；有原题记忆的 10 条 80% → 100%；没有记忆的 185 条 62% → 62%，没受影响。另外 240 / 362 个活动在 2 个以上合同里出现，所有出现中 83% 是第一次之后的，纠正一次以后都能直接用上记忆。记忆来自同一位专家的选择，专家的惯例前后一致，所以这个结果偏乐观：真实使用时记忆来自研究员自己的纠正
 
@@ -472,7 +473,7 @@ frontend/src/GoalScopePage.tsx  ① Goal & Scope 表单（每个字段有说明�
 frontend/src/UploadPage.tsx     ② Inventory 页：Data / Classify / Match 三张卡片 + Activities 卡片（Table / Process map）+ 文件视图
 frontend/src/ActivityTable.tsx  Inventory 页的活动表（类型、阶段、类别下拉框、数量、单位、因子状态）
 frontend/src/AgentRunPanel.tsx  运行分类 / 匹配的卡片：按钮、进度和上次运行
-frontend/src/ReviewPage.tsx     ③ 审核页：一张表，勾选批量接受；展开一行看 Top-3、换一个、搜索、单位换算
+frontend/src/ReviewPage.tsx     ③ 审核页：一张表，勾选批量接受；展开一行看 Top-3、换一个、搜索、手动录入（ManualFactorDrawer.tsx）、单位换算
 frontend/src/ResultsPage.tsx    ④ 结果页：四格概要（指标、每功能单位总量、覆盖率、未计入）+ Analysis（Hotspots / Contributors / Completeness / Sensitivity / Raw data）
 frontend/src/InterpretationPanel.tsx 结果页的热点表和类别占比、贡献最大的 flow、完整性（点 flow 跳到审核页 / Inventory 页）
 frontend/src/SensitivityPanel.tsx 结果页的敏感性分析
@@ -596,7 +597,7 @@ docker compose exec backend python scripts/import_factors.py --sources public --
 每次推送到 main 或提 Pull Request，GitHub Actions 会自动运行（`.github/workflows/ci.yml`），结果显示在 PR 页面的 Checks 里：
 - 后端：ruff lint + 格式检查（`backend/`）+ pytest + **测试覆盖率**（只算 `backend/app`，低于 70% 失败；10/21 为 97%）
 - 前端：oxlint + vitest + **测试覆盖率**（行覆盖率低于 70% 失败；10/21 约 91%）+ 构建
-- **端到端测试（UI，10/26）**：Playwright 用真的 Chromium 打开真的前端和后端，走完一个研究的四步——新建 project / datapoint → 填 Goal & Scope → 导入演示文件（`data/demo/`，73 条）→ 分类 → 匹配因子 → 审核页勾选 ≥ 90% 批量接受 → 结果页有总量 → Data quality 改一个分 → 导出 Excel（`frontend/e2e/workflow.spec.ts`）。后端由 `backend/tests/e2e_server.py` 启动：全新的临时数据库、样例因子库（`backend/tests/data/`）、不联网的假 LLM（规则很简单，只为走通流程），所以 CI 不需要 key、结果固定；失败时在 Actions 页面下载 playwright-report（每一步的截图和网络请求）
+- **端到端测试（UI，10/26）**：Playwright 用真的 Chromium 打开真的前端和后端，走完一个研究的四步——新建 project / datapoint → 填 Goal & Scope → 导入演示文件（`data/demo/`，73 条）→ 分类 → 匹配因子 → 审核页勾选 ≥ 90% 批量接受 → 手动录入一个因子（11/18）→ 结果页有总量 → Data quality 改一个分 → 导出 Excel（`frontend/e2e/workflow.spec.ts`）。后端由 `backend/tests/e2e_server.py` 启动：全新的临时数据库、样例因子库（`backend/tests/data/`）、不联网的假 LLM（规则很简单，只为走通流程），所以 CI 不需要 key、结果固定；失败时在 Actions 页面下载 playwright-report（每一步的截图和网络请求）
 - **账号的端到端测试（11/2，`frontend/e2e/account.spec.ts`）**：① 自己注册 → 直接进入系统、角色是 Researcher → 退出 → 再登录 ② 忘记密码 → 打开邮件里的重置链接 → 设新密码并登录；旧密码不能用、链接只能用一次 ③ 管理员 Manage users → Add user（Reviewer）→ 临时密码 → 审核人第一次登录必须改密码 → 新建按钮是灰的、后端拒绝新建（403）、菜单里没有 Manage users。测试服务器不真的发邮件：把重置链接记下来，测试用只有 `e2e_server.py` 才有的 `GET /api/v1/e2e/outbox?email=` 读出（正式后端没有这个接口）。这个文件不建研究，和流程测试同时跑也互不影响
 - **安全扫描**：pip-audit（Python 依赖的已知漏洞，按 uv.lock 导出的部署依赖）、Bandit（Python 代码里的常见不安全写法）、npm audit（前端依赖，高危及以上失败）
 - Docker：构建三个镜像、启动整个系统，访问 http://localhost:8080/api/v1/health 做冒烟测试；再用**生产配置**起一遍（http），确认入口能通、后端和数据库端口从外面连不上；再用 **Trivy** 扫后端和前端镜像（已有修复版的高危漏洞才算失败）和仓库里误提交的密钥

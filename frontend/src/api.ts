@@ -520,6 +520,21 @@ export const reviewMapping = (mappingId: number, action: ReviewAction, factorId?
     body: JSON.stringify(factorId === undefined ? { action } : { action, factor_id: factorId }),
   })
 
+// FR-10：手动录入一个因子（存进因子库，来源 Researcher-entered）并选给这一行
+export interface ManualFactorInput {
+  name: string
+  unit: string
+  geography: string | null
+  values: Record<string, number> // 指标编号 → 每单位的值，如 { gwp100: 2.3 }
+  reference: string // 值从哪来（必填）
+}
+
+export const enterFactor = (mappingId: number, manual: ManualFactorInput) =>
+  requestJson<Mapping>(`/api/v1/mappings/${mappingId}`, {
+    method: 'PATCH',
+    body: JSON.stringify({ action: 'manual', manual }),
+  })
+
 export const setConversion = (mappingId: number, factor: number, source: string) =>
   requestJson<Mapping>(`/api/v1/mappings/${mappingId}/conversion`, {
     method: 'PUT',

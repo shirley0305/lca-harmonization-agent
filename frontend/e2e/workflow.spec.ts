@@ -70,6 +70,15 @@ test('a study goes through all four steps in the browser', async ({ page }) => {
   await page.getByRole('button', { name: /Select all ≥ 90%/ }).click()
   await page.getByRole('button', { name: /Accept suggested factor/ }).click()
   await expect(page.getByText(/Accepted \d+ suggestions?/)).toBeVisible()
+  // 因子库里没有合适的：手动录入一个因子（FR-10），存进因子库并选上
+  await page.getByRole('button', { name: /^Options for / }).first().click()
+  await page.getByRole('button', { name: 'Enter a factor' }).click()
+  const entry = page.getByRole('dialog')
+  await entry.getByLabel('GWP100').fill('2.5')
+  await entry.getByLabel('Source of the value').fill('Supplier carbon footprint report, 2025')
+  await entry.getByRole('button', { name: 'Save and use' }).click()
+  await expect(page.getByText(/Saved: .+ \(M0001\)/)).toBeVisible()
+  await expect(entry).toHaveCount(0)
 
   // ---- ④ Results：总量和 95% 范围、Reliability（改一个 DQR 分，范围重算）、导出 ----
   await page.getByRole('button', { name: 'Continue to Results' }).click()
