@@ -638,7 +638,8 @@ export default function UploadPage({ datapoint, onImported, go }: Props) {
       )}
       {header}
       {/* Data → Classify → Match factors */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 18, marginBottom: 18 }}>
+      {/* 三张步骤卡片：宽时一行 3 张，窄时自动换行（每张至少 240 px，标题不再被截断；11/18） */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: 18, marginBottom: 18 }}>
         <DataCard
           status={n ? `${files.length} file${files.length === 1 ? '' : 's'} · ${n} activities` : 'No data yet'}
           onFiles={() => setTab('files')}

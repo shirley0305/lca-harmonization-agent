@@ -30,8 +30,9 @@ export function PageHeader({
   actions?: React.ReactNode
 }) {
   return (
-    <header style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', gap: 24, marginBottom: 22 }}>
-      <div style={{ minWidth: 0 }}>
+    // 11/18：窗口窄时（如开着开发者工具）右边的按钮换到下一行，说明文字不再被挤成一个词一行
+    <header style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'flex-end', gap: '12px 24px', marginBottom: 22 }}>
+      <div style={{ minWidth: 0, flex: '1 1 320px' }}>
         <h1
           style={{
             fontFamily: FONT_DISPLAY,
