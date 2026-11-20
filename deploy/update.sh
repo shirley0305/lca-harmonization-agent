@@ -28,6 +28,14 @@ deploy/set-address.sh --no-restart
 
 # 构建失败时 set -e 会在这里停下，原来的容器继续运行
 docker compose up --build --detach --wait --remove-orphans
+
+# Caddyfile 是从硬盘挂进 proxy 容器的单个文件，不在镜像里：它变了，compose 不会重建 proxy，
+# 而且 git 更新文件会换成一个新文件，正在运行的容器还挂着旧的那个 → 新的响应头不生效。
+# 11/20 发现：CSP、Permissions-Policy 合并后线上一直没有，直到重建 proxy。所以它变了就重建 proxy
+if [[ "$before" != "$after" ]] && ! git diff --quiet "$before" "$after" -- deploy/Caddyfile; then
+  echo "deploy/Caddyfile changed: recreating proxy"
+  docker compose up --detach --wait --force-recreate proxy
+fi
 docker image prune --force > /dev/null
 
 echo "running $after at $(grep -E '^APP_URL=' .env | cut -d= -f2-)"
