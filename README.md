@@ -638,7 +638,8 @@ docker run --rm -v "$PWD/loadtest/results:/zap/wrk:rw" -t ghcr.io/zaproxy/zaprox
 
 **第一次结果（11/18，t3.small，演示研究 73 条活动）**：
 - Locust 3 分钟 1,705 个请求、0 出错；p95：网页 42 ms、总览 / 活动表 / 结果 / 热点 / Process Map / 最近操作 160–250 ms、审核页 550 ms、不确定性 500 ms、登录 560 ms（Argon2 故意慢），全部请求 360 ms → **NFR-05 通过**
-- ZAP：60 项通过、0 FAIL、8 WARN。据此在 `deploy/Caddyfile` 加了 Content-Security-Policy 和 Permissions-Policy，`frontend/nginx.conf` 给网页 `no-cache`、给带指纹的 JS / CSS 缓存一年；CI 的生产配置冒烟测试检查这些响应头都在。其余 WARN 不改：Cross-Origin-Embedder-Policy（只有用 SharedArrayBuffer 的网页才需要，加了会挡住 Google Fonts）、Sub Resource Integrity（Google Fonts 的样式表每次按浏览器生成，不能固定指纹）、Timestamp Disclosure（打包后 JS 里的普通数字被误认成时间戳）、Modern Web Application（只是提示这是单页应用）
+- NFR-04（11/20，线上、DeepSeek）：演示文件 73 条活动，从点 Classify 到 Match factors 全部完成共 **2 分 36 秒**（< 3 分钟，比要求的 50 条还多）→ **NFR-04 通过**
+- ZAP：60 项通过、0 FAIL、8 WARN。据此在 `deploy/Caddyfile` 加了 Content-Security-Policy 和 Permissions-Policy，`frontend/nginx.conf` 给网页 `no-cache`、给带指纹的 JS / CSS 缓存一年；CI 的生产配置冒烟测试检查这些响应头都在。11/20 重扫发现线上仍没有 CSP、Permissions-Policy：`Caddyfile` 是挂进 proxy 容器的单个文件，部署时 git 更新了文件但 proxy 没重建、还读着旧文件 → `deploy/update.sh` 改为 Caddyfile 有变化时重建 proxy。其余 WARN 不改：Cross-Origin-Embedder-Policy（只有用 SharedArrayBuffer 的网页才需要，加了会挡住 Google Fonts）、Sub Resource Integrity（Google Fonts 的样式表每次按浏览器生成，不能固定指纹）、Timestamp Disclosure（打包后 JS 里的普通数字被误认成时间戳）、Modern Web Application（只是提示这是单页应用）
 
 ## PoC 第二步：真实数据评估（Week 4，已完成）
 
