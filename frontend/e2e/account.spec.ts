@@ -98,7 +98,8 @@ test('an admin adds a reviewer, who can read but not change study data', async (
   const rex = await context.newPage()
   await signIn(rex, 'rex@example.com', temporary)
   await expect(rex.getByRole('heading', { name: 'Choose a new password' })).toBeVisible()
-  await rex.getByLabel('Temporary password').fill(temporary)
+  // 刚用临时密码登录过：不再要求输一遍
+  await expect(rex.getByLabel('Temporary password')).toHaveCount(0)
   await rex.getByLabel('New password', { exact: true }).fill('rex-pass-12')
   await rex.getByLabel('Repeat new password').fill('rex-pass-12')
   await rex.getByRole('button', { name: 'Save and continue' }).click()
