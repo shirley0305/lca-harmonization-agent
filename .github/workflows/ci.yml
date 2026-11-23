@@ -146,6 +146,11 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      # 部署和运维脚本（deploy/*.sh）的静态检查：引号漏写、变量拼错这类错误在服务器上才暴露就太晚了
+      # shellcheck 在 GitHub 的 Ubuntu 机器上自带
+      - name: Shell scripts (shellcheck)
+        run: shellcheck deploy/*.sh
+
       # 构建三个镜像并启动整个系统；--wait：等数据库和后端都“健康”了才继续
       - name: Start the whole system
         run: docker compose up --build --detach --wait
@@ -176,13 +181,9 @@ jobs:
         run: |
           docker compose down --volumes
           docker compose -f docker-compose.prod.yml up --build --detach --wait
-          # 入口只有 proxy（80）：proxy → nginx → 后端 → 数据库
-          curl --fail --silent --show-error --retry 10 --retry-delay 2 --retry-all-errors http://localhost/api/v1/health
-          # 安全响应头都在（Caddyfile；11/18 ZAP 扫描后加了 CSP、Permissions-Policy）
-          headers=$(curl --silent --show-error --head http://localhost/)
-          for h in Content-Security-Policy Permissions-Policy X-Frame-Options X-Content-Type-Options; do
-            echo "$headers" | grep -qi "^$h:" || { echo "missing header $h"; exit 1; }
-          done
+          # 入口只有 proxy（80）：proxy → nginx → 后端 → 数据库；安全响应头都在
+          # 和服务器每次部署后跑的是同一个体检脚本
+          deploy/check.sh http://localhost
           # 后端和数据库的端口不能从外面连上
           if curl --silent --max-time 3 http://localhost:8000/api/v1/health; then
             echo "backend port 8000 is reachable from outside"; exit 1
@@ -190,6 +191,26 @@ jobs:
           if (exec 3<>/dev/tcp/localhost/5432) 2>/dev/null; then
             echo "database port 5432 is reachable from outside"; exit 1
           fi
+
+      # 运维脚本（Operations 工作流在服务器上运行的就是它）：在刚起来的生产配置上真的跑一遍
+      - name: Operations script (status, logs, backup, restore check)
+        env:
+          COMPOSE_FILE: docker-compose.prod.yml
+          APP_URL: http://localhost
+          BACKUP_DIR: ${{ runner.temp }}/backups
+          SITE_ADDRESS: http://localhost
+          COOKIE_SECURE: "0"
+          POSTGRES_PASSWORD: ci-only-not-a-real-password
+          SESSION_SECRET: ci-only-not-a-real-secret
+        run: |
+          deploy/ops.sh status
+          deploy/ops.sh logs backend 20
+          deploy/ops.sh backup
+          deploy/ops.sh verify-backup
+          # 不认识的动作、服务、行数都要拒绝
+          if deploy/ops.sh 'rm -rf /'; then echo "unknown action was accepted"; exit 1; fi
+          if deploy/ops.sh logs 'db;id' 10; then echo "bad service was accepted"; exit 1; fi
+          if deploy/ops.sh logs db '5;id'; then echo "bad line count was accepted"; exit 1; fi
 
       - name: Show logs on failure
         if: failure()
