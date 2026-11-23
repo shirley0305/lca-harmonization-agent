@@ -550,7 +550,7 @@ curl http://localhost/api/v1/health                                   # {"status
 docker compose --env-file .env.prod -f docker-compose.prod.yml down   # 停掉；加 --volumes 连数据一起删
 ```
 
-**服务器上**（Linux，已装 Docker；80、443 端口对外开放，SSH 只对自己的 IP 开放）：
+**服务器上**（Linux，已装 Docker；只有 80、443 端口对外开放；管理用 AWS Systems Manager 的 Session Manager，不开 22，见下面“运维”）：
 
 ```bash
 git clone <仓库> && cd lca-harmonization-agent
@@ -567,11 +567,11 @@ scp -r data/public <服务器>:lca-harmonization-agent/data/         # 传到服
 docker compose exec backend python scripts/import_factors.py --sources public --data-dir data/public   # 服务器上：导入
 ```
 
-**代码还没提交、或服务器上不用 git 时**：在本机 `deploy/upload.sh <服务器 IP> --dry-run` 先看会传哪些文件，再去掉 `--dry-run` 真的传（只传代码和 `data/public/`；真实数据、`.env`、开发配置都不传）。
+**代码还没提交、或服务器上不用 git 时**：在本机 `deploy/upload.sh <服务器 IP> --dry-run` 先看会传哪些文件，再去掉 `--dry-run` 真的传（只传代码和 `data/public/`；真实数据、`.env`、开发配置都不传）。`scp` 和 `upload.sh` 走 SSH：服务器平时不开 22，需要时在安全组里临时只对自己的 IP 开 22，传完删掉这条规则。
 
 **没有域名时**用 `<IP>.sslip.io`（一个把名字里的 IP 原样解析回去的免费 DNS 服务），这样也能拿到 HTTPS 证书：`.env` 里 `SITE_ADDRESS=203-0-113-10.sslip.io`、`APP_URL=https://203-0-113-10.sslip.io`。EC2 没有固定 IP 时每次开机 IP 都会变，开机后在服务器上运行 `deploy/set-address.sh`：自动读出新 IP、改好这两行并重启容器。
 
-更新版本：`deploy/update.sh`（拉 main → 改地址 → 构建并重启 → 清理旧镜像）。正常情况下不用手动运行，见下面“持续部署”。
+更新版本：`deploy/update.sh`（拉 main → 改地址 → 构建并重启 → 清理旧镜像 → 体检 `deploy/check.sh`：健康 + 安全响应头，不过就以失败结束）。正常情况下不用手动运行，见下面“持续部署”。
 
 ### 持续部署（CD）
 
@@ -582,7 +582,7 @@ docker compose exec backend python scripts/import_factors.py --sources public --
 | 服务器开机时 | systemd 服务 `cradle-update`：等 Docker 起来后运行 | `deploy/cradle-update.service` |
 | 合并到 main、CI 全部通过后 | GitHub Actions 的 **Deploy** 工作流：服务器开着 → 通过 AWS SSM 让它运行；关着 → 跳过（下次开机会更新） | `.github/workflows/deploy.yml` |
 
-为什么用 SSM 而不是 SSH：22 端口只对管理员的 IP 开放，GitHub 的机器连不进来；SSM 走 AWS 自己的通道，不用开任何入站端口。GitHub 用 **OIDC** 换一个短期的 AWS 身份，仓库里不存任何 AWS 密码。
+为什么用 SSM 而不是 SSH：服务器不开 22 端口（11/23 起），GitHub 的机器也就连不进来；SSM 是服务器上的 agent 主动连到 AWS，命令顺着这条连接下发，不用开任何入站端口。GitHub 用 **OIDC** 换一个短期的 AWS 身份，仓库里不存任何 AWS 密码。
 
 一次性设置：
 1. 服务器上安装开机服务：`sudo cp ~/cradle/deploy/cradle-update.service /etc/systemd/system/ && sudo systemctl daemon-reload && sudo systemctl enable cradle-update`（看结果：`journalctl -u cradle-update -b`）
@@ -591,6 +591,38 @@ docker compose exec backend python scripts/import_factors.py --sources public --
 4. 仓库 Settings → Secrets and variables → Actions → **Variables**：`AWS_DEPLOY_ROLE_ARN` = 上一步角色的 ARN（不是密钥，所以放 Variables）。没设时 Deploy 工作流直接跳过
 
 手动部署一次：GitHub → Actions → Deploy → Run workflow。（数据库结构由后端启动时的 `alembic upgrade head` 自动升级，数据在 `db-data` 卷里不受影响）。看日志：`docker compose logs -f backend`。
+
+### 运维（Operations）和备份
+
+**进服务器**：EC2 → 勾选实例 → Connect → **Session Manager** → Connect（浏览器里的终端，登录成 `ssm-user`；先 `sudo -iu ubuntu` 换成运行系统的用户）。安全组不开 22，SSH 不再使用；`cradle-key` 密钥对保留，只在 SSM 出问题时临时开 22 应急。
+
+**日常操作不用进服务器**：GitHub → Actions → **Operations** → Run workflow，选一个动作，结果在这次运行的 Summary 里（`.github/workflows/operations.yml`，经 SSM 在服务器上运行 `deploy/ops.sh`；只能选固定动作，不能运行任意命令；服务器要开着）：
+
+| 动作 | 做什么 |
+|---|---|
+| `status` | 当前版本、运行时间、硬盘、Docker 占用、容器状态、已有备份，最后体检（`deploy/check.sh`） |
+| `logs` | 最近的日志：选容器（all / backend / frontend / db / proxy）和行数（1–2000；输出超过约 24,000 字符时 SSM 只返回前面部分） |
+| `backup` | `pg_dump` 数据库 → 服务器 `~/backups/cradle-<UTC 时间>.dump`，确认能被 `pg_restore` 读出才算成功，只留最新 7 份 |
+| `verify-backup` | 把最新一份备份恢复到临时数据库 `cradle_restore_check`，列出各表行数和数据库版本（和正在用的库对照），再删掉临时库 |
+
+同样的命令也能在 Session Manager 里直接运行：`cd ~/cradle && deploy/ops.sh status`。CI 的 Docker job 会在生产配置上真的跑一遍这几个动作，并用 shellcheck 检查 `deploy/*.sh`。
+
+**两层备份**：
+
+| | 什么时候 | 备份什么 | 用来做什么 |
+|---|---|---|---|
+| `backup`（pg_dump） | 手动：改数据库结构、导入大批数据之前 | 只有数据库 | 快速回到某个时间点的数据 |
+| EBS 快照（Data Lifecycle Manager） | 每天自动，留 7 份 | 整块硬盘：代码、`.env`、证书、Docker 卷里的数据库、`~/backups` | 服务器坏了 / 误删东西时整机恢复 |
+
+快照设置（一次，AWS 控制台）：EC2 → Elastic Block Store → **Lifecycle Manager** → Create lifecycle policy → EBS snapshot policy；Target resource type = Instance，Target tag = `Name: cradle-test`；IAM role = Default role；Schedule：每 24 小时一次（UTC 18:00 = 新加坡 02:00），Retention = Count 7；勾选 Copy tags from source。服务器关着时快照照样做（硬盘没变化时增量很小）。
+
+**试恢复快照**（确认快照真的能用，做一次即可）：
+1. Snapshots → 选最新一张 → Actions → Create volume from snapshot（可用区选和服务器相同的）
+2. Volumes → 选新卷 → Actions → Attach volume → 选 `cradle-test`
+3. Session Manager 里：`lsblk` 找到新盘的分区（如 `nvme1n1p1`）→ `sudo mkdir -p /mnt/restore && sudo mount -o ro /dev/nvme1n1p1 /mnt/restore` → 确认 `/mnt/restore/home/ubuntu/cradle/.env` 和 `/mnt/restore/var/lib/docker/volumes/cradle_db-data/` 都在
+4. `sudo umount /mnt/restore` → 控制台 Detach volume → Delete volume
+
+真的要整机恢复时：用快照建卷，换掉服务器的根卷（或从快照建 AMI 再开一台），开机后 `cradle-update` 自动更新到最新 main。
 
 ## 持续集成（CI）
 
@@ -640,6 +672,7 @@ docker run --rm -v "$PWD/loadtest/results:/zap/wrk:rw" -t ghcr.io/zaproxy/zaprox
 - Locust 3 分钟 1,705 个请求、0 出错；p95：网页 42 ms、总览 / 活动表 / 结果 / 热点 / Process Map / 最近操作 160–250 ms、审核页 550 ms、不确定性 500 ms、登录 560 ms（Argon2 故意慢），全部请求 360 ms → **NFR-05 通过**
 - NFR-04（11/20，线上、DeepSeek）：演示文件 73 条活动，从点 Classify 到 Match factors 全部完成共 **2 分 36 秒**（< 3 分钟，比要求的 50 条还多）→ **NFR-04 通过**
 - ZAP：60 项通过、0 FAIL、8 WARN。据此在 `deploy/Caddyfile` 加了 Content-Security-Policy 和 Permissions-Policy，`frontend/nginx.conf` 给网页 `no-cache`、给带指纹的 JS / CSS 缓存一年；CI 的生产配置冒烟测试检查这些响应头都在。11/20 重扫发现线上仍没有 CSP、Permissions-Policy：`Caddyfile` 是挂进 proxy 容器的单个文件，部署时 git 更新了文件但 proxy 没重建、还读着旧文件 → `deploy/update.sh` 改为 Caddyfile 有变化时重建 proxy。其余 WARN 不改：Cross-Origin-Embedder-Policy（只有用 SharedArrayBuffer 的网页才需要，加了会挡住 Google Fonts）、Sub Resource Integrity（Google Fonts 的样式表每次按浏览器生成，不能固定指纹）、Timestamp Disclosure（打包后 JS 里的普通数字被误认成时间戳）、Modern Web Application（只是提示这是单页应用）
+- **11/20 重扫（重启服务器让 proxy 读到新 Caddyfile 之后）**：61 项通过、0 FAIL、7 WARN，CSP 和 Permissions-Policy 两项已变成通过 → **NFR-09 通过**。剩下的 WARN 都不改：除了上面四项，还有 CSP 里的 style-src 'unsafe-inline'（Ant Design 用 CSS-in-JS 在运行时插入样式，去掉会让界面失去样式）、Re-examine Cache-control 和 Storable and Cacheable Content（是我们故意设的缓存规则：网页 no-cache、带指纹的 JS / CSS 缓存一年，页面里没有私人数据）
 
 ## PoC 第二步：真实数据评估（Week 4，已完成）
 

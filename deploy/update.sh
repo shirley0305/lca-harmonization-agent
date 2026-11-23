@@ -6,6 +6,7 @@
 #     3. 手动：cd ~/cradle && deploy/update.sh
 #   做什么：拉 main（只接受“快进”，服务器上有人改过文件就停下）→ 改好访问地址（sslip.io 时）
 #           → 构建并重启（数据在 Docker 卷里不受影响）→ 删掉旧的悬空镜像，免得硬盘被占满
+#           → 体检（deploy/check.sh：健康 + 安全响应头；不过就以失败结束，Deploy 工作流标红）
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -39,3 +40,4 @@ fi
 docker image prune --force > /dev/null
 
 echo "running $after at $(grep -E '^APP_URL=' .env | cut -d= -f2-)"
+deploy/check.sh
