@@ -162,6 +162,24 @@ describe('Sign up and forgot password', () => {
     expect(screen.getByRole('heading', { name: 'Sign in' })).toBeInTheDocument()
   })
 
+  it('carries the email typed on the sign-in page to the reset page and back', async () => {
+    const calls = fakeBackend({
+      'GET /api/v1/auth/me': notSignedIn,
+      'POST /api/v1/auth/forgot': { sent: true },
+    })
+    render(<AuthGate>app</AuthGate>)
+    fireEvent.change(await screen.findByLabelText('Email'), { target: { value: ' rita@example.com ' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Forgot password?' }))
+    expect(await screen.findByRole('heading', { name: 'Reset your password' })).toBeInTheDocument()
+    expect(screen.getByLabelText('Email')).toHaveValue('rita@example.com')
+    fireEvent.click(screen.getByRole('button', { name: 'Send reset link' }))
+    expect(await screen.findByRole('heading', { name: 'Check your email' })).toBeInTheDocument()
+    expect(calls.find((c) => c.url === '/api/v1/auth/forgot')?.body).toEqual({ email: 'rita@example.com' })
+    fireEvent.click(screen.getByRole('button', { name: 'Back to sign in' }))
+    expect(await screen.findByRole('heading', { name: 'Sign in' })).toBeInTheDocument()
+    expect(screen.getByLabelText('Email')).toHaveValue('rita@example.com')
+  })
+
   it('opens the reset link from the email, saves the new password and signs in', async () => {
     window.history.replaceState(null, '', '/?reset=tok123')
     const calls = fakeBackend({

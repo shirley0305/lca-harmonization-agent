@@ -111,18 +111,23 @@ function errorText(e: unknown, fallback: string) {
 export function LoginPage({
   notice,
   allowSignUp,
+  initialEmail,
   onSignedIn,
   onSignUp,
   onForgot,
 }: {
   notice?: string
   allowSignUp: boolean
+  /** 从“忘记密码”页回来时带回填过的邮箱，不用再输一遍 */
+  initialEmail?: string
   onSignedIn: (user: User) => void
   onSignUp: () => void
-  onForgot: () => void
+  /** 带上已经填的邮箱：忘记密码页直接填好 */
+  onForgot: (email?: string) => void
 }) {
   const [error, setError] = useState<string>()
   const [busy, setBusy] = useState(false)
+  const [form] = Form.useForm<{ email: string; password: string; remember?: boolean }>()
 
   async function submit(values: { email: string; password: string; remember?: boolean }) {
     setBusy(true)
@@ -142,14 +147,21 @@ export function LoginPage({
       ) : (
         notice && <Alert type="info" showIcon title={notice} style={{ marginBottom: 16 }} />
       )}
-      <Form layout="vertical" requiredMark={false} onFinish={submit} disabled={busy}>
+      <Form
+        form={form}
+        layout="vertical"
+        requiredMark={false}
+        onFinish={submit}
+        disabled={busy}
+        initialValues={{ email: initialEmail }}
+      >
         <Form.Item label="Email" name="email" rules={[{ required: true, message: 'Enter your email.' }]}>
           <Input placeholder="name@example.com" autoComplete="username" autoFocus />
         </Form.Item>
         {/* “Forgot password?” 放在 Password 标签的右边（常见做法），不放进 label 里，免得读屏把它念成标签 */}
         <div style={{ position: 'relative' }}>
           <span style={{ position: 'absolute', right: 0, top: 3, zIndex: 1 }}>
-            <LinkButton onClick={onForgot}>Forgot password?</LinkButton>
+            <LinkButton onClick={() => onForgot(form.getFieldValue('email'))}>Forgot password?</LinkButton>
           </span>
           <Form.Item label="Password" name="password" rules={[{ required: true, message: 'Enter your password.' }]}>
             <Input.Password autoComplete="current-password" />
@@ -233,10 +245,19 @@ export function SignUpPage({ onSignedIn, onSignIn }: { onSignedIn: (user: User) 
   )
 }
 
-export function ForgotPasswordPage({ onBack }: { onBack: () => void }) {
+export function ForgotPasswordPage({
+  initialEmail,
+  onBack,
+}: {
+  /** 登录页里已经填的邮箱（点 Forgot password? 时带过来） */
+  initialEmail?: string
+  /** 回登录页，带上这里的邮箱 */
+  onBack: (email?: string) => void
+}) {
   const [sentTo, setSentTo] = useState<string>()
   const [error, setError] = useState<string>()
   const [busy, setBusy] = useState(false)
+  const [form] = Form.useForm<{ email: string }>()
 
   async function send(email: string) {
     setBusy(true)
@@ -259,7 +280,7 @@ export function ForgotPasswordPage({ onBack }: { onBack: () => void }) {
           If an account uses <b style={{ color: C.ink }}>{sentTo}</b>, we&apos;ve sent it a link to reset the password.
           The link works for 30 minutes.
         </p>
-        <Button block onClick={onBack}>
+        <Button block onClick={() => onBack(sentTo)}>
           Back to sign in
         </Button>
         <Footer>
@@ -275,7 +296,14 @@ export function ForgotPasswordPage({ onBack }: { onBack: () => void }) {
       subtitle="Enter your email and we'll send you a link to choose a new password."
     >
       {error && <Alert type="error" showIcon title={error} style={{ marginBottom: 16 }} />}
-      <Form layout="vertical" requiredMark={false} onFinish={(v: { email: string }) => send(v.email)} disabled={busy}>
+      <Form
+        form={form}
+        layout="vertical"
+        requiredMark={false}
+        onFinish={(v: { email: string }) => send(v.email)}
+        disabled={busy}
+        initialValues={{ email: initialEmail }}
+      >
         <Form.Item
           label="Email"
           name="email"
@@ -289,7 +317,7 @@ export function ForgotPasswordPage({ onBack }: { onBack: () => void }) {
         </Button>
       </Form>
       <Footer>
-        <LinkButton onClick={onBack}>Back to sign in</LinkButton>
+        <LinkButton onClick={() => onBack(form.getFieldValue('email'))}>Back to sign in</LinkButton>
       </Footer>
     </AuthCard>
   )
