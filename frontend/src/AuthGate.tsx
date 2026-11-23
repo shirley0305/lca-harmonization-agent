@@ -21,6 +21,8 @@ export default function AuthGate({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null | undefined>(undefined) // undefined = 还在问
   const [notice, setNotice] = useState<string>()
   const [view, setView] = useState<View>('login')
+  // 登录页和忘记密码页共用填过的邮箱：从一页去另一页不用再输一遍
+  const [email, setEmail] = useState<string>()
   const [allowSignUp, setAllowSignUp] = useState(false)
   const [resetToken, setResetToken] = useState(resetTokenInUrl)
   const signedIn = useRef(false)
@@ -101,14 +103,24 @@ export default function AuthGate({ children }: { children: React.ReactNode }) {
         {view === 'signup' && allowSignUp ? (
           <SignUpPage onSignedIn={setUser} onSignIn={() => setView('login')} />
         ) : view === 'forgot' ? (
-          <ForgotPasswordPage onBack={() => setView('login')} />
+          <ForgotPasswordPage
+            initialEmail={email}
+            onBack={(e) => {
+              setEmail(e?.trim() || undefined)
+              setView('login')
+            }}
+          />
         ) : (
           <LoginPage
             notice={notice}
             allowSignUp={allowSignUp}
             onSignedIn={setUser}
             onSignUp={() => setView('signup')}
-            onForgot={() => setView('forgot')}
+            initialEmail={email}
+            onForgot={(e) => {
+              setEmail(e?.trim() || undefined)
+              setView('forgot')
+            }}
           />
         )}
       </ConfigProvider>
