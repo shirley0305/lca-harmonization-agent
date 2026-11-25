@@ -120,7 +120,8 @@ export function LoginPage({
   allowSignUp: boolean
   /** 从“忘记密码”页回来时带回填过的邮箱，不用再输一遍 */
   initialEmail?: string
-  onSignedIn: (user: User) => void
+  /** password：刚输入的密码。临时密码登录后马上要改密码，用它就不用再输一遍 */
+  onSignedIn: (user: User, password: string) => void
   onSignUp: () => void
   /** 带上已经填的邮箱：忘记密码页直接填好 */
   onForgot: (email?: string) => void
@@ -133,7 +134,7 @@ export function LoginPage({
     setBusy(true)
     setError(undefined)
     try {
-      onSignedIn(await signIn(values.email, values.password, !!values.remember))
+      onSignedIn(await signIn(values.email, values.password, !!values.remember), values.password)
     } catch (e) {
       setError(errorText(e, 'Could not sign in.'))
       setBusy(false)
@@ -403,16 +404,25 @@ export function ResetPasswordPage({
 }
 
 // 改密码的三个输入框（第一次登录的页面和头像菜单里的对话框共用）
-export function PasswordFields({ currentLabel = 'Current password' }: { currentLabel?: string }) {
+export function PasswordFields({
+  currentLabel = 'Current password',
+  askCurrent = true,
+}: {
+  currentLabel?: string
+  /** false：不显示“当前密码”一栏（刚登录时已经输过，由调用方自己带上） */
+  askCurrent?: boolean
+}) {
   return (
     <>
-      <Form.Item
-        label={currentLabel}
-        name="current"
-        rules={[{ required: true, message: 'Enter the current password.' }]}
-      >
-        <Input.Password autoComplete="current-password" />
-      </Form.Item>
+      {askCurrent && (
+        <Form.Item
+          label={currentLabel}
+          name="current"
+          rules={[{ required: true, message: 'Enter the current password.' }]}
+        >
+          <Input.Password autoComplete="current-password" />
+        </Form.Item>
+      )}
       <Form.Item
         label="New password"
         name="next"
@@ -451,23 +461,29 @@ export type PasswordValues = { current: string; next: string; repeat: string }
 
 export function NewPasswordPage({
   user,
+  typedPassword,
   onChanged,
   onSignOut,
 }: {
   user: User
+  /** 刚才登录时输入的临时密码（只在内存里）。有它就不再让人输一遍；
+   *  刷新页面后就没有了（还是登录着），那时才显示 Temporary password 一栏 */
+  typedPassword?: string
   onChanged: (user: User) => void
   onSignOut: () => void
 }) {
   const [error, setError] = useState<string>()
   const [busy, setBusy] = useState(false)
+  const [askCurrent, setAskCurrent] = useState(!typedPassword)
 
   async function submit(values: PasswordValues) {
     setBusy(true)
     setError(undefined)
     try {
-      onChanged(await changePassword(values.current, values.next))
+      onChanged(await changePassword(askCurrent ? values.current : typedPassword!, values.next))
     } catch (e) {
       setError(errorText(e, 'Could not change the password.'))
+      setAskCurrent(true) // 万一带过去的不对，让人自己输
       setBusy(false)
     }
   }
@@ -479,7 +495,7 @@ export function NewPasswordPage({
     >
       {error && <Alert type="error" showIcon title={error} style={{ marginBottom: 16 }} />}
       <Form layout="vertical" requiredMark={false} onFinish={submit} disabled={busy}>
-        <PasswordFields currentLabel="Temporary password" />
+        <PasswordFields currentLabel="Temporary password" askCurrent={askCurrent} />
         <Button type="primary" htmlType="submit" block loading={busy} style={{ marginTop: 4 }}>
           Save and continue
         </Button>

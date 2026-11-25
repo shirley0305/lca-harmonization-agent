@@ -23,6 +23,8 @@ export default function AuthGate({ children }: { children: React.ReactNode }) {
   const [view, setView] = useState<View>('login')
   // 登录页和忘记密码页共用填过的邮箱：从一页去另一页不用再输一遍
   const [email, setEmail] = useState<string>()
+  // 用临时密码登录后马上要改密码：记住刚输入的临时密码（只在内存里，改完就清掉），不用再输一遍
+  const [tempPassword, setTempPassword] = useState<string>()
   const [allowSignUp, setAllowSignUp] = useState(false)
   const [resetToken, setResetToken] = useState(resetTokenInUrl)
   const signedIn = useRef(false)
@@ -50,6 +52,7 @@ export default function AuthGate({ children }: { children: React.ReactNode }) {
 
   const signOut = useCallback(() => {
     callSignOut()
+    setTempPassword(undefined)
     setUser(null)
     setNotice(undefined)
     setView('login')
@@ -114,7 +117,10 @@ export default function AuthGate({ children }: { children: React.ReactNode }) {
           <LoginPage
             notice={notice}
             allowSignUp={allowSignUp}
-            onSignedIn={setUser}
+            onSignedIn={(u, password) => {
+              setTempPassword(u.must_change_password ? password : undefined)
+              setUser(u)
+            }}
             onSignUp={() => setView('signup')}
             initialEmail={email}
             onForgot={(e) => {
@@ -128,7 +134,15 @@ export default function AuthGate({ children }: { children: React.ReactNode }) {
   if (user.must_change_password)
     return (
       <ConfigProvider theme={antdTheme}>
-        <NewPasswordPage user={user} onChanged={setUser} onSignOut={signOut} />
+        <NewPasswordPage
+          user={user}
+          typedPassword={tempPassword}
+          onChanged={(u) => {
+            setTempPassword(undefined)
+            setUser(u)
+          }}
+          onSignOut={signOut}
+        />
       </ConfigProvider>
     )
   return <UserContext.Provider value={state}>{children}</UserContext.Provider>

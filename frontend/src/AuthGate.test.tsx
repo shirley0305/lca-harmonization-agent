@@ -99,6 +99,28 @@ describe('AuthGate', () => {
     })
   })
 
+  it('does not ask for the temporary password again right after signing in with it', async () => {
+    const calls = fakeBackend({
+      'GET /api/v1/auth/me': () => ({ status: 401, body: { code: 'not_signed_in', message: 'x' } }),
+      'POST /api/v1/auth/login': { ...rita, must_change_password: true },
+      'POST /api/v1/auth/password': rita,
+    })
+    render(<AuthGate>The app</AuthGate>)
+    fireEvent.change(await screen.findByLabelText('Email'), { target: { value: 'rita@example.com' } })
+    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'Temp1234abcd' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in' }))
+    expect(await screen.findByRole('heading', { name: 'Choose a new password' })).toBeInTheDocument()
+    expect(screen.queryByLabelText('Temporary password')).not.toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText('New password'), { target: { value: 'ritapass1' } })
+    fireEvent.change(screen.getByLabelText('Repeat new password'), { target: { value: 'ritapass1' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save and continue' }))
+    expect(await screen.findByText('The app')).toBeInTheDocument()
+    expect(calls.find((c) => c.url === '/api/v1/auth/password')?.body).toEqual({
+      current_password: 'Temp1234abcd',
+      new_password: 'ritapass1',
+    })
+  })
+
   it('goes back to the sign-in page with a note when the session ends', async () => {
     fakeBackend({ 'GET /api/v1/auth/me': rita })
     render(

@@ -160,13 +160,8 @@ export default function UsersPage() {
               key: 'actions',
               width: 210,
               render: (_, u) => (
-                <span
-                  style={{
-                    display: 'flex',
-                    gap: 2,
-                    justifyContent: 'flex-end',
-                  }}
-                >
+                // 小号描边按钮（用户 11/23 选的 B）；靠左排，每行的 Reset password 都在同一位置
+                <span style={{ display: 'flex', gap: 8, justifyContent: 'flex-start' }}>
                   <Popconfirm
                     title={`Reset the password of ${u.name}?`}
                     description="They get a temporary password and must change it when they sign in."
@@ -180,9 +175,7 @@ export default function UsersPage() {
                       )
                     }
                   >
-                    <Button type="link" size="small">
-                      Reset password
-                    </Button>
+                    <Button size="small">Reset password</Button>
                   </Popconfirm>
                   {u.id !== me.id &&
                     (u.is_active ? (
@@ -190,14 +183,16 @@ export default function UsersPage() {
                         title={`Disable ${u.name}?`}
                         description="They are signed out and cannot sign in until enabled again."
                         okText="Disable"
+                        okButtonProps={{ danger: true }}
                         onConfirm={() => act(() => updateUser(u.id, { is_active: false }))}
                       >
-                        <Button type="link" size="small">
+                        {/* 停用是有风险的操作：红色，和其他页面的 Delete 按钮一样 */}
+                        <Button size="small" danger>
                           Disable
                         </Button>
                       </Popconfirm>
                     ) : (
-                      <Button type="link" size="small" onClick={() => act(() => updateUser(u.id, { is_active: true }))}>
+                      <Button size="small" onClick={() => act(() => updateUser(u.id, { is_active: true }))}>
                         Enable
                       </Button>
                     ))}
