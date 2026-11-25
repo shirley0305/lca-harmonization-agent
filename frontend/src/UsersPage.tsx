@@ -158,10 +158,11 @@ export default function UsersPage() {
             {
               title: '',
               key: 'actions',
-              width: 210,
+              // 两个描边按钮（Reset password + Disable）加间距和单元格留白约 250px；原来 210 放不下，Disable 超出表格
+              width: 260,
               render: (_, u) => (
                 // 小号描边按钮（用户 11/23 选的 B）；靠左排，每行的 Reset password 都在同一位置
-                <span style={{ display: 'flex', gap: 8, justifyContent: 'flex-start' }}>
+                <span style={{ display: 'flex', gap: 8, justifyContent: 'flex-start', whiteSpace: 'nowrap' }}>
                   <Popconfirm
                     title={`Reset the password of ${u.name}?`}
                     description="They get a temporary password and must change it when they sign in."
