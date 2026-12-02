@@ -12,13 +12,12 @@ from fastapi import APIRouter
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
-from app.agent.ask import MAX_QUESTION, ask
+from app.agent.ask import MAX_QUESTION, ask, load_results
 from app.agent.llm import LLMError
 from app.api.errors import api_error
 from app.api.runs import LLMFactoryDep
 from app.audit import record
 from app.db import SessionDep
-from app.lcia import GoalScopeIncomplete, calculate
 from app.models import Activity, Datapoint, ImpactCategory
 
 router = APIRouter(prefix="/api/v1", tags=["ask"])
@@ -75,16 +74,7 @@ def ask_question(
     question = body.question.strip()
     if not question:
         return api_error(422, "empty_question", "Type a question about this study.")
-    result, no_results = None, ""
-    try:
-        result = calculate(session, dp)
-        if not any(c.coverage.with_value for c in result.categories):
-            result, no_results = (
-                None,
-                "no emission factor has been approved yet (Review page)",
-            )
-    except GoalScopeIncomplete:
-        no_results = "the functional unit, reference amount or impact categories are not set (Goal & Scope page)"
+    result, no_results = load_results(session, dp)
     try:
         answer = ask(
             session, dp, result, question, llm_factory(), body.page, no_results

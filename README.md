@@ -389,6 +389,25 @@ LCA 第 ④ 步，结果页 Analysis 卡片的 **Breakdown**（热点 + 贡献�
 - 测试：后端用剧本式假 LLM（`tests/test_ask.py`）；浏览器端到端里测试服务器的假 LLM 按剧本选工具、把工具结果写成一句话，走完 “点示例问题 → 回答 → 依据 → 查过的工具”
 - 真实效果在自己电脑上试（云端连不上 DeepSeek）：`uv run scripts/try_ask.py`（列出研究）、`uv run scripts/try_ask.py 2`（问 7 个示例问题，只读）
 
+### MCP server（12/2）
+
+`backend/app/mcp_server.py` 把研究问答的 12 个工具（加 `list_studies`）按 [MCP](https://modelcontextprotocol.io) 标准开放，Claude Desktop 等支持 MCP 的 AI 客户端可以直接查 CRADLE 里的研究。和问答 Agent 是同一套确定性代码：数字全部来自系统的计算；全部只读（标了 `readOnlyHint`）；活动名是脱敏后的名字。因子名可能来自 ecoinvent（只能本地用）→ 只在本机、对本机数据库运行（stdio），不部署到云上。
+
+接到 Claude Desktop：Settings → Developer → Edit Config，在 `claude_desktop_config.json` 里加（`uv` 写完整路径，用 `which uv` 查；目录换成自己的）：
+
+```json
+{
+  "mcpServers": {
+    "cradle": {
+      "command": "/完整路径/uv",
+      "args": ["--directory", "/Users/<you>/Desktop/IA/lca-harmonization-agent/backend", "run", "python", "-m", "app.mcp_server"]
+    }
+  }
+}
+```
+
+重启 Claude Desktop 后就能问，例如 “In CRADLE, what are the hotspots of the security study?”。测试：`backend/tests/test_mcp_server.py` 用 MCP 官方客户端在进程内连上 server，走真正的协议。
+
 ### 导出（Issue #12，M5）
 
 结果页（和研究总览）右上角 **Export**，选 Excel 或 JSON：`GET /api/v1/datapoints/{id}/export?format=xlsx|json&allow_open=false`。每个 datapoint 一个 Excel，JSON 是同样的内容。

@@ -18,6 +18,7 @@ dependencies = [
     "argon2-cffi>=25.1",   # 密码哈希（Argon2）：数据库只存“指纹”，不存密码原文
     "itsdangerous>=2.2",   # 给登录 token 签名：浏览器改不了 token 内容（改了签名就对不上）
     "defusedxml>=0.7.1",   # 安全地解析上传文件里的 XML（Word 报告；openpyxl 装了它也会自动用），防“XML 炸弹”
+    "mcp>=2.3",            # MCP server：把问答 Agent 的工具开放给 Claude Desktop 等 AI 客户端（backend/app/mcp_server.py）
 ]
 
 [tool.uv]
