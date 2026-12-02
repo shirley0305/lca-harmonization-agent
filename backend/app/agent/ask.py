@@ -30,7 +30,7 @@ from app.data_checks import CHECKS, find_issues
 from app.dqr import DIMENSIONS
 from app.ghg_scope import ghg_scope, label
 from app.interpretation import interpret
-from app.lcia import FlowImpact, LciaResult
+from app.lcia import FlowImpact, GoalScopeIncomplete, LciaResult, calculate
 from app.models import Activity, Datapoint, EfMapping, EmissionFactor, MappingStatus
 from app.sensitivity import flow_sensitivity, most_sensitive
 from app.uncertainty import analyse
@@ -60,6 +60,19 @@ def _pct(v: float | None, sign: bool = False) -> str | None:
     if v is None:
         return None
     return f"{v * 100:+.1f}%" if sign else f"{v * 100:.1f}%"
+
+
+def load_results(session: Session, dp: Datapoint) -> tuple[LciaResult | None, str]:
+    """算出结果交给工具用；还算不出时返回 None 和原因（问答接口和 MCP server 共用）。"""
+    try:
+        result = calculate(session, dp)
+    except GoalScopeIncomplete:
+        return None, (
+            "the functional unit, reference amount or impact categories are not set (Goal & Scope page)"
+        )
+    if not any(c.coverage.with_value for c in result.categories):
+        return None, "no emission factor has been approved yet (Review page)"
+    return result, ""
 
 
 class ToolError(Exception):
