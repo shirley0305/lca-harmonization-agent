@@ -86,11 +86,13 @@ test('an admin adds a reviewer, who can read but not change study data', async (
   await dialog.getByLabel('Name').fill('Rex Reviewer')
   await dialog.getByLabel('Email').fill('rex@example.com')
   await dialog.getByLabel('Role').click()
-  await page.getByTitle('Reviewer', { exact: true }).click()
+  // 只点下拉列表里的选项：选择框本身显示当前值时也带 title="Reviewer"，按 title 找会找到两个
+  await page.locator('.ant-select-item-option[title="Reviewer"]').click()
   await dialog.getByRole('button', { name: 'Create user' }).click()
   const temporary = (await page.getByLabel('Temporary password').innerText()).trim()
   expect(temporary.length).toBeGreaterThanOrEqual(8)
-  await page.getByRole('button', { name: 'Done' }).click()
+  // exact：侧栏里已完成的步骤叫 “Goal & Scope done”“Inventory done”，不加 exact 会一起匹配上
+  await page.getByRole('button', { name: 'Done', exact: true }).click()
   await expect(page.getByRole('cell', { name: 'rex@example.com' })).toBeVisible()
 
   // ---- 审核人（另一个浏览器，账号互不影响）：第一次登录必须先改临时密码 ----
