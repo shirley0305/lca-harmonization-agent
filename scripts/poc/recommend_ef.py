@@ -1,9 +1,9 @@
 """PoC 第一步：活动清单 → 每条活动的 EF 候选 Top-3（JSON）。
 
 运行：
-  uv run poc/recommend_ef.py --dry-run     # 只打印第一条要发给 LLM 的 prompt（不调用 LLM）
-  uv run poc/recommend_ef.py --limit 2     # 先跑 2 条试试
-  uv run poc/recommend_ef.py               # 跑全部，结果写到 outputs/ef_candidates.json
+  uv run scripts/poc/recommend_ef.py --dry-run     # 只打印第一条要发给 LLM 的 prompt（不调用 LLM）
+  uv run scripts/poc/recommend_ef.py --limit 2     # 先跑 2 条试试
+  uv run scripts/poc/recommend_ef.py               # 跑全部，结果写到 outputs/ef_candidates.json
 
 整体流程（后面 LangGraph 版会把每一步变成一个 node）：
   读活动清单 → 读候选因子库 → 每条活动：拼 prompt → 调 LLM → 用 Pydantic 校验 → 汇总输出
@@ -23,9 +23,10 @@ from dotenv import load_dotenv
 from openai import OpenAI
 from pydantic import BaseModel, Field, ValidationError
 
-ROOT = Path(__file__).resolve().parent.parent
-ACTIVITIES_CSV = ROOT / "data" / "synthetic_activities.csv"
-CANDIDATES_CSV = ROOT / "data" / "candidate_factors.csv"
+ROOT = Path(__file__).resolve().parents[2]
+HERE = Path(__file__).resolve().parent
+ACTIVITIES_CSV = HERE / "synthetic_activities.csv"
+CANDIDATES_CSV = HERE / "candidate_factors.csv"
 OUTPUT_JSON = ROOT / "outputs" / "ef_candidates.json"
 
 

@@ -114,6 +114,7 @@ backend/tests/        backend tests
 frontend/src/         React pages and components
 frontend/e2e/         Playwright browser tests
 scripts/              evaluation scripts (matching, retrieval experiment, model comparison, end-to-end check)
+scripts/poc/          the first prototype (Week 4), kept for its baseline results
 deploy/               production configuration and operations scripts
 loadtest/             Locust load test
 data/demo/            demonstration files (fictitious quantities)

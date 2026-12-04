@@ -114,6 +114,7 @@ backend/tests/        后端测试
 frontend/src/         React 页面和组件
 frontend/e2e/         Playwright 浏览器测试
 scripts/              评估脚本（匹配、检索实验、多模型对比、端到端核对）
+scripts/poc/          最初的原型（第 4 周），保留作为基线结果的来源
 deploy/               生产配置和运维脚本
 loadtest/             Locust 压测
 data/demo/            演示文件（数量虚构）
