@@ -1,0 +1,31 @@
+[
+  {
+    "label": "deepseek",
+    "base_url": "https://api.deepseek.com",
+    "model": "deepseek-flash",
+    "api_key_env": "LLM_API_KEY",
+    "price_input_per_million": 0.15,
+    "price_output_per_million": 0.6,
+    "currency": "USD",
+    "note": "off-peak price; peak (UTC 01-04, 06-10 Mon-Fri) is double"
+  },
+  {
+    "label": "qwen",
+    "base_url": "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
+    "model": "qwen3.8-flash",
+    "api_key_env": "QWEN_API_KEY",
+    "price_input_per_million": 0.15,
+    "price_output_per_million": 0.47,
+    "currency": "USD"
+  },
+  {
+    "label": "openai",
+    "base_url": "https://api.openai.com/v1",
+    "model": "gpt-6-luna",
+    "api_key_env": "OPENAI_API_KEY",
+    "price_input_per_million": 0.1,
+    "price_output_per_million": 0.5,
+    "currency": "USD",
+    "temperature": null
+  }
+]

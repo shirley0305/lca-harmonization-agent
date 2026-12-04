@@ -239,6 +239,8 @@ uv run scripts/evaluate_matching.py --memory-folds 5               # 纠错记�
 
 只用活动名时两种方法互补（只有 BM25 找到 27 条、只有向量找到 18 条，向量擅长“意思对、字面不同”，如 business travel → aircraft）；但 LLM 查询扩展已经把活动名改写成因子库的用词，补上了这部分，BM25 再配合同义词和 reference_product 最准。放宽上限多出的召回全部来自名额本身（对照组相同），向量没有额外贡献。所以系统保持 BM25 + LLM 查询扩展，不增加模型依赖（下载约 70 MB、Docker 镜像变大）。
 
+**多模型对比（12/2）**：`uv run scripts/compare_models.py`。同一套匹配流水线换不同的 LLM，比 Top-1 / Top-3、失败条数、每个请求的平均耗时和费用（输入 / 输出 token × 自己填的价格）。模型写在 `data/private/compare_models.json`（格式见 `scripts/compare_models.example.json`；key 只写 `.env` 里变量的名字）。回答按模型分开缓存：一个模型第一次跑才花钱；`--fresh <label>` 重新问一遍来量速度和费用。
+
 ### 审核页（Issue #9）
 
 网页第 3 步 **Review**，一张表（10/30 改版，不用逐条点开）：每行一条活动——活动名、阶段和数量、Agent 的第 1 个建议（因子、来源、地区、单位）、置信度、状态（Low confidence / To review / Accepted 等）；需要注意的排在最前；筛选 All / To review / Needs a look / Reviewed。需要注意的原因：请求失败没有建议、Agent 说没有合适因子、置信度低于 90%、因子的单位和活动不同又没有换算。90% 的依据：10/18 全量评估里置信度 ≥ 0.9 的第 1 名 83% 和专家一致，0.8–0.9 只有 47%；10/21 改进排序后分别是 95% 和 72%，0.9 以下仍明显更容易错，门槛不变。
