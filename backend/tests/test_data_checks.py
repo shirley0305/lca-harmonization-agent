@@ -2,7 +2,7 @@
 
 用现场生成的小 ISO 矩阵（结构照专家的表，数字虚构），里面故意放了几种真实文件里出现过的问题：
 - Waste (laptop)：输出 flow 在自己的 I/O 列上是 +1（应为 −1）——专家矩阵里有 11 行这样写反
-- Electricity (printer)：输入在 Operations 阶段是正数（应为负）——CBM C4 废水那种
+- Electricity (printer)：输入在 Operations 阶段是正数（应为负）——真实文件里见过（废水一行符号写反）
 - Electricity (scrubber)：用电却按小时计——专家文件里那条行错位
 - Laptop 在同一阶段出现两次；Mystery item 没有单位
 """
