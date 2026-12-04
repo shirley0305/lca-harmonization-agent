@@ -104,7 +104,7 @@ write("answers.csv", [dict(activity_id=k, expert_factor_ids=";".join(sorted(v)),
 write("activity_sources.csv", [dict(activity_id=k, source_files=";".join(sorted(v))) for k, v in sorted(sources.items())],
       ["activity_id", "source_files"])
 fmap = {f["factor_id"]: f for f in factors}
-# 与 poc/evaluate.py 实际发送的字段一致：活动名、单位、方向；候选因子的名称 / 单位 / 地区
+# 与 scripts/poc/evaluate.py 实际发送的字段一致：活动名、单位、方向；候选因子的名称 / 单位 / 地区
 cand = lambda f: f'{fmap[f]["name"]} | unit={fmap[f]["unit"]} | geo={fmap[f]["geography"]}'
 prev = [dict(activity=a["activity"], unit=a["unit"], direction=a["io"] or "n/a",
              example_candidates=" ;; ".join(cand(f) for f in sorted(answers.get(a["activity_id"], []))[:2]))

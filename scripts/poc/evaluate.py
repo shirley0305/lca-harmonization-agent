@@ -4,11 +4,11 @@
   活动名 ──①本地检索（BM25，不联网）──> 最多 40 个候选 ──②LLM 挑 Top-3──> 与专家答案对比
 
 运行（在 lca-harmonization-agent 文件夹里）：
-  uv run poc/evaluate.py --retrieval-only            # 只测第①步：专家答案有没有被检索进候选（不调用 LLM）
-  uv run poc/evaluate.py --subset sample --dry-run     # 打印第一条要发给 LLM 的内容（不调用 LLM）
-  uv run poc/evaluate.py --subset sample --expand-llm   # 样例合同的 31 个活动，跑一次（--expand-llm：先让 LLM 生成检索关键词）
-  uv run poc/evaluate.py --expand-llm --runs 3          # 全部 362 个活动，跑 3 次看波动
-  uv run poc/evaluate.py --expand-llm --retrieval-only   # 先让 LLM 生成检索关键词，看召回率能提高多少
+  uv run scripts/poc/evaluate.py --retrieval-only            # 只测第①步：专家答案有没有被检索进候选（不调用 LLM）
+  uv run scripts/poc/evaluate.py --subset sample --dry-run     # 打印第一条要发给 LLM 的内容（不调用 LLM）
+  uv run scripts/poc/evaluate.py --subset sample --expand-llm   # 样例合同的 31 个活动，跑一次（--expand-llm：先让 LLM 生成检索关键词）
+  uv run scripts/poc/evaluate.py --expand-llm --runs 3          # 全部 362 个活动，跑 3 次看波动
+  uv run scripts/poc/evaluate.py --expand-llm --retrieval-only   # 先让 LLM 生成检索关键词，看召回率能提高多少
 
 数据最小化：发给 LLM 的只有“活动名（已脱敏）+ 单位 + 输入/输出方向 + 候选因子名/单位/地区”。
 专家答案、数量、公司信息、因子数值都只在本地使用。
@@ -18,7 +18,7 @@ from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parents[2]
 DATA = ROOT / "data" / "private"
 OUT_DIR = ROOT / "outputs"
 

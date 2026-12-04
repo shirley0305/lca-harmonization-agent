@@ -16,11 +16,11 @@
 合成活动清单 + 小型候选因子库 → LLM（DeepSeek）→ 每条活动的 EF 候选 JSON。
 
 ```
-data/synthetic_activities.csv   合成活动清单（虚构数据，可以发给任何 LLM）
-data/candidate_factors.csv      25 个候选因子（只有名称/单位/地区，没有数值）
-poc/hello_llm.py                最小例子：确认 API key 能用
-poc/recommend_ef.py             PoC 第一步主脚本
-poc/evaluate.py                 PoC 第二步：真实数据评估（检索 + LLM 挑 Top-3）
+scripts/poc/synthetic_activities.csv   合成活动清单（虚构数据，可以发给任何 LLM）
+scripts/poc/candidate_factors.csv      25 个候选因子（只有名称/单位/地区，没有数值）
+scripts/poc/hello_llm.py                最小例子：确认 API key 能用
+scripts/poc/recommend_ef.py             PoC 第一步主脚本
+scripts/poc/evaluate.py                 PoC 第二步：真实数据评估（检索 + LLM 挑 Top-3）
 scripts/                        数据准备脚本（见下文“数据准备”）
 backend/                        Web 应用后端（FastAPI，见下文“后端”）
 frontend/                       Web 应用前端（React + TypeScript + Vite + Ant Design，见下文“前端”）
@@ -35,10 +35,10 @@ data/private/                   SIMTech 真实数据放这里（不进仓库）
 ```bash
 cp .env.example .env          # 然后编辑 .env，填入 API key
 uv sync                       # 按 pyproject.toml 建 .venv 并装依赖
-uv run poc/hello_llm.py       # 1. 测试 key
-uv run poc/recommend_ef.py --dry-run   # 2. 看看发给模型的 prompt
-uv run poc/recommend_ef.py --limit 2   # 3. 先跑 2 条
-uv run poc/recommend_ef.py             # 4. 跑全部
+uv run scripts/poc/hello_llm.py       # 1. 测试 key
+uv run scripts/poc/recommend_ef.py --dry-run   # 2. 看看发给模型的 prompt
+uv run scripts/poc/recommend_ef.py --limit 2   # 3. 先跑 2 条
+uv run scripts/poc/recommend_ef.py             # 4. 跑全部
 ```
 
 ## 后端（FastAPI，开发中）
@@ -715,10 +715,10 @@ docker run --rm -v "$PWD/loadtest/results:/zap/wrk:rw" -t ghcr.io/zaproxy/zaprox
 干净数据集（`data/private/`，由 `scripts/build_clean_dataset.py` 从导师 Matrix 生成，不进 Git）→ 本地 BM25 检索候选因子 → LLM 挑 Top-3 → 与专家答案对比。
 
 ```bash
-uv run poc/evaluate.py --retrieval-only                  # 只测检索召回率（不调用 LLM）
-uv run poc/evaluate.py --expand-llm --retrieval-only     # 加 LLM 查询扩展后的召回率
-uv run poc/evaluate.py --subset sample --expand-llm      # 样例合同的 31 个活动
-uv run poc/evaluate.py --expand-llm --runs 3             # 全部 362 个活动，跑 3 次看波动
+uv run scripts/poc/evaluate.py --retrieval-only                  # 只测检索召回率（不调用 LLM）
+uv run scripts/poc/evaluate.py --expand-llm --retrieval-only     # 加 LLM 查询扩展后的召回率
+uv run scripts/poc/evaluate.py --subset sample --expand-llm      # 样例合同的 31 个活动
+uv run scripts/poc/evaluate.py --expand-llm --runs 3             # 全部 362 个活动，跑 3 次看波动
 ```
 
 评估参数：

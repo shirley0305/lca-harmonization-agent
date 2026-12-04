@@ -1,6 +1,6 @@
 """最小例子：确认 API key 能用、看看调用 LLM 到底是什么。
 
-运行：uv run poc/hello_llm.py
+运行：uv run scripts/poc/hello_llm.py
 
 核心思想：调 LLM = 发一个 HTTP 请求。
   请求里放 messages（对话记录），响应里拿回模型写的文字。
