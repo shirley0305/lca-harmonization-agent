@@ -8,6 +8,9 @@ export default defineConfig({
   timeout: 120_000,
   expect: { timeout: 20_000 },
   fullyParallel: false, // 一个测试走完整个流程，共用一个后端
+  // 所有测试共用同一个后端和数据库 → 必须一个接一个地跑。
+  // 不写的话 GitHub 的机器（4 核）会开 2 个 worker，两个文件同时往同一个库里写，互相干扰
+  workers: 1,
   retries: process.env.CI ? 1 : 0,
   reporter: process.env.CI ? [['list'], ['html', { open: 'never' }]] : 'list',
   use: {
