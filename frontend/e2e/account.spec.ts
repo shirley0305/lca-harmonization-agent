@@ -110,7 +110,8 @@ test('an admin adds a reviewer, who can read but not change study data', async (
   await expect(account).toContainText('Reviewer')
 
   // 能看，不能改：新建项目的按钮是灰的；后端也拒绝；菜单里没有 Manage users
-  await rex.getByText('Choose a study').click()
+  // 按钮名不随状态变：已经有研究时这里显示研究名，没有才显示 “Choose a study”
+  await rex.getByRole('button', { name: 'Switch study' }).click()
   await expect(rex.getByRole('button', { name: '+ New' }).first()).toBeDisabled()
   const refused = await rex.request.post('/api/v1/projects', { data: { name: 'Not allowed' } })
   expect(refused.status()).toBe(403)
