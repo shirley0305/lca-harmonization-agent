@@ -1,779 +1,124 @@
-# lca-harmonization-agent
+# CRADLE
 
-**CRADLE** — **C**omprehensive **R**easoning **A**gent for **D**ata-driven **L**ife-cycle **E**valuation
-（系统名取自 LCA 的 cradle-to-grave；之前叫 AI-Assisted LCA Platform）
-（NUS-ISS GDipSA Industrial Attachment @ A*STAR SIMTech, 2026-09 → 2027-01）
+**English** | [中文](README.zh-CN.md)
 
-一个独立的 Web 平台，按 ISO 14040/44 完整做生命周期评估（LCA）的四步：
-① Goal & Scope（研究目的、功能单位、系统边界）→ ② LCI（把不同来源、不同格式的活动数据整合成统一清单）→
-③ LCIA（多个影响指标）→ ④ Interpretation（热点、贡献、完整性）。
-突出特点是**排放因子匹配 Agent**：为每条活动推荐排放因子（Top-3 + 理由 + 置信度），研究员审核后计算结果并导出。
+**C**omprehensive **R**easoning **A**gent for **D**ata-driven **L**ife-cycle **E**valuation: an AI-assisted platform for life cycle assessment (LCA). It takes activity data from different companies and file layouts, harmonises it into one standard inventory, uses an LLM agent to recommend emission factors, and calculates and explains environmental impacts. A researcher reviews every recommendation.
 
-## PoC 第一步：合成数据（Week 4，已完成）
+Built alone during my NUS-ISS industrial attachment at A\*STAR SIMTech (September 2026 – January 2027).
 
-合成活动清单 + 小型候选因子库 → LLM（DeepSeek）→ 每条活动的 EF 候选 JSON。
+## The problem
 
-```
-data/synthetic_activities.csv   合成活动清单（虚构数据，可以发给任何 LLM）
-data/candidate_factors.csv      25 个候选因子（只有名称/单位/地区，没有数值）
-poc/hello_llm.py                最小例子：确认 API key 能用
-poc/recommend_ef.py             PoC 第一步主脚本
-poc/evaluate.py                 PoC 第二步：真实数据评估（检索 + LLM 挑 Top-3）
-scripts/                        数据准备脚本（见下文“数据准备”）
-backend/                        Web 应用后端（FastAPI，见下文“后端”）
-frontend/                       Web 应用前端（React + TypeScript + Vite + Ant Design，见下文“前端”）
-outputs/                        运行结果（不进仓库）
-data/private/                   SIMTech 真实数据放这里（不进仓库）
+In a carbon footprint study, researchers receive activity data such as "electricity, 12,000 kWh" or "detergent bottles, 300 pcs", and for each activity they must find a suitable emission factor in a library of about 25,000 factors. This takes a lot of expert time:
+
+- **Keyword rules are not enough.** For "recruitment ads in a newspaper", the expert picked a printed-paper factor; for "detergent bottle", the factor for the plastic it is made of.
+- **Every company's data looks different.** Workbook layouts, column headers and units all vary, so the data has to be harmonised before anything can be calculated.
+
+## How it works
+
+CRADLE follows the four steps of ISO 14040/44:
+
+```mermaid
+flowchart LR
+    A[① Goal & Scope<br/>functional unit, system boundary,<br/>impact categories] --> B[② Inventory<br/>3 Excel layouts + Word report tables<br/>→ one standard inventory]
+    B --> C[③ Impact assessment<br/>agent recommends factors,<br/>researcher reviews,<br/>multi-indicator calculation]
+    C --> D[④ Interpretation<br/>hotspots, sensitivity,<br/>uncertainty, GHG scopes]
 ```
 
-## 本地运行（macOS）
+**Emission factor matching agent** (LangGraph):
 
-需要：Python 3.12（由 uv 管理）
-
-```bash
-cp .env.example .env          # 然后编辑 .env，填入 API key
-uv sync                       # 按 pyproject.toml 建 .venv 并装依赖
-uv run poc/hello_llm.py       # 1. 测试 key
-uv run poc/recommend_ef.py --dry-run   # 2. 看看发给模型的 prompt
-uv run poc/recommend_ef.py --limit 2   # 3. 先跑 2 条
-uv run poc/recommend_ef.py             # 4. 跑全部
+```mermaid
+flowchart LR
+    A[Activity<br/>name, unit, direction] --> B[LLM rewrites the query<br/>into library terms]
+    B --> C[BM25 retrieval<br/>candidate factors]
+    C --> D[LLM ranks top 3<br/>with reasons and confidence]
+    D --> E[Code validation<br/>only real factor IDs]
+    E --> F[Researcher reviews<br/>accept / change / no suitable factor]
+    F -. corrections .-> G[(Correction memory)]
+    G -.-> D
 ```
 
-## 后端（FastAPI，开发中）
+Design principles:
 
-系统是一个 Web 应用（在电脑浏览器里使用）：后端 FastAPI 提供 REST API，前端 React 页面调用它。
+- **The LLM chooses, code calculates.** Unit conversion and every impact number come from deterministic code, never from the LLM.
+- **Human in the loop.** The agent preselects; the researcher confirms. Every decision is recorded in an audit log.
+- **Data minimisation.** Only de-identified activity names, units and candidate factor names are sent to the LLM.
 
-```
-backend/app/main.py             后端入口：健康检查接口，并挂上 app/api/ 下的各组接口
-backend/app/api/files.py        上传文件预览接口（见下文“上传文件预览”）
-backend/app/file_preview.py     读 Excel / CSV / Word 报告的前 50 行（不依赖网络和数据库，测试直接调用）
-backend/app/matrix_extract.py   从活动文件抽取活动、阶段链和参考流（技术矩阵 / 活动清单 / 计算表三种版式，见下文“活动文件抽取”）
-backend/app/report_extract.py   从 LCA 报告（Word）的清单表抽取活动和过程链（S3，见下文“LCA 报告”）
-backend/app/units.py            单位标准化：统一成因子库的写法，只换算量级（见下文“单位标准化”）
-backend/app/inventory_import.py 把抽取结果存进 datapoint：活动、过程、过程链（见下文“Matrix 导入到 datapoint”）
-backend/app/api/inventory.py    导入 Matrix、读活动清单的接口
-backend/app/api/process_map.py  Process Map 接口（见下文“Process Map”）
-backend/app/lcia.py             LCIA 计算：数量 × 单位换算 × 因子值，÷ 参考流数量（见下文“结果计算”）
-backend/app/api/results.py      结果接口：各指标总量、覆盖率、按阶段 / 过程分组
-backend/app/interpretation.py   结果解读：热点（阶段 × 类别）、贡献最大的 flow、完整性（见下文“结果解读”）
-backend/app/api/interpretation.py 解读接口
-backend/app/export.py           导出标准数据集：Excel + 同内容 JSON（见下文“导出”）
-backend/app/api/export.py       导出接口
-backend/app/db.py               数据库连接（默认 SQLite 文件 data/app.db，不进 Git）
-backend/app/models.py           数据库表（目前 20 张：ER 图的 18 张 + #7 加的 process、process_link）
-backend/app/api/projects.py     项目和 datapoint 接口（新建、列出）
-backend/app/api/goal_scope.py   ① Goal & Scope 接口（见下文“Goal & Scope”）
-backend/app/api/errors.py       统一错误格式 {code, message}
-backend/app/auth.py             登录（NFR-09）：密码哈希、登录 cookie、当前用户、角色检查（见下文“登录和用户”）
-backend/app/api/auth.py         登录、注册、忘记密码、退出、我是谁、改密码接口
-backend/app/mail.py             发重置密码邮件（没配 SMTP 时把链接打印在后端终端）
-backend/app/api/users.py        用户管理接口（只有管理员）
-backend/app/users.py            命令行：建第一个管理员、重置密码
-backend/app/factor_import.py    导入因子库（见下文“导入因子库”）
-backend/migrations/             数据库迁移脚本（Alembic）
-backend/tests/                  后端测试（pytest）
-```
+## Results
 
-```bash
-uv sync                                                    # 装依赖（含 fastapi、uvicorn、pytest）
-uv run pytest -v                                           # 跑全部后端测试
-uv run ruff check backend                                  # 代码规范检查（lint）
-uv run ruff format backend                                 # 自动整理代码格式
-uv run uvicorn app.main:app --reload --app-dir backend     # 启动后端（改代码自动重启）
-```
+Measured on 362 real activities from 26 expert LCA workbooks in three service sectors:
 
-第一次用（或刚从没有登录功能的版本升级）时，先更新数据库、建第一个管理员（会问姓名、邮箱、密码；密码不合格会说明原因并让你重输）。其他人可以在登录页自己注册：
-
-```bash
-uv run alembic upgrade head
-uv run python backend/app/users.py create-admin
-```
-
-启动后在浏览器打开：
-- http://127.0.0.1:8000/api/v1/health → `{"status":"ok"}`
-- http://127.0.0.1:8000/docs → 自动生成的 API 文档，可以直接在网页上调用接口
-
-按 `Ctrl + C` 停止。
-
-### 项目、datapoint 与 Goal & Scope（M0）
-
-- `GET/POST /api/v1/projects`、`GET/POST /api/v1/projects/{id}/datapoints`：新建和列出项目、datapoint（一个 datapoint = 一份 LCA，如一个合同）
-- `GET /api/v1/impact-categories`：因子库能报告的影响指标
-- `GET/PUT /api/v1/datapoints/{id}/goal-scope`：读取 / 保存研究定义——目的、功能单位、参考流（数量 > 0 + 单位）、系统边界（有顺序的生命周期阶段）、截断规则、时间、地域、影响指标。功能单位、参考流、至少 1 个指标必填（缺了后面算不出每功能单位的结果）。阶段可以先空着：第 ② 步导入 Matrix 时自动采用文件里的阶段，之后回来可以改；填了的阶段名不能重复。导入过带 Conversion 列的 Matrix 时，返回 `file_reference`（文件里 1 单位最终服务 = 多少功能单位），页面在参考流数量下提示并可一键填入。可选 `allocations`（每个阶段的分摊 `{stage, amount, total, basis}`，返回时带 `share`），见下文“结果计算”里的分摊
-- 所有错误（包括请求格式错误）都返回 `{"code": ..., "message": ...}`
-
-### 上传文件预览（Issue #6）
-
-`POST /api/v1/files/preview`：上传一个 `.xlsx`、`.csv` 或 `.docx`（multipart 表单，字段名 `file`；可选查询参数 `sheet` 选工作表），返回所有工作表名和前 50 行、前 60 列的**原样**内容（每行带原文件行号；公式取 Excel 保存时的计算值）。不猜表头、不保存文件——找表头和列含义是 Issue #7。
-
-- 上限 50 MB（超过返回 413）；格式不支持、文件损坏、工作表不存在返回 422
-- Word 报告（S3）：每张表当一张“工作表”，叫 Table 1、Table 2…；默认先显示第一张清单表；没有表格返回 422 `no_tables`
-- 错误统一为 `{"code": ..., "message": ...}`，如 `unsupported_file_type`、`unreadable_file`、`sheet_not_found`、`file_too_large`
-- 需要 `python-multipart`（解析文件上传请求，已在依赖里）
-
-### 活动文件抽取（Issue #7、#10：三种版式 + 列映射）
-
-`app/matrix_extract.py` 的 `extract_matrix(文件内容)`：自动找名字以 “ISO” 结尾的工作表和表头行（第 1 列 “Matrix …”、第 2 列 “Unit”），读出：
-- **阶段**：“Primary Processes” 下、Conversion 之前的列（Conversion 是换算到功能单位用的，不算阶段）
-- **活动**：每个 (flow, 阶段) 的非零值一条；输入在矩阵里是负数，抽出来取正数，并保留原始值和 Excel 行号
-- **阶段链**：中间流在一个阶段 +1、下一个阶段 −1 → 阶段 → 阶段（Process Map 用）
-- **参考流**：FU 列为 1 的 flow，以及它在 Conversion 列的换算系数
-- 跳过全零行、“Spare” 占位行和 “Scaling Factor” 以下的内容；符号和类型不一致（输入是正数等）时给出警告，不静默改掉
-
-**第二种版式：活动清单**（专业服务的 Matrix，工作表名如 “XX C1 (ISO)”）：表头一行有 “Life Cycle Stage”“Activity Data”，一行 = 一条活动（数量是 Amount 列）。阶段和过程只写在每组第一行（合并单元格），往下沿用；过程名取 Process 列；没有中间流和 FU 行，所以没有阶段链，也没有输入 / 输出列；按表头文字找列，“Emission Factor Name” 是专家答案，不读；读到 “Further Analysis” 停止。从 Further Analysis 汇总表里只读分摊用的两个数——“Total man-days/year”（全公司一年的人日）和 “Total man-days/contract”（这份合同的人日），以及和 “Total emissions/year” 同一行的阶段名（全公司的阶段）；合同人日同时作为参考流（1 份合同 = 多少个人日），Goal & Scope 页据此提示。专家在汇总表里的排放算式不读（见下文“分摊”）。
-
-**第三种版式：问卷式计算表**（Issue #10，如清洁服务的 “Cleaning - Calculation.xlsx”，一个合同一张表）：表头一行有 “Life Cycle Stage”“Activity Data” 和 **“Quantity (for input into LCA Platform)”**（靠这一列和活动清单区分）。每个活动占一“块”：写着活动名的那一行开始，下面几行是换算系数（带来源和假设），算好的 flow 数量在 “Quantity (for input into LCA Platform)” 列、单位在 “Ref Unit to match EF” 列。
-- 只读表里已经算好的数量，不从问卷答案重新推算（MVP 决定；推算放 Should）
-- 一个块里有几个数量：有 “Total …” 行取最后一个 Total（前面是零件）；只有一个就取它；几个又没有 Total → 每个各算一条 flow，名字 = 活动名 + 那一行的说明（如员工通勤按出行方式分成多条）；数量为 0 的跳过
-- 阶段名在 “Life Cycle Stage” 右边一列（那一列放编号 1、2…，里面出现文字给警告、不当阶段）；过程取 Process 列，一个阶段里可以有几个过程
-- 中间流在上一阶段末尾、下一阶段开头各出现一次 → 一条链，连的是这两行所在的**过程**；只出现一次、又不在最后一个阶段时给警告
-- 名字以括号开头的（如 “(leave this here first) …”，专家的草稿备注）照样读，但给警告；表头上方的公司信息、“EF selected”（专家答案）都不读；没有参考流，研究员在 Goal & Scope 里填
-- 用 14 份清洁合同的计算表和同合同的专家 Matrix 核对：约 94% 的 flow 数量完全一致；其余主要是专家在 Matrix 里把几样零碎物品（拖把、扫帚、刷子）合并成了一条，或删掉了草稿行
-
-三种版式由表头自动判断，结果格式相同（`layout` 字段区分）；Word 报告（见下面 S3）也输出同样的格式。只“读出来”，不碰数据库。
-
-**其他任何表：表头识别 + 列映射**（#7 ①，FR-03，`app/column_mapping.py`）：不是上面三种版式的 Excel / CSV（别的公司交来的表，列名各不相同）。
-- `POST /api/v1/files/columns?sheet=&header_row=`（不保存）：专家版式能自动识别时只返回 `layout`；否则返回猜的表头行和每一列的含义（活动名 / 数量 / 单位 / 阶段 / 过程 / 输入输出 / 忽略）、把握程度、`needs_review`
-- 找表头行：前 30 行里能对上同义词的格子最多的那一行（Qty、Amount → 数量；UoM → 单位；Phase → 阶段；Item description → 活动名…）
-- 猜列：同义词规则 → 看内容（全是 input / output 的列就是方向列；叫“数量”却大多不是数字 → 要看一眼；没有数量列时把一列大多是数字的标为候选）→ 规则认不出的列问 LLM，**只发列标题**，不发数据；没配置 LLM 也能用（认不出的留给研究员）；同一个含义只给一列
-- 页面：认不出版式时，预览下面出现 **Confirm the columns**：可改表头行（改了按新行重新猜）、每列一个下拉框、拿不准的标 Check（橙色）、AI 猜的标 AI；活动名和数量都选了、没有重复才能导入
-- 导入：`POST /datapoints/{id}/files` 带表单字段 `mapping`（`{"header_row": 3, "columns": {"0": "name", …}}`）→ 一行一条活动；阶段、过程往下沿用（合并单元格）；“Total …” 行跳过；数量为 0 跳过；映射存进 `source_file.profile.columns`（可追溯）；`.xlsx` 和 `.csv` 都行。CSV 不带映射 → 422 `needs_mapping`
-- 用演示数据派生的 5 套表头变体测试（不同说法、打乱列顺序、上面加标题行）：每一列要么对应正确，要么标为要看一眼（FR-03 验收）
-
-**LCA 报告（Word .docx，S3，FR-20）**（`app/report_extract.py`）：报告里的清单不在一张大表里，而是每个过程一张小表，散在正文中间。
-- 清单表 = 第一行是 `Process | <过程名> | Quantity | Unit…` 的表；其他表（结果、热点、因子对应、水平衡）不读。过程名叫 Overall / Total / Summary 的是汇总表，不读（否则重复计算），给提示
-- 阶段 = 表前面最近的大标题（Heading 1），取最后一个破折号后面的部分（“LCA of … – Mechanical Process” → Mechanical Process）；过程 = 表头第二格；方向（Inputs / Outputs）只写在每组第一行，往下沿用
-- 中间流：某过程的产出和另一个过程的投入同名（去掉括号说明、不分大小写、同一阶段）→ 一条链，两边都不算活动；名字不同但这张表的第一个投入和上一张表某个产出的数量、单位相同 → 也连成链，给提示让研究员核对
-- 数量照报告的写法读：“1294-1400” 取中间值、“<3000” 取上限（都给提示）；“6000 (recycled water)” 取 6000，括号说明并进活动名（再生水和自来水要配不同的因子）；“15,560” 去掉千分位；N/A、~0、close to 0、0、不是数字的说明跳过并写明原因
-- 报告没有参考流（功能单位写在正文里），研究员在 Goal & Scope 里填；数量照报告原样（常是“每天”）
-- 导入：`POST /datapoints/{id}/files` 上传 `.docx` → 读报告里所有清单表（`layout` = `report_tables`，`sheet` 写读了哪些表，如 “Tables 2–8, 17–23”；`source_file.kind` = report）；`/files/columns` 对报告直接返回这个版式。报告里一张清单表都没有时，选着的那张表可以按列映射导入（同 Excel）
-- 用 `defusedxml` 解析：上传的文件不可信，拒绝“XML 炸弹”和外部实体（bandit B314）；装了它 openpyxl 读 Excel 时也会自动用
-- 用导师参与的 CSIRO–A*STAR WP3 报告（锂电池回收，40 张表）核对：读出 14 张清单表（机械工艺 7 张、化学工艺 7 张）、2 个阶段、39 条活动、12 条中间流链，Overall 汇总表跳过；真实报告不进仓库，测试用代码生成的虚构小报告
-
-**选哪张工作表**：导入时前端把预览里选着的工作表一起发过去（`?sheet=`）。它是活动表就读它；不是（如 EF 表）就照常自动找：先找名字以 “ISO” 结尾的表，没有就找计算表；文件里有几张计算表又没选时返回 422 `choose_sheet`，提示研究员在下拉框里选一张。
-
-### Matrix 导入到 datapoint（Issue #7，第二部分）
-
-`POST /api/v1/datapoints/{id}/files?sheet=`（上传 .xlsx，`sheet` 可选）：抽取 → 存进这个 datapoint（`app/inventory_import.py`），一次导入要么全部成功、要么全部撤销。
-- 存一条 `source_file`（记下工作表、表头行、参考流），每个活动一行 `activity`（带 Excel 行号，可追溯）
-- **阶段**：datapoint 的 Goal & Scope 还没填阶段 → 直接采用文件里的阶段；已经填了 → 按名字对应（不分大小写），对应不上的活动照样存，阶段留空，并给出警告（不改研究员定的系统边界）
-- **过程与过程链**：ISO 表里一个阶段 = 一个 `process`；活动清单和计算表用文件的 Process 列；中间流存成 `process_link`（Process Map 用它画阶段之间的链）。计算表的 `source_file.kind` 记为 questionnaire
-- 在 Goal & Scope 里改阶段：名字没变的阶段保留原来的 id；删掉的阶段，挂在上面的活动先解开（阶段留空）再删除
-- 同一个 datapoint 再次导入**同名文件** = 替换上一次的导入（旧的活动和过程链删掉、按新文件重存，返回 `replaced: true`）；上一次的活动已经审核过时拒绝替换（409 `import_has_reviews`），换个文件名上传即可
-
-`GET /api/v1/datapoints/{id}/activities`：读活动清单。前端第 2 步 **Inventory**：页头 **Import file**（或 Data 卡片的 **Files**）打开文件视图，预览后点 “Import activities” 导入；**Activities** 卡片显示活动表（Type / Activity / Stage / Category / Amount / Unit / Factor；阶段对应不上、单位认不出、没分类的用琥珀色小字标出），可以搜索、按阶段筛选、只看 **Needs attention**（没分类、没匹配、单位认不出、阶段对不上）。页面顶部三张小卡片 Data → Classify → Match factors，每张显示状态和按钮（悬停看上次运行）。
-
-`GET /api/v1/datapoints/{id}/files`：导入过哪些文件（每个带活动条数）；`DELETE /api/v1/datapoints/{id}/files/{file_id}`：整次删除一次导入（导错文件时用）——这个文件的活动、过程链和没人用的过程一起删，Goal & Scope 的阶段不动；已审核过的拒绝（409 `import_has_reviews`）。Inventory 页文件视图的 “Imported files” 表里每个文件有 Delete 按钮（先确认再删）。
-
-### Process Map（M8，只读）
-
-`GET /api/v1/datapoints/{id}/process-map`：阶段、过程（按阶段顺序）、流（活动，带标准化后的数量和单位、因子匹配状态）、过程链。前端 Inventory 页 Activities 卡片右上角切到 **Process map**，样式照 ADVISE 的 process map：输入（IN，绿色胶囊）→ 过程（PROCESS，按阶段着色）→ 输出（OUT，蓝色胶囊），中间流（INT，橙色胶囊 + 橙色虚线）把各阶段的过程串成一条链，数量写在线上；活动清单版式没有输入 / 输出，标为 FLOW、放在输入一侧。
-- 布局按列排（`frontend/src/processMapLayout.ts` 的纯函数）：每段固定为“输入 | 过程 | 输出 | 中间流”，每列以同一条水平中线居中，主干线穿过的列在中线留出通道——规则固定、每次画得一样、可测试
-- 中间流的线会“流动”：虚线往前走，再加一个沿线移动的小圆点（系统开了“减少动态效果”时不显示圆点）
-- **点图例里的阶段（或点一个过程）**：这个阶段的过程和相连的流高亮，其余变暗，镜头平滑移到这个阶段；再点一次或点空白处取消
-- 搜索（不匹配的变淡）、鼠标指向节点时高亮它和相连的节点、浮动的阶段图例和统计、全屏、**导出 PNG**（`html-to-image`，按全部节点的范围出图）、回到起始视图、缩放；打开时对准第一个过程
-- **流的因子状态**（#18）：平时流按类型上色（输入绿、输出蓝，同 ADVISE）；图例里 “Colour flows by” 有 **Type / Status** 两个等宽选项，两种都在下面列出颜色的含义和条数：Type = 输入 / 输出 / 中间流；Status = 绿 已审核、橙 待审、灰 没有合适因子、灰色虚线 还没匹配；中间流不需要因子，变淡。悬停文字里也写着状态
-- 用 React Flow（`@xyflow/react`）画；只读，编辑仍在活动清单里做。ADVISE 里一个阶段可以有几个过程（研究员手工加的，Matrix 文件里没有）；本系统从 ISO 矩阵生成时一个阶段一个过程，计算表按它的 Process 列可以有几个
-
-### 单位标准化（Issue #7）
-
-`app/units.py` 的 `standardize(数量, 单位)`：导入时每条活动都做，结果存在 `std_quantity` / `std_unit`，原数量和原单位不动。
-- 标准写法 = 因子库（ecoinvent / SEFR / 文献）里的写法：kwh → kWh、pax-km → person*km、piece → unit、h → hour
-- 只换算量级：Wh → kWh（× 0.001）、g → kg、MWh → kWh；不跨量纲（kWh 不转 MJ），那要看匹配到的因子用什么单位（#8）
-- 金额（USD、SGD）和次数（scan）也是合法单位：文献里有按金额、按次数的因子
-- 认不出的单位不猜：标准单位留空，导入摘要给警告，活动清单标橙色
-- 用 24 个专家 Matrix 的 1,530 条活动核对：19 种写法全部认出；计算表另有 metric ton-km、pieces of mask / gloves 也已收录，其余按物品计数的写法（Year、Can、Bottles、Set…）不猜，留给研究员
-
-类别分类在 #7 后续步骤做。
-
-### Agent：活动分类（Issue #7，LangGraph）
-
-`backend/app/agent/`：给每条活动选 Tier 1 类别（Materials and equipment / Electricity / Waste / Transport）和范围（Office / Service related / Employee Commute），照专家 Matrix 的 Hotspot categories sheet；活动清单版式缺输入 / 输出时一起判断。
-
-- 流水线（`graph.py`）：prepare（读活动、脱敏、同名同单位同阶段合并）→ classify（LLM，每次 30 条）→ validate（代码检查：值在清单里、id 对得上）→ 不合法的重试一次 → save（写 `activity.category`；分不出来的留空并加 `quality_flag`）
-- `llm.py`：调用 LLM 的薄客户端（读 `.env` 的 LLM_BASE_URL / LLM_API_KEY / LLM_MODEL）和测试用的 `FakeLLM`；测试不联网
-- `scrub.py`：发给 LLM 前把 `data/private/company_names.txt` 里的公司名换成 `[company]`
-
-在网页上运行：Inventory 页顶部 Classify 卡片点 **Run**（跑过之后是 **Run again**）。后端 `POST /api/v1/datapoints/{id}/runs`（`{"kind": "classify"}`）建一条 `agent_run` 立刻返回 202，流水线在后台跑（`app/agent/runner.py`，自己开数据库会话）；前端每秒 `GET /api/v1/runs/{id}` 显示进度，跑完刷新清单。同一个 datapoint 同时只能有一次运行（409 `run_in_progress`）；没配置 LLM 返回 503 `llm_not_configured`；出错的运行标为 failed 并记下原因，已写的分类全部撤销；服务器重启时没跑完的运行标为 failed。活动清单的 Category 列可以手动改（`GET /api/v1/categories`、`PATCH /api/v1/activities/{id}`），改了就去掉“分不出来”的标记。
-
-评估（答案 = 专家标的类别，只在本机）：
-```bash
-uv run scripts/build_category_answers.py <Matrix 文件夹> data/private/category_answers.csv
-uv run scripts/evaluate_classification.py --dry-run     # 不调用 LLM，只检查流程
-uv run scripts/evaluate_classification.py --limit 40    # 先试 40 条
-uv run scripts/evaluate_classification.py               # 全部；逐条结果在 outputs/classification_eval.csv
-```
-
-### Agent：排放因子匹配（Issue #8，LangGraph）
-
-`backend/app/agent/` 里 PoC 第二步的正式版：为每条活动从因子库推荐 Top-3 因子（附理由和置信度），研究员审核。
-
-- `retrieve.py`：BM25 检索（搬自 PoC）。候选从数据库读、遵守因子库的来源开关；ecoinvent 同名只留一个地区代表（SG > RoW > GLO）；每条最多 40 个候选：原活动名 8 + 12 条，每个 LLM 关键词再补 4 + 8 条（去掉 "per kg" 这类泛泛之词）。本地因子按“名称 + reference_product”检索（文献因子的名称常是论文标题）；清洁化学品指向 "cleaning consumables"
-- `match.py`：两次 LLM 判断的 prompt 和检查——查询扩展（每次 20 条，每条最多 6 个关键词：活动本身、按重量计的物品的主要材料、没有专门数据集的设备的代用产品、货运车型）；排序（候选编成 C01…，只能回这些编号，编造的一律丢掉；每个候选附来源，文献 / SEFR 因子再附 about = 它代表什么产品；prompt 写明新加坡的通行做法：用电用新加坡电网因子、一般废弃物按新加坡焚烧（回收的、车辆和电池除外）、通用产品优先用通用数据集而不是某个品牌型号的研究、清洁化学品用 cleaning consumables、没写车型的货运按轻型商用车、包车按 coach；可以选相近的代用品并注明；连代用品都没有时如实说明）
-- `match_graph.py`：prepare → recall（纠错记忆，见下面 S2）→ expand → retrieve → rank（同时发 4 个请求）→ validate →（不合法的重试一次）→ prefer → save。结果存 `ef_mapping`（预填第 1 名，状态 suggested）和 `mapping_suggestion`（Top-3，每次运行都保留）；请求失败的加 `no_suggestion` 标记，重新运行会再试；**已审核过的活动不动**
-
-在网页上运行：Inventory 页顶部 Match factors 卡片点 **Run**（和分类共用同一套后台运行和进度条：`POST /api/v1/datapoints/{id}/runs`，`{"kind": "match"}`；`GET .../runs/latest?kind=match`）。结果用 `GET /api/v1/datapoints/{id}/mappings` 读（每条活动的预填因子、最近一次运行的 Top-3 和理由、是否“没有合适因子 / 没给出建议”），活动表的 **Factor** 列显示 Matched / No suitable factor / No suggestion，悬停看 Agent 选的因子、Top-3 和理由。逐条确认 / 改选在审核页（#9）。跑过之后如果还有没结果的活动（请求失败的、后来新导入的），卡片上会出现 “Match N without suggestions” / “Classify N unclassified”：只处理这些（`{"scope": "missing"}`），已有结果的不动、不再花 token；“Run again” 是全部重跑。
-
-评估（答案 = 专家在 Matrix 里选的因子，只在本机；在内存数据库里跑，不改动 `data/app.db`；LLM 回答缓存在 `outputs/match_llm_cache.json`）；只缓存能用的回答——编造候选编号等不合格的回答不缓存，流水线重试时真的再问一次；`--fresh` 不读旧回答，新回答合并进缓存文件、不删别的回答）：
-```bash
-uv run scripts/evaluate_matching.py --retrieval-only               # 只测 BM25 召回率（不调用 LLM）
-uv run scripts/evaluate_matching.py --retrieval-only --expand      # 带系统的 LLM 查询扩展的召回率（只调扩展，有缓存就不调）
-uv run scripts/evaluate_matching.py --subset sample --show-misses  # 样例合同 31 条
-uv run scripts/evaluate_matching.py                                # 全部 362 条；逐条结果在 outputs/matching_eval.csv
-uv run scripts/evaluate_matching.py --memory-folds 5               # 纠错记忆（S2）的效果：5 折模拟，逐条在 outputs/matching_eval_memory.csv
-```
-只报严格命中率（ecoinvent 按名称、SEFR / 文献按同义组）；请求失败的不算答错（单独计数，超过 5% 会警告）。
-
-结果（全部 362 条，DeepSeek）：10/18 检索召回 72%、Top-1 52%、Top-3 65% → 10/19 改进检索后召回 90%、Top-1 54%、Top-3 76% → 10/21 改进排序后召回 90%、**Top-1 65%、Top-3 78%**。
-同样的设置重跑一次，Top-1 会上下浮动约 2–3 个百分点（专家自己在不同合同里选法不一致的条目，LLM 每次可能选不同的一个）。
-注意：查询扩展和排序 prompt 里的例子与“新加坡做法”是从这批 Matrix 的专家选择里总结的，在同一批数据上测会偏乐观；要用新的专家文件再验证。
-
-**向量 / 混合检索实验（12/2，结论：不接进系统）**：`uv run --with fastembed scripts/evaluate_retrieval_dense.py`（模型 BAAI/bge-small-en-v1.5，同样的候选名额，判分同上）。
-
-| 设置 | 召回（362 条） |
+| What | Result |
 |---|---|
-| 只用活动名：BM25 / 向量 / 混合（RRF） | 66.9% / 64.4% / 68.8% |
-| 加 LLM 查询扩展：BM25（= 系统）/ 向量 / 混合 | **89.5%** / 76.8% / 81.2% |
-| 活动名用混合、关键词用 BM25 | 87.6% |
-| 系统 + 补向量结果，上限 50 / 不补向量、上限 50（对照） | 91.2% / 91.2% |
+| Factor matching, Top-1 / Top-3 (same factor as the expert) | **65% / 78%** (first prototype: 55% / 65%) |
+| Retrieval recall (expert's factor among the candidates) | **90%** (first prototype: 76%) |
+| Recommendations with confidence ≥ 0.9 | **95%** correct |
+| Correction memory (5-fold simulation), Top-1 | 66% → **75%** |
+| Activity classification, agreement with the expert | **95%** of 353 activities |
+| Platform totals vs the expert's own results | **19 of 20** within 1% (the other one is an error in the source workbook) |
 
-只用活动名时两种方法互补（只有 BM25 找到 27 条、只有向量找到 18 条，向量擅长“意思对、字面不同”，如 business travel → aircraft）；但 LLM 查询扩展已经把活动名改写成因子库的用词，补上了这部分，BM25 再配合同义词和 reference_product 最准。放宽上限多出的召回全部来自名额本身（对照组相同），向量没有额外贡献。所以系统保持 BM25 + LLM 查询扩展，不增加模型依赖（下载约 70 MB、Docker 镜像变大）。
+Some ranking rules were written after looking at the same expert data, so Top-1 may be optimistic by up to about 11 percentage points. This is reported as a limitation.
 
-**多模型对比（12/2）**：`uv run scripts/compare_models.py`。同一套匹配流水线换不同的 LLM，比 Top-1 / Top-3、失败条数、每个请求的平均耗时和费用（输入 / 输出 token × 自己填的价格）。模型写在 `data/private/compare_models.json`（格式见 `scripts/compare_models.example.json`；key 只写 `.env` 里变量的名字）。回答按模型分开缓存：一个模型第一次跑才花钱；`--fresh <label>` 重新问一遍来量速度和费用。
+**Retrieval experiment:** I compared keyword (BM25), dense (bge-small-en-v1.5) and hybrid (RRF) retrieval with the same candidate budget. With the LLM query rewriting, BM25 gave the highest recall (89.5% vs 81.2% for hybrid), so the simpler approach was kept. A control group showed that an apparent gain from adding dense results came only from the larger candidate budget.
 
-### 审核页（Issue #9）
+## Features
 
-网页第 3 步 **Review**，一张表（10/30 改版，不用逐条点开）：每行一条活动——活动名、阶段和数量、Agent 的第 1 个建议（因子、来源、地区、单位）、置信度、状态（Low confidence / To review / Accepted 等）；需要注意的排在最前；筛选 All / To review / Needs a look / Reviewed。需要注意的原因：请求失败没有建议、Agent 说没有合适因子、置信度低于 90%、因子的单位和活动不同又没有换算。90% 的依据：10/18 全量评估里置信度 ≥ 0.9 的第 1 名 83% 和专家一致，0.8–0.9 只有 47%；10/21 改进排序后分别是 95% 和 72%，0.9 以下仍明显更容易错，门槛不变。
+- **Inventory:** file preview; automatic layout detection for 3 Excel layouts and Word report tables; column mapping (rules first, LLM for unknown headers); unit standardisation; process map
+- **Impact assessment:** factor matching agent, review page with bulk accept, manual factor entry, correction memory, multi-indicator calculation (GWP100, CED, ReCiPe 2016)
+- **Interpretation:** hotspots by stage and category, top contributors, completeness checks, sensitivity analysis (swap in the agent's other candidates), Monte Carlo uncertainty (95% range), data quality scoring, GHG Protocol scopes
+- **Question answering:** a planner-and-tools agent answers questions about a study; every number in an answer comes from the platform's own calculations
+- **MCP server:** 13 read-only analysis tools exposed through the [Model Context Protocol](https://modelcontextprotocol.io), so MCP clients such as Claude Desktop can query studies
+- **Accounts:** researcher, reviewer and administrator roles, password reset by email, audit log
+- **Export:** Excel and JSON with the activity table, impact results, summary and audit log
 
-- **批量**：勾选多行（只有待审的能勾）→ **Accept suggested factor** 一次接受第 1 个建议（批量确认接口；单位不同又没填换算的、没有因子的跳过、留着待审，提示跳过了几条），或 **Mark no suitable factor**；**Select all ≥ 90%** 一键勾选所有待审、置信度 ≥ 90%、没有其他问题的行
-- **逐条**：点一行的 **Other options**（已审核的是 **Change**）原地展开——Agent 的 #1–#3 三张卡片并排（因子、来源、单位、置信度、理由）；当前这个点 **Accept**，另一个点 **Use this** 直接换上并接受；都不对就在 **None fits?** 搜因子库（每个词都要出现在因子名里，也可以输编号；所有地区版本都列出）——结果出现在搜索框下面的下拉列表里，点一条就换上并接受，下拉自动关闭；点搜索框的 × 清空；右边几个文字按钮：**Enter a factor**、**Mark no suitable factor**，已审核的还有 **Undo review** 回到待审
-- **手动录入因子**（FR-10，11/18）：因子库里也没有合适的（如供应商给的产品碳足迹）→ **Enter a factor** 打开右侧抽屉：名字、单位（默认活动的单位）、地区（可不填）、GWP100 值、**来源（必填）**。保存后存进因子库（来源 “Researcher-entered”，编号 M0001、M0002…，`backend/app/manual_factor.py`），并选给这条活动；别的活动也能搜到再用，下次匹配时也进候选。只录 GWP100：其他指标把这条 flow 算作没有覆盖（和 SEFR / 文献因子一样）。录入的内容写进审计日志，来源在导出 LCIA 表的 Factor note 列
-- **单位换算**（展开后 Unit conversion 一行，FR-07）：活动和因子单位相同直接用；同一种量（kWh ↔ MJ、kg ↔ metric ton、l ↔ m3、m ↔ km、m2 ↔ ha；因子按 Wh、g 等非标准写法给值时也一样）按单位定义自动换算；不同的量（升柴油 → MJ 要热值、m3 水 → kg 要密度）不能猜，点 **Add conversion** 填“1 l = ? MJ”和来源 / 假设（必填）。缺换算的行一直标橙色（已审核的也是），因为算不出结果
-- **审计日志**：每个决定（和类别的手动修改）一条记录：前后的因子、当时 Agent 的 Top-3、谁、什么时间。页面上在 Overview 的 Recent activity → **View all** 里逐条看；导出文件的 Audit Log 表有全部字段。登录功能做好之前，“谁”都记为 researcher
+## Engineering
 
-接口：`PATCH /api/v1/mappings/{id}`（`{"action": "accept" | "choose" | "no_suitable" | "reopen", "factor_id"}`；手动录入：`{"action": "manual", "manual": {"name", "unit", "geography", "values": {"gwp100": 2.3}, "reference"}}`）、`POST /api/v1/datapoints/{id}/mappings/confirm`、`GET /api/v1/factors?q=`、`GET /api/v1/datapoints/{id}/audit-log`、`GET /api/v1/datapoints/{id}/mappings?sort=attention`、`PUT / DELETE /api/v1/mappings/{id}/conversion`（`{"factor", "source"}`）。改动和它的审计日志在同一个数据库事务里保存，不会出现“改了却没记录”。
+- **Tests:** 579 automated tests: 432 backend (96% coverage), 143 frontend (91.5% line coverage) and 4 browser end-to-end tests (Playwright)
+- **CI:** linting, tests, coverage, security scanning (dependencies, code, container images), Docker smoke test and browser tests on every pull request
+- **CD:** every merge to `main` is deployed to AWS automatically through GitHub Actions → OIDC → SSM, with no stored cloud keys and no SSH port
+- **Operations:** health and security-header checks after each deployment, database backups with a restore check, daily disk snapshots
+- **Load and security testing:** 20 concurrent users with 0 errors and p95 under 400 ms; OWASP ZAP baseline scan with 0 failures
 
-### 结果计算（Issue #11，M4）
+## Tech stack
 
-网页第 4 步 **Results**：`GET /api/v1/datapoints/{id}/results`，请求时现算（不存结果表，改了审核马上生效）。
+Python 3.12 · FastAPI · SQLAlchemy + Alembic · LangGraph · OpenAI-compatible LLM API (DeepSeek by default) · React 19 + TypeScript + Vite + Ant Design · PostgreSQL · Docker · GitHub Actions · AWS (EC2, SSM) · pytest · Vitest · Playwright · Locust
 
-- **公式**：每条 flow 的影响 = 数量 × 单位换算 × 因子值，对 Goal & Scope 选的每个指标都算；总量 ÷ 参考流数量 = 每功能单位。全部是确定性代码（`app/lcia.py`），不用 LLM
-- **只算已接受（Approved）的映射**。算不出的 flow 绝不当 0：每条写明原因——没匹配、未审核、没有合适因子、没有数量、缺单位换算、因子在这个指标下没有值（SEFR / 文献因子只有 GWP）；每个指标显示覆盖率（有值的 flow 占比）和各原因的条数
-- 所有 flow 按正数相加（导入时数量已取绝对值）；中间流在 `process_link` 里，不是活动，不会重复计算
-- 页面：上面一张卡片四格——选影响指标（下拉框，如 “GWP100 · climate change”）、每功能单位总量（大字；kg 级数字太大时整页改用 t）、覆盖率（条数 + 进度条）、还没算进去的条数（**Resolve in Review** 去审核页）。下面 **Analysis** 卡片五个视图：**Hotspots**（阶段 × 类别 + 各类别占比条）、**Contributors**（贡献最大的 flow）、**Completeness**（写着没算进去的条数）、**Sensitivity**、**Raw data**（按 阶段 → 过程 → flow 分组的清单，每组有小计和占比）
-- 文件里的换算系数（Matrix 的 Conversion 列）和 Goal & Scope 的参考流数量不一致时显示警告（不阻止计算）
-- Goal & Scope 没填参考流数量或没选指标：409 `goal_scope_incomplete`
-- 验证：`backend/tests/test_api_results.py` 用一个虚构的小数据集，注释里写出手算过程，系统结果和手算一致（要求 ≤ 0.1%，实际只有浮点误差）
-- **分摊（allocation）**：有的阶段记的是整个组织一段时间的总量（专业服务 Matrix 的 Organization Level = 全公司一年）。阶段可以设 分摊份额 = 这份研究的量 ÷ 整个组织的量（如 合同人日 ÷ 全公司年人日），这个阶段的 flow 计算时乘上份额，没设 = 1。导入专业服务 Matrix 时自动从 Further Analysis 读出并存到阶段上（`life_cycle_stage.allocation_amount / allocation_total / allocation_basis`）；阶段已经设过、数字又不同时不覆盖，给警告。`GET/PUT .../goal-scope` 的 `allocations` 可以查看和修改（PUT 不带 = 不改）。结果、敏感性、导出（LCIA 表的 Allocation share 列 + Summary 里写明份额）用同一个份额。测试：`backend/tests/test_allocation.py`（手算核对）
-- 和专家的差别（推断，待导师确认）：专家汇总表把“每人日的公司排放”又除以全公司一年的合同数（第 44 行），公司分摊部分几乎变成 0；系统只按人日分摊。3 个专业服务 Matrix 的公司部分、合同部分每人日都和专家一致，总量的差别全部来自这一步
+## Run it locally
 
-### 结果解读（Issue #19，M6）
-
-LCA 第 ④ 步，结果页 Analysis 卡片的 **Breakdown**（热点 + 贡献最大的 flow）和 Raw data 里的 **Not counted**（完整性）：`GET /api/v1/datapoints/{id}/interpretation?category=gwp100&top=10`（category 不写时用 Goal & Scope 的第一个指标）。
-
-- **热点**：按 阶段 × 类别 汇总，Tier 1（Materials and equipment / Electricity / Waste / Transport）和 Tier 2（加上 Office / Service related / Employee Commute），和专家 Matrix 的 Hotspot categories sheet 同一个结构（行 = 类别，列 = 阶段）；没有类别的 flow 归到 Unclassified。各格加起来 = 总量（测试检查）；格子底色越深占比越大
-- **贡献最大的 flow**：按影响排序的前 N 条，带阶段、类别、占总量的比例
-- **完整性**：每个指标的覆盖率；没算进结果的 flow 按原因列出（没匹配 / 未审核 / 没有合适因子 / 缺单位换算 / 没有数量 / 因子没有这个指标的值）。一条 flow 一行；点名字跳过去处理：没匹配的去 Inventory 页跑匹配，其余去审核页并打开那一条
-- 只用已经算出来的值（`app/lcia.py`），不重新计算
-
-### 敏感性分析（S5，FR-31）
-
-结果页 Analysis 卡片 **Reliability** 标签的 “Other factor” 列（11/3 前是单独的 Sensitivity 标签）：**如果某条 flow 不用现在的因子、改用 Agent 的第 2 / 第 3 个建议，总量会变多少？**
-变化大的 flow 值得多核对一下，变化小的可以放心接受——这是因子匹配 Agent（第 ③ 步）和结果解读（第 ④ 步）的结合点。
-- 页面上每条 flow 显示换成变化最大的那个建议后总量变多少（如 “+8.2%”，≥ 5% 用琥珀色），上面的 Factor choice 卡片写变化最大的那条；点数字打开抽屉看每个候选在每个指标下的结果
-- `GET /api/v1/datapoints/{id}/sensitivity?category=gwp100&top=10`（Reliability 标签用 top=100）：已算进结果的 flow 里，换成其他建议后总量变化最大的 N 条
-- `GET /api/v1/datapoints/{id}/sensitivity/{activity_id}`：一条 flow 的每个候选在每个指标下的 flow 影响、总量和变化（页面上点 flow 名字打开）
-- 计算在 `backend/app/sensitivity.py`：换成某个候选后的总量 = 现在的总量 − 这条 flow 现在的影响 + 换成候选后的影响（其余 flow 不变，用和结果页同一套数量、单位换算、因子值）；
-  单位对不上又没有换算、因子在该指标下没有值时写明原因，不当 0。只是“假如”，不改数据库；要换因子还是去审核页
-
-### 不确定性分析（FR-34，11/3）
-
-结果不只给一个数，再给 **95% 范围**：清单里很多数是估的（问卷、按金额换算），只报 “828 t” 会显得比实际精确。ADVISE 有 “Uncertainty Analysis” 页但锁着；这里用已有的 DQR 分（S1）把它做出来。
-
-- **做法**（ecoinvent 的标准做法，`backend/app/uncertainty.py`）：每条算进结果的 flow 当作对数正态分布，中位数 = 算出来的值；离散程度由它的 5 个 DQR 分决定：σ² = σ²_basic + Σ σ²_维度，每个维度 σ² = (ln U)² / 4，U 是 ecoinvent 数据质量指南（v3）表 10.5 的不确定性因子（如技术 4 分 U = 1.5、5 分 U = 2.0）。PACT 的 5 个维度和 pedigree matrix 一一对应；basic uncertainty 统一取 U = 1.05。然后 Monte Carlo 跑 10,000 轮，取 2.5% / 97.5% 分位数；种子固定，同样的数据每次结果一样
-- **每条 flow 对范围宽度的贡献** = 它的方差 / 所有 flow 方差之和（用对数正态方差公式直接算，不受抽样误差影响）——告诉研究员先改进哪条数据最能把范围收窄
-- **局限**（页面上写明）：只算活动数据质量带来的不确定性，因子本身的不确定性不在因子库里；各 flow 当作互相独立（同一个因子用在多条 flow 上其实相关，范围可能偏窄）；没有分的维度按 3 分算并报告条数
-- `GET /api/v1/datapoints/{id}/uncertainty?category=gwp100`：总量、95% 范围、中位数、直方图（覆盖 0.5%–99.5%）、每条 flow 的分和贡献。一般研究（几十条 flow）约 0.5 秒
-- 页面：结果页顶部总量下面一行 “95% range a – b”；**Reliability** 标签（`ReliabilityPanel.tsx`）上面三格——95% 范围（可展开分布图）、加权 DQR、换因子的最大变化；一句结论（范围主要被哪条 flow 撑宽、它最差的是哪个维度）；下面一张表，每行一条 flow：占比、5 个 DQR 分、对范围的贡献、换因子的变化
-- 导出（11/3 补）：Summary 第 5 节多一行 “95% range”（GWP100，没选时第一个指标），JSON 的 summary 多 `uncertainty`
-- 例（端到端测试的演示合同）：332.9 kg CO2-eq / FU，95% 范围 312.4 – 355.9（−6.2% / +6.9%）；Electricity (workstation) 占结果 53%、占范围宽度 91%
-
-### GHG scope（FR-35，11/3）
-
-公司碳报告（GHG Protocol）按 **Scope 1**（自己直接排：自有车辆 / 发电机的燃料、制冷剂泄漏）、**Scope 2**（外购电力）、**Scope 3**（上下游 15 个类别：采购、废物、员工通勤、出差…）拆分；ADVISE 的 Classification 页也给每条活动标 Scope。系统里原来的 “scope”（Office / Service related / Employee Commute）是另一回事，所以这里叫 **GHG scope**。
-
-- **规则，不用 LLM**（`backend/app/ghg_scope.py`，每条带一句理由）：电 → Scope 2；名字写明制冷剂泄漏、固定 / 移动燃烧、发电机、公司自有车辆 / 公司货车 / 巡逻车 → Scope 1；员工通勤 → 3.7；运废物 → 3.5；车辆隐含排放（kg）→ 3.2；废物 → 3.5；材料设备、用水 → 3.1（理由里写明耐用设备也可以报 3.2）；其他运输（拜访客户、运设备）数据里没写车是谁的，按人·公里归 3.6、按吨·公里归 3.4，**标为拿不准（check）**。还没分类的活动没有 GHG scope
-- 核对（11/3，1,447 条专家分类过的真实活动）：Scope 1 14 条、Scope 2 241 条、Scope 3 1,192 条；拿不准的 73 条（5%），全是没写车是不是公司的运输
-- 只存研究员改过的（`activity.ghg_scope`，迁移 f7b9d1e3a5c6），其余每次按规则现算；改类别时 GHG scope 跟着变
-- 接口：活动清单每条带 `ghg_scope`（code、label、reason、sure、by）；`GET /api/v1/ghg-scopes`（17 个选项）；`PUT /api/v1/activities/{id}/ghg-scope {"code": "1" | null}`（null = 回到规则建议，写审计日志）；改类别的 `PATCH /activities/{id}` 也返回新的 GHG scope；解读接口多一组 `ghg` 热点；导出的 Activity Table 多一列 GHG scope
-- 页面：Inventory 活动表类别下面一行浅灰小字（短名字，如 “Scope 3 · 1 Purchased goods”，悬停看全名和理由，点开可改；拿不准的标琥珀色 “check”，改过的有绿色小点）；结果页 Breakdown 的热点表 “Group by” 选 **GHG scope**：上面一排 Scope 1 / 2 / 3 各占多少，表的行是各 scope / 类别、列是阶段（原 “Tier 1 / Tier 2” 改名为 Category / Category and use）
-
-### 结果页的三个标签（11/3）
-
-用户觉得结果页标签太多（加上不确定性有 7 个），按“回答哪个问题”合成 3 个：**Breakdown**（排放来自哪里：热点 + 贡献最大的 flow）、**Reliability**（这个数多可信：不确定性 + 数据质量 + 换因子，一张表）、**Raw data**（全部明细；“Not counted” 看没算进去的 flow 和原因，原 Completeness）。功能都还在，只是换了位置。
-
-### 纠错记忆（S2，FR-18）
-
-研究员在审核页定了一个因子（改选、手动录入，11/18 起直接接受 Agent 的第 1 名也算），系统就记下“这种活动 → 这个因子”，以后匹配时复用（类比“错题本”）。代码在 `backend/app/agent/memory.py`，表 `correction_memory`（迁移 d4f6b8c0e2a3）。
-
-- **什么时候记**：审核时定了一个因子（改选、手动录入，或直接接受 Agent 的第 1 名）→ 记下（同一活动再被改成别的因子，以最新一次为准）；定的因子正好是记住的那个 → 次数 +1；“没有合适因子”不记。11/18 起接受第 1 名也记（FR-19：同样的活动在别的研究里得到同一个已审核的因子；以前只记改过的）
-- **活动怎么算同一个**：脱敏后的名字规范化（小写、去标点和虚词、复数变单数）+ 标准单位；同名不同单位是两条记忆。全局通用，不属于某个研究
-- **怎么用**：原题（同一活动）→ `prefer` 节点用代码把记住的因子放第 1 名，置信度 0.95，理由写 “From the researcher's earlier review …”，LLM 的其他建议顺延（LLM 失败也照样有建议）；相似的题（同单位、词语重合度 ≥ 0.5，最多 3 条）→ 它们的因子一定加进候选（排最前面），排序 prompt 末尾列成 “PAST CORRECTIONS” 例子，由 LLM 判断要不要用。没有记忆时 prompt 和以前完全一样
-- 只存脱敏后的活动名；发给 LLM 的例子只有活动名、单位和候选编号
-- `GET /api/v1/correction-memory`：全部记忆（活动名、单位、因子、次数、最后修改人和时间），最近改的在前
-- `DELETE /api/v1/correction-memory/{id}`：删一条记错的（写审计日志；审核人不能删）
-- 页面：这一版不改界面，审核页的理由里直接能看到 “From the researcher's earlier review”
-- 效果评估：`uv run scripts/evaluate_matching.py --memory-folds 5`。活动固定分成 5 份，每次用另外 4 份的专家选择当“过去的纠正”，匹配剩下的 1 份；同一份活动不带 / 带记忆各跑一次（其他条件相同，差别只来自记忆），按“有原题记忆 / 只有相似记忆 / 没有”分组报告 Top-1 / Top-3；另外报告有多少活动在多个合同里重复出现（真实使用中第一次纠正后，以后都会命中原题）
-- 结果（11/2，362 条，DeepSeek）：Top-1 **66% → 75%**、Top-3 **80% → 84%**。有相似记忆的 167 条 Top-1 70% → 89%（32 条变对、1 条变错）；有原题记忆的 10 条 80% → 100%；没有记忆的 185 条 62% → 62%，没受影响。另外 240 / 362 个活动在 2 个以上合同里出现，所有出现中 83% 是第一次之后的，纠正一次以后都能直接用上记忆。记忆来自同一位专家的选择，专家的惯例前后一致，所以这个结果偏乐观：真实使用时记忆来自研究员自己的纠正
-
-### 数据质量评分（S1，FR-17）
-
-每条活动在 5 个 DQR 维度上打 1（最好）– 5（最差）分，定义照专家 Matrix 的 DQR 表（PACT）：Technological、Temporal、Geographical、Completeness、Reliability。专家 Matrix 里只有专业服务的 3 个文件逐条打了分，所以系统**按规则自动建议**，研究员可以改。
-
-- 规则在 `backend/app/dqr.py`（确定性代码，每个分带一句理由）：地域看因子的地区（同一国家 1、其他国家 / 区域 3、全球 GLO 4、不知道 5）；时间看因子年份和研究年份差几年（ecoinvent 按版本发布年；文献 / 专家推导因子没有年份时 1；其他没有年份 3）；技术看因子来源（按金额算的 4、SEFR / 文献 2、ecoinvent 3）；完整性默认 2；可靠性看活动数据怎么来的（员工通勤、按距离计的运输 4，问卷式计算表 3，其他 2）。Goal & Scope 没写地域按新加坡、没写时间段按去年，理由里写明。还没选因子的活动，看因子的 3 个维度没有分
-- 只存研究员改过的分（`activity.dqr`，JSON），其余每次按规则现算（换了因子建议分跟着变）
-- **整份研究的 DQR** = 按每条 flow 对所选指标（默认 GWP100）贡献的绝对值加权平均（和专家 Matrix 汇总行的算法一样）；没算进结果的 flow 不参与
-- `GET /api/v1/datapoints/{id}/data-quality?category=gwp100`：逐条的分、理由、来自规则还是研究员 + 加权汇总（Goal & Scope 不完整时没有汇总）
-- `PUT /api/v1/activities/{id}/data-quality`：`{"temporal": {"score": 2, "reason": "…"}, "reliability": null}`，只改写到的维度，`null` = 回到规则建议；改分必须写理由；每次修改写审计日志
-- 导出：Activity Table 每条加 5 列 DQR 分（JSON 里还有理由），Summary 第 5 节写整份研究的加权 DQR
-- 页面：11/3 起在结果页 Analysis 卡片的 **Reliability** 标签（`ReliabilityPanel.tsx`；10/26–11/3 是单独的 Data quality 标签）——Data quality 卡片写 5 个维度加权分的平均（悬停看每个维度），表里每条 flow 5 个分：4–5 用琥珀色、研究员改过的旁边一个绿色小点。点 flow 名字打开抽屉（`DataQualityPanel.tsx` 的 `QualityDrawer`）：每个维度选 1–5，下面是规则的建议和理由；改了分必须写理由才能保存，“Use suggestion” 回到建议。接口另外返回每条 flow 的因子地区、影响、占比，和规则原本的建议（`suggested_score` / `suggested_reason`）
-- 对照专家（3 个专业服务 Matrix、75 条打过分的 flow）：逐条一致率 技术 68%、时间 64%、地域 84%、完整性 100%、可靠性 81%；按专家的贡献权重算整份研究的分，5 个维度和专家汇总行相差都不超过 0.01（主要贡献的 flow 都一致，不一致的多是员工通勤这类贡献很小的行）
-
-### 自动发现数据问题（FR-16）
-
-一组“体检规则”：每条只查一种问题，查到就挂到那条活动上并写明原因（`backend/app/data_checks.py`）。研究员修好了（改单位、换因子），现算的提示自己消失；确认没问题的写一句说明标为已确认。
-
-| 类型 | 查什么 | 什么时候查 |
-| --- | --- | --- |
-| `sign` | 输入 / 输出的符号写反：矩阵的阶段列、flow 自己的 I/O 列（输入应为正、输出应为负）；计算表的负数 | 读文件时（存进 `quality_flag`） |
-| `draft_row` | 名字以括号开头，像专家的草稿备注 | 读文件时 |
-| `estimated_quantity` | Word 报告里写成范围或上限，取了中间值 / 上限 | 读文件时 |
-| `unknown_unit` | 单位空着或认不出 | 每次打开现算 |
-| `name_unit` | 活动名和单位对不上：用电不是 kWh / MJ、用水不是 m3 / l / kg（饮水机、热水器等不算） | 现算 |
-| `duplicate` | 同一个过程里同名同单位的活动出现不止一次 | 现算 |
-| `factor_kind` | 能量数量（kWh、MJ）配了不是能源的因子——疑似行错位（因子单位先标准化，Wh 和 kWh 算同一种） | 现算（匹配 / 审核后） |
-
-- `GET /api/v1/datapoints/{id}/data-checks`：每条问题的活动、阶段、过程、文件行号、类型和短标题、原因、是否已确认；未确认的在前
-- `PUT /api/v1/activities/{id}/data-checks/{type}`：`{"dismissed": true, "note": "…"}` 确认没问题（必须写说明）；`{"dismissed": false}` 撤销。审核人也能确认（只是“看过了”，不改研究数据）；审计日志记在活动名下（`dismiss_data_check` / `reopen_data_check`），导出也带上
-- 用真实数据核对（11/2）：21 个清洁 / 安保 Matrix 里，专家矩阵写反符号的 8 条（4 条阶段列、4 条 I/O 列）全部找出，另外多找出 5 条以前没发现的；1,753 个输入在自己的 I/O 列上全是正。用电 / 用水规则在 362 个评估活动里标出 3 条，都是真问题（包括“用电按小时计、配了吸尘器因子”那条行错位）
-- 没做的：计算表“Total 和上面各行之和对不上”——Total 上面是换算步骤（每件重量 × 件数…）不是零件，94 个块里 49 个本来就不相等，照查一半是误报；合计对不对由端到端核对（NFR-15）检查。“数量超出范围”——不同合同规模差很多，要按功能单位比，很多研究还没填参考流，暂不做
-- 页面（`frontend/src/DataChecksPanel.tsx`）：Inventory 页 Activities 卡片的第三个视图 **Data checks · N**（N = 未确认的条数）。每行：原文件行号、活动（阶段 · 过程）、问题短标题和原因、**Mark as OK**（弹出小框写说明，必填）；筛选 Open / Marked as OK，已确认的可以 **Reopen**。有未确认的问题时，Table 视图上方一行提示 “N possible data problems … Review data checks →”
-- 矩阵某个阶段列写反符号，只挂那个阶段的那条活动（同一行在别的阶段的那条没错，不挂）
-- 11/2 用户看后调整：问题直接显示在活动表里（活动名下面阶段后面琥珀色小字 = 问题的短标题，几条写 “N data issues”，悬停看原因）；“Needs attention” 筛选也算上没处理的数据问题；一条问题都没有时不显示 Data checks 视图
-- 迁移 `e6a8c0d2f4b5`：10/16 加单位标准化之前导入的活动没有 `std_unit` / `std_quantity`（活动表显示 “unknown unit”、数据检查误报），按原单位补上（只改数据，表结构不变）。**本机要先 `uv run alembic upgrade head`**
-
-### 数量的推算过程（第 6 项：从问卷原始答案推算）
-
-专家的问卷式计算表里，每个 flow 的数量是一个 Excel 公式，用到同一块里的几行参数（功率、负载、使用小时数…），每个参数写了来源。以前系统只读最后的数，推算过程和假设都丢了；现在导入计算表时一起读进来（`backend/app/derivation.py`），存在 `source_file.profile["derivation"]`（只存用到的格子）。
-
-- **公式计算器** `backend/app/excel_formula.py`：自己写的小解析器（不用 `eval`）：数字、单元格、区域、`+ − × ÷ ^ %`、`SUM / AVERAGE / MIN / MAX / ROUND / ROUNDUP / ROUNDDOWN`（专家表里用到的只有前 4 个函数里的 SUM、AVERAGE 和 ROUND、ROUNDUP）；同一棵语法树既能算数，也能翻译成人能看懂的式子（单元格 → 参数名）
-- **来源分类**：company（公司提供）/ assumption（假设）/ reference（文献、网页、PCR）/ calculated / not_stated / other_sheet
-- `GET /api/v1/activities/{id}/derivation`：公式（原样 + 可读写法）、现在 / 文件里的数量、每个参数（名字、数值、单位、来源类别、来源、备注、能不能改、改过没有）
-- `PUT /api/v1/activities/{id}/derivation/{cell}` `{"value": 0.4, "note": "…"}`：改一个参数（只有手填的数值能改，公式格不能；必须写说明；`value: null` = 改回文件里的值）→ 同一个文件里所有用到它的活动按原公式重算数量（一个参数常常几条活动共用），每条写审计日志 `change_parameter`；算不出来（如除以 0）就不改。审核人不能改
-- 公式坏掉的数量（如专家文件里的 `#REF!`）导入时记成数据问题 `broken_formula`（FR-16）
-- 核对（`uv run scripts/check_derivations.py`，11/2）：Cleaning - Calculation.xlsx 18 张计算表 **1,406 个 flow 重算结果全部和 Excel 一致**；表里手填的 3,090 个参数：公司提供 22%、假设 15%、文献 27%、没写来源 35%
-- 导入要多读一遍整本工作簿（公式），整本 21 张表的文件约 5 秒；预览和认版式不读
-- 页面（`frontend/src/DerivationDrawer.tsx`，照 11/2 用户确认的效果图）：活动表数量旁的 **ƒx**（只有计算表导入的活动有）→ 右侧抽屉 “How this quantity was worked out”：现在的数量（改过参数时划掉文件里的值）、用参数名写的公式、各来源条数；参数按表里的顺序（公司绿点、假设琥珀点、文献 / 没写来源灰点，算出来的格子缩进灰字），**Change**（新值 + 理由）/ **Reset**；改过的参数显示理由、谁、哪天。审核人只能看
-- 限制：写在公式里的数字（如 `=2*20`）显示但不能单独改；重新导入同一个文件会回到文件里的值
-- 11/2 用户看后调整：抽屉里参数排成对齐的列（Parameter / Value / Unit / Source 表头），算出来的格子第二行写公式、左边一条细线，Change / Reset 改成小号文字链接；上传多合同的计算表时预览直接打开第一张计算表（`default_sheet`），不再停在说明页 Overview
-
-### 研究问答（C1，FR-22）
-
-页面右下角的 **Ask** 浮动按钮 → 右侧面板，任何一页都能用一句话问当前研究：数据、因子审核、结果。11/2 用户决定入口不放在结果页——每一步都可能有问题；11/3 用户选方案 B：入口从侧栏移到右下角浮动按钮（面板从右边出来、按钮也在右边；侧栏只放“去哪一页”，Library 标题去掉，Emission factors 用细线隔开）；按钮（`frontend/src/AskLauncher.tsx`）可以上下拖动，松手贴回右边缘，位置记在浏览器里；轻点或回车打开，拖完不会误开
-
-- **planner + tools**（`backend/app/agent/ask.py`）：LLM 每步回一个 JSON，要么选一个工具 + 参数，要么写回答；工具是确定性代码，数字只来自工具，LLM 不算数。和分类 / 匹配的固定流程（workflow）不同，这里由 LLM 决定查什么（agent）
-- 12 个工具：`overview`、`find_activities`、`activity_details`（数量、审核状态和 Agent 建议、结果、数据问题、计算表的推算公式和假设）、`review_status`、`data_issues`、`assumptions`（计算表里标为假设的参数，按所在活动的占比排）、`hotspots`、`top_activities`、`sensitivity`、`completeness`、`uncertainty`（95% 范围和撑宽范围最多的活动，11/3 补）、`ghg_scopes`（按 Scope 1 / 2 / 3 的总量和要确认的活动，11/3 补）；回答下面的图也能画这两种
-- 11/3 用 DeepSeek 在 Pro test 上实测后改：不合法的 JSON 回复让模型重说一次、连续两次就礼貌回答（`LLMFormatError`）；回答最多 4 句、不写 id 和字段名；占比、变化都写成带 % 的文字（以前只给 0.082，模型当成了 0.082 kg）；问“假设”时用 assumptions 工具，不拿因子敏感性代替
-- 安全：最多 5 次工具调用，到了必须回答；回答引用的活动必须在工具结果里出现过，否则去掉；发给 LLM 的是脱敏名（NFR-07）；还没有结果时结果类工具回 “No results yet: 原因”，不编数字
-- `POST /api/v1/datapoints/{id}/ask` `{"question", "page"}` → 回答、依据的活动、查过的工具、token；审核人也能问；每次提问记在审计表（datapoint 名下，action `ask`），不进研究的修改记录
-- 页面 `frontend/src/AskPanel.tsx`：一问一答；回答下 “Based on” 活动标签、可展开 “How this was found”；示例问题按页面变（Inventory / Review / Results）
-- 回答下面的小条形图（11/3 用户要的）：从这次查过的工具结果里挑最后一个能画的（hotspots → 各阶段占比；top_activities / find_activities → 活动占比；assumptions → 假设所在活动的占比；sensitivity → 换每个备选因子后总量的变化，负的灰色），最多 5 条；数字直接取工具结果、不经过 LLM；活动名换回原名、指标代码换成名字。审核进度、数据问题、详情不画
-- 测试：后端用剧本式假 LLM（`tests/test_ask.py`）；浏览器端到端里测试服务器的假 LLM 按剧本选工具、把工具结果写成一句话，走完 “点示例问题 → 回答 → 依据 → 查过的工具”
-- 真实效果在自己电脑上试（云端连不上 DeepSeek）：`uv run scripts/try_ask.py`（列出研究）、`uv run scripts/try_ask.py 2`（问 7 个示例问题，只读）
-
-### MCP server（12/2）
-
-`backend/app/mcp_server.py` 把研究问答的 12 个工具（加 `list_studies`）按 [MCP](https://modelcontextprotocol.io) 标准开放，Claude Desktop 等支持 MCP 的 AI 客户端可以直接查 CRADLE 里的研究。和问答 Agent 是同一套确定性代码：数字全部来自系统的计算；全部只读（标了 `readOnlyHint`）；活动名是脱敏后的名字。因子名可能来自 ecoinvent（只能本地用）→ 只在本机、对本机数据库运行（stdio），不部署到云上。
-
-接到 Claude Desktop：Settings → Developer → Edit Config，在 `claude_desktop_config.json` 里加（`uv` 写完整路径，用 `which uv` 查；目录换成自己的）：
-
-```json
-{
-  "mcpServers": {
-    "cradle": {
-      "command": "/完整路径/uv",
-      "args": ["--directory", "/Users/<you>/Desktop/IA/lca-harmonization-agent/backend", "run", "python", "-m", "app.mcp_server"]
-    }
-  }
-}
-```
-
-重启 Claude Desktop 后就能问，例如 “In CRADLE, what are the hotspots of the security study?”。测试：`backend/tests/test_mcp_server.py` 用 MCP 官方客户端在进程内连上 server，走真正的协议。
-
-### 导出（Issue #12，M5）
-
-结果页（和研究总览）右上角 **Export**，选 Excel 或 JSON：`GET /api/v1/datapoints/{id}/export?format=xlsx|json&allow_open=false`。每个 datapoint 一个 Excel，JSON 是同样的内容。
-
-- **Summary**：按 LCA 四步写的结果摘要——1 Goal and scope、2 Inventory overview（各阶段 flow 数、审核状态、因子来源）、3 各指标结果（每功能单位、总量、覆盖率）、4 热点（阶段 × Tier 1）和贡献最大的 flow、5 完整性（没算进去的 flow 和原因）+ 加权 DQR、6 局限（线性模型、只算已接受的因子、SEFR / 文献只有 GWP、含 ecoinvent 时提醒许可、有未审核行时提醒）
-- **Activity Table**：每条 flow 的阶段、过程、类型、原始和标准化的数量 / 单位、类别（Tier 1 / 2）、来源文件和行号、5 个 DQR 分、审核状态
-- **LCIA**：选的因子（编号、名称、参考产品、数据库、地区、单位）、单位换算和来源、每个指标的因子值、每功能单位结果、没算进去的原因
-- **Audit Log**：每条 flow 的 Agent Top-3（因子、置信度、理由）、最终因子、是否改了 Agent 的选择、谁、什么时间（UTC）
-- **Change History**：审计日志的每一条改动（前 → 后、谁、什么时间）
-- **还有没审核的行**：返回 409 `unreviewed_rows`（带条数 `unreviewed`），页面先问“仍要导出吗”；确认后 `allow_open=true` 照样导出，这些行标 **NOT REVIEWED**（Excel 里浅黄色底）
-- 数值都来自 `app/lcia.py` 和 `app/interpretation.py`，导出不重新计算；Excel 里存完整数值，只是显示时最多 4 位小数
-
-### Dashboard（M7，FR-32）
-
-左侧研究卡片上层点 **All studies**：每个 datapoint 一行——① Goal & Scope 是否设置、② 活动条数和导入的文件数、③ 已审核的比例（已审核 / 待审 / 还没匹配）、④ 主要结果（GWP100 的每功能单位值和覆盖率；Goal & Scope 没选 GWP100 时用第一个指标），以及下一步该做的事——它本身就是按钮（如 **Review factors →**），点它选中这个 datapoint 并打开那一步。
-
-- `GET /api/v1/dashboard`（`app/api/dashboard.py`）：数字不另算——结果直接调用结果页用的 `lcia.calculate`，审核计数和审核页同一个定义（approved / rejected = 已审核，suggested = 待审），Goal & Scope 和 StudyBar 的“已设置”同一个判断 → FR-32 验收“和各页面上的一致”由构造保证，测试逐项对照
-- 一条 flow 都没算进去时不显示 0（那不是排放为 0，是还没有结果）
-
-### 端到端核对（Issue #20，NFR-15）
-
-用专家**自己选的因子**把真实合同走一遍系统（抽取 → 导入 → 已接受的映射 → M4 计算 → M6 解读），和专家 Matrix 的结果比。因子用专家的，差异就只来自系统的抽取、单位换算、计算和汇总，不混入 Agent 选因子的误差（那个由 `evaluate_matching.py` 评估）。
+Requirements: Docker Desktop, and an API key for an OpenAI-compatible LLM.
 
 ```bash
-uv run scripts/evaluate_end_to_end.py                       # 资料/导师Matrix全集 里所有 Matrix
-uv run scripts/evaluate_end_to_end.py "<某个 Matrix>.xlsx"   # 只跑一个
-uv run scripts/evaluate_end_to_end.py --categories system   # 类别用系统的 LLM 分类（默认用专家标的类别）
+cp .env.example .env      # set LLM_BASE_URL, LLM_API_KEY and LLM_MODEL
+docker compose up --build
+docker compose exec backend python backend/app/users.py create-admin
 ```
 
-- 比三层：每功能单位 GWP 总量 vs 专家的矩阵结果（ISO 表 “Matrix G = B*s” 的 GWP100 行之和，目标 1% 以内）；阶段 × Tier 1 / Tier 2 vs Hotspot sheet；每条 flow 每个阶段 vs Hotspot sheet 的逐条表
-- 每条超过 1% 的差异写明最可能的原因：没导入、专家没给因子、因子不在库里、数量不同、因子库的值和专家用的不同、单位换算、文件里符号写反（专家矩阵减掉、系统按正数算），找不到原因的标 unexplained
-- 专家数据只在本地：只读 `资料/` 里的原始文件，报告写到 `data/private/e2e/`（`end_to_end_report.md` + 逐条 `end_to_end_flows.csv`，不进 Git），临时数据库跑完即删，不碰 `data/app.db`
-- 没有 Hotspot sheet 的专业服务 Matrix（活动清单版式、按人日分摊）和专家结果为 0 的文件跳过并写明原因
-- 测试（`backend/tests/test_end_to_end_check.py`）用现场生成的虚构小 Matrix 检查一致、因子值不同、符号写反三种情况
+Open http://localhost:8080 and sign in.
 
-### 登录和用户（NFR-09）
-
-除了健康检查和登录、注册、忘记密码这几个接口，所有接口都要先登录（没登录返回 401 `not_signed_in`）。
-
-- **账号**：第一个管理员用命令行建（见上）。其他人在登录页 **Create an account** 自己注册（姓名、邮箱、密码），新账号是 Researcher、注册完直接登录；不想让人自己注册时设环境变量 `ALLOW_SIGN_UP=0`（登录页就不显示这个入口）。管理员也可以在侧栏左下角的账号 → **Manage users** 里加人，系统生成 12 位临时密码，只显示一次；这样加的人第一次登录必须改掉（在改之前其他接口都返回 403 `password_change_required`）。注册时不验证邮箱（11/6 用户决定：没有必要，邮件只用于找回密码）
-- **角色**：Researcher（LCA 四步都能做）、Reviewer（看全部、审核因子、导出；不能导入、运行 Agent、改 Goal & Scope、新建项目——这些接口返回 403 `not_allowed`，页面上对应按钮灰掉）、Admin（研究员的全部 + 用户管理）
-- **登录状态**：登录成功后发一个签名的 token，放在 httpOnly cookie（`cradle_session`，页面 JS 读不到，SameSite=Lax）；不勾 Remember me 有效 8 小时、关浏览器就没了，勾了保留 7 天。改密码、被重置、被停用时旧 token 马上失效（token 里带 `session_version`）
-- **密码**：只存 Argon2 哈希；至少 8 位、字母和数字都要有；连续输错 5 次锁 15 分钟。忘记密码：登录页 **Forgot password?** 填邮箱 → 系统给这个邮箱发重置链接（30 分钟内有效、只能用一次；不管邮箱有没有账号页面都说一样的话，不让人试出谁有账号）→ 打开链接设新密码、直接登录。**没配邮件（本机开发）时链接打印在后端终端里**（`WARNING: Password reset link for …`），复制到浏览器打开即可；要真的发邮件，在 `.env` 里配 `SMTP_HOST`、`SMTP_PORT`、`SMTP_USER`、`SMTP_PASSWORD`、`MAIL_FROM`，并把 `APP_URL` 设成页面地址（默认 `http://localhost:5173`）。发信用专门的发信服务（本项目用 Brevo 的 SMTP；Gmail 等个人邮箱的 SMTP 会拒绝程序登录）：`SMTP_USER` 是服务给的登录名，`MAIL_FROM` 是在服务里验证过的发件邮箱；发件邮箱不是自己的域名时，服务会把实际发件地址换成它自己的域名（显示的名字不变），个别邮箱服务商可能拒收这样的信。备用：管理员在用户管理页点 Reset password；管理员自己进不去时 `uv run python backend/app/users.py reset-password 邮箱`
-- **停用不删除**：停用的人不能登录，审计日志里的名字还在。审计日志从此记真实姓名（以前都是 researcher）；审核决定同时记 `ef_mapping.reviewer_id`
-- **签名密钥**：本机第一次运行自动生成 `data/session_secret`（不进 Git）；部署时设环境变量 `SESSION_SECRET`（长随机字符串），https 下再设 `COOKIE_SECURE=1`
-
-| 接口 | 做什么 |
-|---|---|
-| `POST /api/v1/auth/login` | `{email, password, remember}` → 用户信息 + cookie；错误：401 `wrong_credentials`、423 `account_locked`、403 `account_disabled` |
-| `GET /api/v1/auth/options` | `{allow_sign_up}`：登录页要不要显示注册入口 |
-| `POST /api/v1/auth/signup` | `{name, email, password}` → 新 Researcher + cookie；错误：409 `email_taken`、400 `weak_password`、403 `sign_up_closed` |
-| `POST /api/v1/auth/forgot` | `{email}` → 202（有没有这个账号都一样）；有账号就发重置链接 `APP_URL/?reset=token` |
-| `POST /api/v1/auth/reset/check` | `{token}` → `{email}`；过期或用过 → 400 `reset_link_invalid` |
-| `POST /api/v1/auth/reset` | `{token, new_password}` → 设新密码 + cookie；其他浏览器里的登录失效 |
-| `POST /api/v1/auth/logout` | 删 cookie |
-| `GET /api/v1/auth/me` | 当前用户（姓名、邮箱、角色、是否要先改密码） |
-| `POST /api/v1/auth/password` | `{current_password, new_password}`；其他浏览器里的登录失效 |
-| `GET /api/v1/users`、`POST /api/v1/users` | 管理员：列出、添加（返回临时密码） |
-| `PATCH /api/v1/users/{id}`、`POST /api/v1/users/{id}/reset-password` | 管理员：改角色 / 停用 / 启用、重置密码（不能停用自己或取消自己的管理员） |
-
-### 数据库
-
-开发阶段用 SQLite（一个文件 `data/app.db`，不用安装数据库服务）；部署时设置环境变量 `DATABASE_URL` 换成 PostgreSQL，代码不用改。
+**The emission factor library is not included.** ecoinvent is commercially licensed, and the other sources belong to their publishers. To use your own factors, put them in CSV files with the same columns as the samples in `backend/tests/data/` (`factors.csv`, `impact_categories.csv`, `factor_impacts.csv`) and run:
 
 ```bash
-uv run alembic upgrade head                                  # 建表 / 把表结构更新到最新
-uv run alembic revision --autogenerate -m "说明这次改了什么"   # 改了 models.py 之后：自动生成迁移脚本（生成后要人工看一遍）
-uv run alembic downgrade -1                                  # 撤销最近一次迁移
+DATABASE_URL=postgresql+psycopg://lca:lca@localhost:5432/lca \
+  uv run scripts/import_factors.py --data-dir <your folder>
 ```
 
-## 前端（React，开发中）
+Two demonstration files with fictitious quantities are in `data/demo/`; import them on the Inventory page.
 
-需要：Node 24 LTS。以下命令都在 `frontend/` 里运行。
+Development without Docker, deployment, CI/CD and detailed notes for each feature are in the [development notes](docs/dev-notes.md) (in Chinese).
 
-```
-frontend/src/App.tsx            页面框架：左侧白色侧栏（logo、研究卡片（上层 All studies、下层当前研究）、Overview、LCA 四步（完成打勾、Review 显示待审数）、Library、Guide、左下角账号）+ 右边各页（没有顶栏）；后端连不上时显示提示
-frontend/src/AuthGate.tsx       登录门卫：没登录显示登录页（可切换注册、忘记密码）、打开重置链接设新密码、临时密码先改、登录过期回登录页
-frontend/src/AuthPages.tsx      登录、注册、忘记密码、重置链接、第一次登录改密码的页面
-frontend/src/AccountMenu.tsx    侧栏左下角的账号：头像、姓名、角色；点开往上弹出 Manage users（管理员）、改密码、退出
-frontend/src/UsersPage.tsx      用户管理页（管理员）：添加、改名字（名字后的铅笔）、改角色、停用、重置密码
-frontend/src/user.ts            当前用户（UserContext、useCanEdit）和密码规则
-frontend/src/OverviewPage.tsx   研究总览：下一步该做什么、四步各自的状态、影响主要来自哪里、最近操作
-frontend/src/RecentActivity.tsx 最近操作（导入、Agent 运行、审核决定；Overview 卡片、View all 抽屉共用）
-frontend/src/FactorsPage.tsx    Library → Emission factors：搜索因子库
-frontend/src/Guide.tsx          侧栏 Guide：当前这一页的说明
-frontend/src/theme.ts           设计规则：颜色、字体、尺寸（antd 主题也用它）
-frontend/src/ui.tsx             公用小组件：页头、白色卡片、类型标签、提示条、Continue 按钮
-frontend/src/Icon.tsx           线性图标
-frontend/src/Status.tsx         状态写法：圆点 + 一句话
-frontend/src/CradleLogo.tsx     CRADLE 的 logo（SVG；悬停显示全称）
-frontend/src/StudyBar.tsx       研究切换卡片里：选择或新建项目和 datapoint
-frontend/src/GoalScopePage.tsx  ① Goal & Scope 表单（每个字段有说明；阶段可增删、调顺序；默认指标 GWP100 + CED + 用水）
-frontend/src/UploadPage.tsx     ② Inventory 页：Data / Classify / Match 三张卡片 + Activities 卡片（Table / Process map）+ 文件视图
-frontend/src/ActivityTable.tsx  Inventory 页的活动表（类型、阶段、类别下拉框、数量、单位、因子状态）
-frontend/src/AgentRunPanel.tsx  运行分类 / 匹配的卡片：按钮、进度和上次运行
-frontend/src/ReviewPage.tsx     ③ 审核页：一张表，勾选批量接受；展开一行看 Top-3、换一个、搜索、手动录入（ManualFactorDrawer.tsx）、单位换算
-frontend/src/ResultsPage.tsx    ④ 结果页：四格概要（指标、每功能单位总量、覆盖率、未计入）+ Analysis（Hotspots / Contributors / Completeness / Sensitivity / Raw data）
-frontend/src/InterpretationPanel.tsx 结果页的热点表和类别占比、贡献最大的 flow、完整性（点 flow 跳到审核页 / Inventory 页）
-frontend/src/SensitivityPanel.tsx 结果页的敏感性分析
-frontend/src/ExportButtons.tsx  Export 按钮（选 Excel / JSON；有未审核的行先确认）
-frontend/src/format.ts          显示用的小函数（Excel 式列名、长小数 6 位有效数字、结果数值 4 位有效数字、缺值原因文字）
-frontend/src/api.ts             调用后端接口的函数
-frontend/src/*.test.tsx         前端测试（vitest）；testUtils.ts 是测试用的假后端
-frontend/vite.config.ts         开发服务器：/api 开头的请求转给本机后端（8000）
-```
-
-```bash
-npm install          # 装依赖
-npm run dev          # 启动开发服务器 → http://localhost:5173/
-npm test             # 跑前端测试
-npm run lint         # 代码规范检查（oxlint）
-npm run build        # 类型检查 + 打包成 dist/（上线用）
-```
-
-本地同时运行前后端：一个 Terminal 窗口启动后端（见上一节），另一个窗口在 `frontend/` 里 `npm run dev`，然后打开 http://localhost:5173/ ，用自己的账号登录（第一次先建管理员，见上文“登录和用户”）；后端连不上时登录会提示 “Backend not reachable.”。
-
-## 用 Docker 一键运行（Issue #4）
-
-需要：Docker Desktop（已启动，菜单栏有小鲸鱼）。不需要另外装 Python、Node 或数据库。
-
-```bash
-docker compose up --build        # 构建并启动：数据库（PostgreSQL）+ 后端 + 前端
-```
-
-浏览器打开 http://localhost:8080 ，看到登录页即成功。第一次要先建管理员：`docker compose exec backend python backend/app/users.py create-admin`。`Ctrl + C` 停止；`docker compose down` 删除容器（数据还在 Docker 卷里），`docker compose down --volumes` 连数据库一起删。
+## Project layout
 
 ```
-docker-compose.yml        三个服务：db（postgres:17）、backend、frontend；数据库健康后才启动后端
-backend/Dockerfile        Python 3.12 + uv，只装运行依赖；启动时先 alembic upgrade head
-frontend/Dockerfile       两阶段：Node 打包 React → nginx 提供网页
-frontend/nginx.conf       nginx 把 /api 转给后端（作用同开发时的 Vite 代理）
-.dockerignore             data/、.env、.env.*、.venv 等不进镜像（ecoinvent 等私有数据不会被打包）
+backend/app/          FastAPI app: extraction, units, LCIA, interpretation, export, accounts
+backend/app/agent/    LangGraph agents: classification, factor matching, question answering
+backend/tests/        backend tests
+frontend/src/         React pages and components
+frontend/e2e/         Playwright browser tests
+scripts/              evaluation scripts (matching, retrieval experiment, model comparison, end-to-end check)
+deploy/               production configuration and operations scripts
+loadtest/             Locust load test
+data/demo/            demonstration files (fictitious quantities)
 ```
 
-因子库不会打包进镜像。需要时从本机导入到 Docker 里的数据库（数据库端口 5432 开放给本机）：
+## Licence
 
-```bash
-DATABASE_URL=postgresql+psycopg://lca:lca@localhost:5432/lca uv run scripts/import_factors.py
-```
-
-同一份代码靠 `DATABASE_URL` 切换数据库：本机开发默认 SQLite（`data/app.db`），Docker 和部署用 PostgreSQL。
-
-`.env` 里的 `LLM_*`、`SMTP_*` 会由 `docker-compose.yml` 转给后端容器（`.env` 本身不进镜像）。
-
-## 部署到公网服务器（生产配置）
-
-上面的 `docker-compose.yml` 只适合本机：数据库密码写在文件里，数据库和后端的端口都开着，没有 HTTPS。放到公网用另一份 `docker-compose.prod.yml`：
-
-| | 开发配置 `docker-compose.yml` | 生产配置 `docker-compose.prod.yml` |
-|---|---|---|
-| 对外端口 | 8080（网页）、8000（后端）、5432（数据库） | 只有 80 / 443（`proxy`） |
-| 密码、密钥 | 写在文件里（`lca`） | 从 `.env` 读，没填就拒绝启动 |
-| HTTPS | 没有 | `proxy`（Caddy）：`SITE_ADDRESS` 填域名时自动申请、续期证书 |
-| 自己注册 | 默认可以 | 默认关闭（`ALLOW_SIGN_UP=0`），管理员加人 |
-| 因子库 | 从本机导入完整版 | 只有公开版（SEFR + 文献）；ecoinvent 不上服务器 |
-| 容器退出 / 重启后 | 不管 | 自动拉起（`restart: unless-stopped`） |
-
-```
-docker-compose.prod.yml   四个服务：db、backend、frontend、proxy（唯一对外）
-deploy/Caddyfile          proxy 的配置：HTTPS + 几个安全响应头，转给 frontend
-.env.prod.example         生产环境要填的值（模板）
-```
-
-**本机先试跑一遍**（http，不需要域名；项目名是 `cradle`，和开发配置的容器、数据互不影响）：
-
-```bash
-cp .env.prod.example .env.prod      # 填 SITE_ADDRESS=http://localhost、APP_URL=http://localhost、COOKIE_SECURE=0，两个密钥各用 openssl rand -hex 32 生成
-docker compose --env-file .env.prod -f docker-compose.prod.yml up --build --detach --wait
-curl http://localhost/api/v1/health                                   # {"status":"ok"}
-docker compose --env-file .env.prod -f docker-compose.prod.yml down   # 停掉；加 --volumes 连数据一起删
-```
-
-**服务器上**（Linux，已装 Docker；只有 80、443 端口对外开放；管理用 AWS Systems Manager 的 Session Manager，不开 22，见下面“运维”）：
-
-```bash
-git clone <仓库> && cd lca-harmonization-agent
-cp .env.prod.example .env           # 填值；文件里的 COMPOSE_FILE 让下面的命令默认用生产配置
-docker compose up --build --detach --wait
-docker compose exec backend python backend/app/users.py create-admin   # 第一个管理员
-```
-
-**公开版因子库**：ecoinvent 是商业许可数据，不离开本机。先在本机导出只含公开来源的文件，再只把这个文件夹传到服务器：
-
-```bash
-uv run scripts/import_factors.py --export-public data/public    # 本机：写出 data/public/factors.csv（+ 文献因子的 reference_product）
-scp -r data/public <服务器>:lca-harmonization-agent/data/         # 传到服务器
-docker compose exec backend python scripts/import_factors.py --sources public --data-dir data/public   # 服务器上：导入
-```
-
-**代码还没提交、或服务器上不用 git 时**：在本机 `deploy/upload.sh <服务器 IP> --dry-run` 先看会传哪些文件，再去掉 `--dry-run` 真的传（只传代码和 `data/public/`；真实数据、`.env`、开发配置都不传）。`scp` 和 `upload.sh` 走 SSH：服务器平时不开 22，需要时在安全组里临时只对自己的 IP 开 22，传完删掉这条规则。
-
-**没有域名时**用 `<IP>.sslip.io`（一个把名字里的 IP 原样解析回去的免费 DNS 服务），这样也能拿到 HTTPS 证书：`.env` 里 `SITE_ADDRESS=203-0-113-10.sslip.io`、`APP_URL=https://203-0-113-10.sslip.io`。EC2 没有固定 IP 时每次开机 IP 都会变，开机后在服务器上运行 `deploy/set-address.sh`：自动读出新 IP、改好这两行并重启容器。
-
-更新版本：`deploy/update.sh`（拉 main → 改地址 → 构建并重启 → 清理旧镜像 → 体检 `deploy/check.sh`：健康 + 安全响应头，不过就以失败结束）。正常情况下不用手动运行，见下面“持续部署”。
-
-### 持续部署（CD）
-
-服务器上的代码是 `git clone` 下来的 main（用只读的 deploy key：GitHub 仓库 Settings → Deploy keys），更新只做一件事：`deploy/update.sh`。有两个时机自动运行它：
-
-| 时机 | 怎么触发 | 文件 |
-|---|---|---|
-| 服务器开机时 | systemd 服务 `cradle-update`：等 Docker 起来后运行 | `deploy/cradle-update.service` |
-| 合并到 main、CI 全部通过后 | GitHub Actions 的 **Deploy** 工作流：服务器开着 → 通过 AWS SSM 让它运行；关着 → 跳过（下次开机会更新） | `.github/workflows/deploy.yml` |
-
-为什么用 SSM 而不是 SSH：服务器不开 22 端口（11/23 起），GitHub 的机器也就连不进来；SSM 是服务器上的 agent 主动连到 AWS，命令顺着这条连接下发，不用开任何入站端口。GitHub 用 **OIDC** 换一个短期的 AWS 身份，仓库里不存任何 AWS 密码。
-
-一次性设置：
-1. 服务器上安装开机服务：`sudo cp ~/cradle/deploy/cradle-update.service /etc/systemd/system/ && sudo systemctl daemon-reload && sudo systemctl enable cradle-update`（看结果：`journalctl -u cradle-update -b`）
-2. EC2 实例挂一个 IAM 角色，带 `AmazonSSMManagedInstanceCore` 权限（让 SSM 能管理它；Ubuntu 官方镜像自带 SSM agent）
-3. IAM 添加 OIDC 身份提供者 `token.actions.githubusercontent.com`（audience `sts.amazonaws.com`），建一个只允许本仓库 main 扮演的角色（信任条件的 `sub` 要写 GitHub 现在发的带数字 ID 的格式：`repo:<用户名>@<用户ID>/<仓库名>@<仓库ID>:ref:refs/heads/main`；只写名字的老格式会被拒绝。实际值可在 CloudTrail → Event history 里被拒的 `AssumeRoleWithWebIdentity` 记录的 `userName` 看到），权限只有：查实例（`ec2:DescribeInstances`）、对这台机器发 `AWS-RunShellScript`（`ssm:SendCommand`）、看结果（`ssm:GetCommandInvocation`）
-4. 仓库 Settings → Secrets and variables → Actions → **Variables**：`AWS_DEPLOY_ROLE_ARN` = 上一步角色的 ARN（不是密钥，所以放 Variables）。没设时 Deploy 工作流直接跳过
-
-手动部署一次：GitHub → Actions → Deploy → Run workflow。（数据库结构由后端启动时的 `alembic upgrade head` 自动升级，数据在 `db-data` 卷里不受影响）。看日志：`docker compose logs -f backend`。
-
-### 运维（Operations）和备份
-
-**进服务器**：EC2 → 勾选实例 → Connect → **Session Manager** → Connect（浏览器里的终端，登录成 `ssm-user`；先 `sudo -iu ubuntu` 换成运行系统的用户）。安全组不开 22，SSH 不再使用；`cradle-key` 密钥对保留，只在 SSM 出问题时临时开 22 应急。
-
-**日常操作不用进服务器**：GitHub → Actions → **Operations** → Run workflow，选一个动作，结果在这次运行的 Summary 里（`.github/workflows/operations.yml`，经 SSM 在服务器上运行 `deploy/ops.sh`；只能选固定动作，不能运行任意命令；服务器要开着）：
-
-| 动作 | 做什么 |
-|---|---|
-| `status` | 当前版本、运行时间、硬盘、Docker 占用、容器状态、已有备份，最后体检（`deploy/check.sh`） |
-| `logs` | 最近的日志：选容器（all / backend / frontend / db / proxy）和行数（1–2000；输出超过约 24,000 字符时 SSM 只返回前面部分） |
-| `backup` | `pg_dump` 数据库 → 服务器 `~/backups/cradle-<UTC 时间>.dump`，确认能被 `pg_restore` 读出才算成功，只留最新 7 份 |
-| `verify-backup` | 把最新一份备份恢复到临时数据库 `cradle_restore_check`，列出各表行数和数据库版本（和正在用的库对照），再删掉临时库 |
-
-同样的命令也能在 Session Manager 里直接运行：`cd ~/cradle && deploy/ops.sh status`。CI 的 Docker job 会在生产配置上真的跑一遍这几个动作，并用 shellcheck 检查 `deploy/*.sh`。
-
-**两层备份**：
-
-| | 什么时候 | 备份什么 | 用来做什么 |
-|---|---|---|---|
-| `backup`（pg_dump） | 手动：改数据库结构、导入大批数据之前 | 只有数据库 | 快速回到某个时间点的数据 |
-| EBS 快照（Data Lifecycle Manager） | 每天自动，留 7 份 | 整块硬盘：代码、`.env`、证书、Docker 卷里的数据库、`~/backups` | 服务器坏了 / 误删东西时整机恢复 |
-
-快照设置（一次，AWS 控制台）：EC2 → Elastic Block Store → **Lifecycle Manager** → Create lifecycle policy → EBS snapshot policy；Target resource type = Instance，Target tag = `Name: cradle-test`；IAM role = Default role；Schedule：每 24 小时一次（UTC 18:00 = 新加坡 02:00），Retention = Count 7；勾选 Copy tags from source。服务器关着时快照照样做（硬盘没变化时增量很小）。
-
-**试恢复快照**（确认快照真的能用，做一次即可）：
-1. Snapshots → 选最新一张 → Actions → Create volume from snapshot（可用区选和服务器相同的）
-2. Volumes → 选新卷 → Actions → Attach volume → 选 `cradle-test`
-3. Session Manager 里：`lsblk` 找到新盘的分区（如 `nvme1n1p1`）→ `sudo mkdir -p /mnt/restore && sudo mount -o ro /dev/nvme1n1p1 /mnt/restore` → 确认 `/mnt/restore/home/ubuntu/cradle/.env` 和 `/mnt/restore/var/lib/docker/volumes/cradle_db-data/` 都在
-4. `sudo umount /mnt/restore` → 控制台 Detach volume → Delete volume
-
-真的要整机恢复时：用快照建卷，换掉服务器的根卷（或从快照建 AMI 再开一台），开机后 `cradle-update` 自动更新到最新 main。
-
-## 持续集成（CI）
-
-每次推送到 main 或提 Pull Request，GitHub Actions 会自动运行（`.github/workflows/ci.yml`），结果显示在 PR 页面的 Checks 里：
-- 后端：ruff lint + 格式检查（`backend/`）+ pytest + **测试覆盖率**（只算 `backend/app`，低于 70% 失败；10/21 为 97%）
-- 前端：oxlint + vitest + **测试覆盖率**（行覆盖率低于 70% 失败；10/21 约 91%）+ 构建
-- **端到端测试（UI，10/26）**：Playwright 用真的 Chromium 打开真的前端和后端，走完一个研究的四步——新建 project / datapoint → 填 Goal & Scope → 导入演示文件（`data/demo/`，73 条）→ 分类 → 匹配因子 → 审核页勾选 ≥ 90% 批量接受 → 手动录入一个因子（11/18）→ 结果页有总量 → Data quality 改一个分 → 导出 Excel（`frontend/e2e/workflow.spec.ts`）。后端由 `backend/tests/e2e_server.py` 启动：全新的临时数据库、样例因子库（`backend/tests/data/`）、不联网的假 LLM（规则很简单，只为走通流程），所以 CI 不需要 key、结果固定；失败时在 Actions 页面下载 playwright-report（每一步的截图和网络请求）
-- **账号的端到端测试（11/2，`frontend/e2e/account.spec.ts`）**：① 自己注册 → 直接进入系统、角色是 Researcher → 退出 → 再登录 ② 忘记密码 → 打开邮件里的重置链接 → 设新密码并登录；旧密码不能用、链接只能用一次 ③ 管理员 Manage users → Add user（Reviewer）→ 临时密码 → 审核人第一次登录必须改密码 → 新建按钮是灰的、后端拒绝新建（403）、菜单里没有 Manage users。测试服务器不真的发邮件：把重置链接记下来，测试用只有 `e2e_server.py` 才有的 `GET /api/v1/e2e/outbox?email=` 读出（正式后端没有这个接口）。这个文件不建研究，和流程测试同时跑也互不影响
-- **安全扫描**：pip-audit（Python 依赖的已知漏洞，按 uv.lock 导出的部署依赖）、Bandit（Python 代码里的常见不安全写法）、npm audit（前端依赖，高危及以上失败；只挡会打包进网页的依赖，vite / vitest 等开发工具的漏洞列出来但不挡合并——11/18 picomatch 的公告还没有修复版本）
-- Docker：构建三个镜像、启动整个系统，访问 http://localhost:8080/api/v1/health 做冒烟测试；再用**生产配置**起一遍（http），确认入口能通、后端和数据库端口从外面连不上；再用 **Trivy** 扫后端和前端镜像（已有修复版的高危漏洞才算失败）和仓库里误提交的密钥
-
-漏洞库每天更新：代码没改，某天安全扫描也可能突然失败——说明某个依赖新公布了漏洞，按提示升级那个包即可（如 `uv lock --upgrade-package <包名>`）。
-
-本机跑同样的检查：
-```bash
-uv run pytest --cov --cov-report=term-missing          # 后端测试 + 覆盖率（列出没测到的行）
-cd frontend && npm run coverage && cd ..                # 前端测试 + 覆盖率
-cd frontend && npx playwright install chromium && npm run e2e && cd ..   # 端到端测试（第一次要先下载浏览器；会自己启动 8000 / 5173，先关掉本机开着的后端和前端）
-uv export --no-dev --no-emit-project --format requirements-txt -o /tmp/req.txt && uvx --from pip-audit==2.10.1 pip-audit -r /tmp/req.txt --disable-pip
-uvx bandit==1.9.4 -r backend/app
-cd frontend && npm audit --audit-level=high --omit=dev && cd ..
-```
-
-## 压力测试和线上安全扫描（NFR-05、NFR-09）
-
-对着**部署好的线上版本**跑（本机开发服务器不代表线上性能）；服务器开着时在 Mac 上运行，报告写到 `loadtest/results/`（不进 Git）。
-
-**Locust 压力测试**（`loadtest/locustfile.py`）：模拟 20 个研究员同时用——每人登录一次，随机看总览、活动表、审核页、结果、热点、Process Map、最近操作、不确定性，每次之间停 1–3 秒。只测不调用 LLM 的接口（分类 / 匹配 / 问答的速度取决于 DeepSeek，还会花 API 费用；它们另按 NFR-04 计时）。结束时对照 NFR-05（每个接口 p95 ≤ 2 s、没有出错）打印结果，不达标退出码为 1：
-
-```bash
-export CRADLE_EMAIL=<账号邮箱> CRADLE_PASSWORD=<密码>     # 先在浏览器里确认能登录：输错 5 次会锁 15 分钟
-uvx locust -f loadtest/locustfile.py --host https://<地址> \
-    --users 20 --spawn-rate 2 --run-time 3m --headless \
-    --csv loadtest/results/run --html loadtest/results/report.html
-```
-
-**OWASP ZAP 基线扫描**：像攻击者一样爬一遍网站，只看响应（不发攻击请求，所以可以对线上跑），检查安全响应头、cookie 设置、信息泄露等常见问题。需要 Docker：
-
-```bash
-docker run --rm -v "$PWD/loadtest/results:/zap/wrk:rw" -t ghcr.io/zaproxy/zaproxy:stable \
-    zap-baseline.py -t https://<地址> -r zap-baseline.html -J zap-baseline.json
-```
-
-退出码 0 = 没有问题，2 = 只有警告（WARN），1 = 有失败（FAIL）；报告 `loadtest/results/zap-baseline.html` 逐条列出问题和修法。
-
-**第一次结果（11/18，t3.small，演示研究 73 条活动）**：
-- Locust 3 分钟 1,705 个请求、0 出错；p95：网页 42 ms、总览 / 活动表 / 结果 / 热点 / Process Map / 最近操作 160–250 ms、审核页 550 ms、不确定性 500 ms、登录 560 ms（Argon2 故意慢），全部请求 360 ms → **NFR-05 通过**
-- NFR-04（11/20，线上、DeepSeek）：演示文件 73 条活动，从点 Classify 到 Match factors 全部完成共 **2 分 36 秒**（< 3 分钟，比要求的 50 条还多）→ **NFR-04 通过**
-- ZAP：60 项通过、0 FAIL、8 WARN。据此在 `deploy/Caddyfile` 加了 Content-Security-Policy 和 Permissions-Policy，`frontend/nginx.conf` 给网页 `no-cache`、给带指纹的 JS / CSS 缓存一年；CI 的生产配置冒烟测试检查这些响应头都在。11/20 重扫发现线上仍没有 CSP、Permissions-Policy：`Caddyfile` 是挂进 proxy 容器的单个文件，部署时 git 更新了文件但 proxy 没重建、还读着旧文件 → `deploy/update.sh` 改为 Caddyfile 有变化时重建 proxy。其余 WARN 不改：Cross-Origin-Embedder-Policy（只有用 SharedArrayBuffer 的网页才需要，加了会挡住 Google Fonts）、Sub Resource Integrity（Google Fonts 的样式表每次按浏览器生成，不能固定指纹）、Timestamp Disclosure（打包后 JS 里的普通数字被误认成时间戳）、Modern Web Application（只是提示这是单页应用）
-- **11/20 重扫（重启服务器让 proxy 读到新 Caddyfile 之后）**：61 项通过、0 FAIL、7 WARN，CSP 和 Permissions-Policy 两项已变成通过 → **NFR-09 通过**。剩下的 WARN 都不改：除了上面四项，还有 CSP 里的 style-src 'unsafe-inline'（Ant Design 用 CSS-in-JS 在运行时插入样式，去掉会让界面失去样式）、Re-examine Cache-control 和 Storable and Cacheable Content（是我们故意设的缓存规则：网页 no-cache、带指纹的 JS / CSS 缓存一年，页面里没有私人数据）
-
-## PoC 第二步：真实数据评估（Week 4，已完成）
-
-基线（362 个真实活动，DeepSeek）：检索召回 76%、Top-1 55%、Top-3 65%。
-
-干净数据集（`data/private/`，由 `scripts/build_clean_dataset.py` 从导师 Matrix 生成，不进 Git）→ 本地 BM25 检索候选因子 → LLM 挑 Top-3 → 与专家答案对比。
-
-```bash
-uv run poc/evaluate.py --retrieval-only                  # 只测检索召回率（不调用 LLM）
-uv run poc/evaluate.py --expand-llm --retrieval-only     # 加 LLM 查询扩展后的召回率
-uv run poc/evaluate.py --subset sample --expand-llm      # 样例合同的 31 个活动
-uv run poc/evaluate.py --expand-llm --runs 3             # 全部 362 个活动，跑 3 次看波动
-```
-
-评估参数：
-- `--max-cands 40`（默认）：每个活动最多发给 LLM 的候选数（使用 `--expand-llm` 时，40 个候选召回 75%，与 60 个只差 1 个百分点）
-- LLM 答案缓存 `outputs/llm_cache.json`：相同请求直接读本地结果，保证可复现；`--fresh` 强制重新请求
-- 429（请求过于频繁）自动重试；402（账户不可用）立即停止；失败超过 5% 的那次不计入汇总
-
-评估脚本（真实数据）发给 LLM 的只有：活动名（已脱敏）、单位、输入/输出方向、候选因子名 / 单位 / 地区。
-
-## 数据准备：从原始 Matrix 重新生成 `data/private/`
-
-`data/private/` 不进 Git。拿到导师的 Matrix 文件后，按顺序运行两个脚本即可重新生成（已验证与现有数据逐字节一致）：
-
-```bash
-uv run scripts/extract_expert_mappings.py <Matrix 文件夹> data/private/expert_mappings_all.csv
-uv run scripts/build_clean_dataset.py <Matrix 文件夹> <SEFR 导出 xlsx> data/private
-uv run scripts/build_factor_impacts.py <Matrix 文件夹> data/private   # ecoinvent 因子的多指标值（CED、ReCiPe）
-```
-
-手工维护、同样放在 `data/private/` 的私有配置：
-- `company_names.txt`：客户公司名单，用于把活动名里的公司名替换成 `[company]`
-- `factor_aliases.csv`：同义因子组（评估时同组算对）
-- `sample_source.txt`：`--subset sample` 用的样例合同关键字
-- `literature_reference_products.csv`（可选）：文献因子代表什么产品（factor_id, reference_product），导入因子库时补进 reference_product，检索要用
-
-## 导入因子库（Issue #3）
-
-把 `data/private/` 里的因子（`factors.csv` + 多指标值 `impact_categories.csv`、`factor_impacts.csv`）导入数据库：
-
-```bash
-uv run alembic upgrade head                           # 先确保表结构是最新的
-uv run scripts/import_factors.py                      # 完整版：ecoinvent + SEFR + 文献（本机开发、评估）
-uv run scripts/import_factors.py --sources public     # 公开版：只有 SEFR + 文献（对外演示、公网部署）
-```
-
-- 来源开关也可以用环境变量 `FACTOR_SOURCES=full|public`；命令行参数优先
-- ecoinvent 是商业许可数据，只在本机使用；已经导入过 ecoinvent 的数据库不能再按公开版导入（公开部署请用新的空数据库）
-- 重复运行是安全的：按因子编号更新，不会产生重复，已有因子的 id 不变
-- 有 `literature_reference_products.csv` 时，空着的 reference_product 用它补上（改了这份文件要重新导入）
-- 影响指标：所有因子都有 GWP100（专家口径）；ecoinvent 因子另有 CED 和 ReCiPe 2016 midpoint (H) 17 个类别；没有数值的不存（不当作 0）
-
-## 演示数据（Week 7）
-
-`data/demo/demo_security_services.xlsx`：给导师、答辩、demo 视频用的演示文件，**可以公开展示**。和导师的 Matrix 同一种 ISO 技术矩阵版式，在 Inventory 页点 Import file 直接导入即可（73 条活动、4 个阶段、3 条阶段链）。
-
-- 底稿是一个文献型的安保服务 Matrix（不是真实客户）：保留活动名、单位、输入 / 输出、阶段和阶段链
-- **所有数量都是虚构的**：原值乘 0.5–1.5 的随机系数再取 3 位有效数字；不带任何因子和因子数值；文件里的 “About this file” 表写明了这些
-- 重新生成（底稿在本机资料文件夹，不进仓库）：`uv run scripts/make_demo_dataset.py "<底稿>.xlsx"`；脚本会用系统自己的抽取代码读回来，核对结构和底稿一致
-- `backend/tests/test_demo_dataset.py` 保证以后改抽取代码时演示文件仍能干净地导入
-
-`data/demo/demo_calculation_sheet.xlsx`（#10）：**脱敏的问卷式计算表**，第三种输入版式的测试和演示用（173 条活动、6 个阶段、4 条链）。
-- 底稿是计算表里的文献型合同（来源是招标文件，不是真实客户）：保留表头、阶段、过程、活动名、输入 / 输出 / 中间流、块的结构和单位
-- **所有数量都是虚构的**（同上的随机系数；中间流的 1 是结构，不变）；说明列只保留带算好数量的行（系统靠它们认 Total、给多条 flow 起名），公司名换成 [company]，其余行写 “Conversion factor”；不带公司 / 合同信息、来源链接、备注和专家选的因子
-- 重新生成：`uv run scripts/make_demo_calculation_sheet.py "<计算表>.xlsx" --sheet <表名>`；脚本读回来核对结构和底稿一致、数量全部换掉、没有公司名
-
-## 数据安全规则
-
-- `.env`（API key）和 `data/private/`（SIMTech 真实数据）都在 `.gitignore` 里，不会上传
-- 导师同意使用任意 AI 服务商；坚持数据最小化：只发脱敏后的活动名、单位、输入/输出方向和候选因子名 / 单位 / 地区，公司信息、数量、专家答案、因子数值都不外发
-- 仓库设为私有
+[MIT](LICENSE)
