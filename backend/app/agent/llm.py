@@ -35,18 +35,28 @@ class LLMClient(Protocol):
 
 
 class OpenAICompatibleClient:
-    def __init__(self, base_url: str, api_key: str, model: str):
+    def __init__(
+        self, base_url: str, api_key: str, model: str, temperature: float | None = 0
+    ):
         from openai import OpenAI  # 用到时才导入：测试不需要它
 
         # max_retries：429（太频繁）/ 5xx 由 SDK 自动等待后重试
         self._client = OpenAI(base_url=base_url, api_key=api_key, max_retries=3)
         self.model = model
+        # temperature=0：尽量让同样的问题得到同样的回答；有的模型（如部分 OpenAI 新模型）不接受这个参数 → None = 不传
+        self.temperature = temperature
+        # 最近一次请求的 token 用量（输入 / 输出分开；多模型对比算费用用）
+        self.last_usage = None
 
     def complete_json(self, system: str, user: str) -> tuple[dict, int]:
         try:
             response = self._client.chat.completions.create(
                 model=self.model,
-                temperature=0,  # 尽量让同样的问题得到同样的回答
+                **(
+                    {}
+                    if self.temperature is None
+                    else {"temperature": self.temperature}
+                ),
                 response_format={"type": "json_object"},
                 messages=[
                     {"role": "system", "content": system},
@@ -57,6 +67,7 @@ class OpenAICompatibleClient:
             Exception
         ) as e:  # 网络、key、账户等问题：交给调用方记为“失败”，不算“答错”
             raise LLMError(f"LLM request failed: {e}") from e
+        self.last_usage = response.usage
         text = response.choices[0].message.content or ""
         tokens = response.usage.total_tokens if response.usage else 0
         try:
