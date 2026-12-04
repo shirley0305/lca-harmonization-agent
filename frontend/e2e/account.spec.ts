@@ -86,11 +86,13 @@ test('an admin adds a reviewer, who can read but not change study data', async (
   await dialog.getByLabel('Name').fill('Rex Reviewer')
   await dialog.getByLabel('Email').fill('rex@example.com')
   await dialog.getByLabel('Role').click()
-  await page.getByTitle('Reviewer', { exact: true }).click()
+  // 只点下拉列表里的选项：选择框本身显示当前值时也带 title="Reviewer"，按 title 找会找到两个
+  await page.locator('.ant-select-item-option[title="Reviewer"]').click()
   await dialog.getByRole('button', { name: 'Create user' }).click()
   const temporary = (await page.getByLabel('Temporary password').innerText()).trim()
   expect(temporary.length).toBeGreaterThanOrEqual(8)
-  await page.getByRole('button', { name: 'Done' }).click()
+  // exact：侧栏里已完成的步骤叫 “Goal & Scope done”“Inventory done”，不加 exact 会一起匹配上
+  await page.getByRole('button', { name: 'Done', exact: true }).click()
   await expect(page.getByRole('cell', { name: 'rex@example.com' })).toBeVisible()
 
   // ---- 审核人（另一个浏览器，账号互不影响）：第一次登录必须先改临时密码 ----
@@ -108,7 +110,8 @@ test('an admin adds a reviewer, who can read but not change study data', async (
   await expect(account).toContainText('Reviewer')
 
   // 能看，不能改：新建项目的按钮是灰的；后端也拒绝；菜单里没有 Manage users
-  await rex.getByText('Choose a study').click()
+  // 按钮名不随状态变：已经有研究时这里显示研究名，没有才显示 “Choose a study”
+  await rex.getByRole('button', { name: 'Switch study' }).click()
   await expect(rex.getByRole('button', { name: '+ New' }).first()).toBeDisabled()
   const refused = await rex.request.post('/api/v1/projects', { data: { name: 'Not allowed' } })
   expect(refused.status()).toBe(403)

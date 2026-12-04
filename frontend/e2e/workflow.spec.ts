@@ -30,7 +30,7 @@ test('a study goes through all four steps in the browser', async ({ page }) => {
   // ---- 新建 project 和 datapoint（侧栏的研究卡片）；停在 All studies，新建后列表要马上出现它 ----
   await page.getByText('All studies', { exact: true }).first().click()
   await expect(page.getByText(/No datapoints yet/)).toBeVisible()
-  await page.getByText('Choose a study').click()
+  await page.getByRole('button', { name: 'Switch study' }).click()
   await page.getByRole('button', { name: '+ New' }).first().click()
   await page.getByLabel('New project name').fill('E2E project')
   await page.getByRole('button', { name: 'Create' }).click()

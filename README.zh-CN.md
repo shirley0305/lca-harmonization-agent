@@ -1,0 +1,124 @@
+# CRADLE
+
+[English](README.md) | **中文**
+
+**C**omprehensive **R**easoning **A**gent for **D**ata-driven **L**ife-cycle **E**valuation：一个 AI 辅助的生命周期评估（LCA）平台。它把不同公司、不同格式的活动数据整合成一份统一的清单，用 LLM Agent 推荐排放因子，再计算并解读环境影响。每条推荐都由研究员审核。
+
+在 A\*STAR 新加坡制造技术研究院（SIMTech）实习期间独立完成（NUS-ISS Industrial Attachment，2026 年 9 月 – 2027 年 1 月）。
+
+## 要解决的问题
+
+做碳足迹研究时，研究员拿到的是一条条活动数据，比如“用电 12,000 kWh”“洗洁精瓶 300 个”。每一条都要在大约 25,000 个排放因子里找到合适的那个，很花专家的时间：
+
+- **关键词规则不够用。** 报纸上的招聘广告，专家选的是印刷纸的因子；洗洁精瓶，选的是瓶子所用塑料的因子。这些都需要判断。
+- **每家公司的数据都不一样。** 表格版式、表头和单位各不相同，要先整合，才能计算。
+
+## 怎么做的
+
+CRADLE 按 ISO 14040/44 的四个步骤来做：
+
+```mermaid
+flowchart LR
+    A[① 目标与范围<br/>功能单位、系统边界、<br/>影响指标] --> B[② 清单<br/>3 种 Excel 版式 + Word 报告表格<br/>→ 一份标准清单]
+    B --> C[③ 影响评估<br/>Agent 推荐因子、<br/>研究员审核、<br/>多指标计算]
+    C --> D[④ 解读<br/>热点、敏感性、<br/>不确定性、GHG 范围]
+```
+
+**排放因子匹配 Agent**（LangGraph）：
+
+```mermaid
+flowchart LR
+    A[活动<br/>名称、单位、输入输出] --> B[LLM 把查询改写成<br/>因子库的用词]
+    B --> C[BM25 检索<br/>候选因子]
+    C --> D[LLM 选出前三个<br/>附理由和置信度]
+    D --> E[代码校验<br/>只接受真实的因子 ID]
+    E --> F[研究员审核<br/>接受 / 改选 / 没有合适的]
+    F -. 纠正 .-> G[(纠错记忆)]
+    G -.-> D
+```
+
+设计原则：
+
+- **LLM 负责选，代码负责算。** 单位换算和所有影响数值都由确定性代码计算，不让 LLM 算。
+- **人在回路中。** Agent 预选，研究员确认；每个决定都写进审计日志。
+- **数据最小化。** 发给 LLM 的只有脱敏后的活动名、单位和候选因子名。
+
+## 效果
+
+在 26 份专家 LCA 工作簿（3 个服务行业）里的 362 条真实活动上测量：
+
+| 指标 | 结果 |
+|---|---|
+| 因子匹配 Top-1 / Top-3（与专家选的因子相同） | **65% / 78%**（最初原型：55% / 65%） |
+| 检索召回率（专家选的因子在候选里） | **90%**（最初原型：76%） |
+| 置信度 ≥ 0.9 的推荐 | **95%** 正确 |
+| 纠错记忆（5 折模拟），Top-1 | 66% → **75%** |
+| 活动分类，与专家一致 | 353 条中 **95%** |
+| 平台算出的总量 vs 专家自己的结果 | 20 个中 **19 个**误差在 1% 以内（剩下 1 个是原始工作簿里的错误） |
+
+部分排序规则是看过同一批专家数据后写的，所以 Top-1 可能偏高，最多约 11 个百分点。这一点作为局限写在报告里。
+
+**检索对照实验：** 在候选名额相同的条件下，比较了关键词（BM25）、向量（bge-small-en-v1.5）和混合（RRF）检索。加上 LLM 改写查询后，BM25 的召回率最高（89.5%，混合检索是 81.2%），所以保留了更简单的方案。对照组还证明：加入向量结果后看似有的提升，其实只来自多给的候选名额。
+
+## 功能
+
+- **清单：** 文件预览；自动识别 3 种 Excel 版式和 Word 报告表格；列映射（先用规则，认不出的表头再问 LLM）；单位标准化；过程图（Process Map）
+- **影响评估：** 因子匹配 Agent、可批量接受的审核页、手动录入因子、纠错记忆、多指标计算（GWP100、CED、ReCiPe 2016）
+- **解读：** 按阶段和类别的热点、贡献最大的活动、完整性检查、敏感性分析（换成 Agent 的其他候选）、Monte Carlo 不确定性（95% 范围）、数据质量评分、GHG Protocol 范围
+- **问答：** planner 加工具调用的 Agent 回答关于研究的问题；回答里的每个数字都来自平台自己的计算
+- **MCP server：** 13 个只读分析工具按 [Model Context Protocol](https://modelcontextprotocol.io) 开放，Claude Desktop 等 MCP 客户端可以直接查询研究
+- **账号：** 研究员、审核人、管理员三种角色，邮件找回密码，审计日志
+- **导出：** Excel 和 JSON，包含活动表、影响结果、摘要和审计日志
+
+## 工程化
+
+- **测试：** 共 579 个自动化测试：后端 432 个（覆盖率 96%）、前端 143 个（行覆盖率 91.5%）、浏览器端到端 4 个（Playwright）
+- **CI：** 每个 PR 都跑 lint、测试、覆盖率、安全扫描（依赖、代码、容器镜像）、Docker 冒烟测试和浏览器测试
+- **CD：** 合并到 `main` 后通过 GitHub Actions → OIDC → SSM 自动部署到 AWS，不存长期云密钥，也不开 SSH 端口
+- **运维：** 每次部署后自动检查健康状态和安全响应头；数据库备份并检查能否恢复；每日磁盘快照
+- **压测和安全测试：** 20 个并发用户、0 错误、p95 低于 400 ms；OWASP ZAP 基线扫描 0 失败
+
+## 技术栈
+
+Python 3.12 · FastAPI · SQLAlchemy + Alembic · LangGraph · OpenAI 兼容的 LLM API（默认 DeepSeek）· React 19 + TypeScript + Vite + Ant Design · PostgreSQL · Docker · GitHub Actions · AWS（EC2、SSM）· pytest · Vitest · Playwright · Locust
+
+## 本地运行
+
+需要：Docker Desktop，以及一个 OpenAI 兼容 LLM 的 API key。
+
+```bash
+cp .env.example .env      # 填 LLM_BASE_URL、LLM_API_KEY、LLM_MODEL
+docker compose up --build
+docker compose exec backend python backend/app/users.py create-admin
+```
+
+浏览器打开 http://localhost:8080 登录。
+
+**仓库里不含排放因子库。** ecoinvent 是商业许可数据，其他来源的版权属于各自的发布方。要用自己的因子，按 `backend/tests/data/` 里样例的列名准备 CSV（`factors.csv`、`impact_categories.csv`、`factor_impacts.csv`），然后运行：
+
+```bash
+DATABASE_URL=postgresql+psycopg://lca:lca@localhost:5432/lca \
+  uv run scripts/import_factors.py --data-dir <你的文件夹>
+```
+
+`data/demo/` 里有两份演示文件（数量都是虚构的），可以在 Inventory 页导入。
+
+不用 Docker 的开发方式、部署、CI/CD 和每个功能的详细说明见[开发笔记](docs/dev-notes.md)。
+
+## 目录
+
+```
+backend/app/          FastAPI 应用：抽取、单位、LCIA、解读、导出、账号
+backend/app/agent/    LangGraph Agent：分类、因子匹配、问答
+backend/tests/        后端测试
+frontend/src/         React 页面和组件
+frontend/e2e/         Playwright 浏览器测试
+scripts/              评估脚本（匹配、检索实验、多模型对比、端到端核对）
+deploy/               生产配置和运维脚本
+loadtest/             Locust 压测
+data/demo/            演示文件（数量虚构）
+```
+
+## 许可证
+
+[MIT](LICENSE)
