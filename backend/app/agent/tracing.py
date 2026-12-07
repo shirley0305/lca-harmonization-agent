@@ -1,0 +1,218 @@
+"""LLM 调用追踪（12/7）：每调用一次 LLM，在 llm_call 表里记一行（哪一步、模型、token、耗时、问了什么、答了什么）。
+
+做法 = 装饰器（Decorator）：TracingLLM 和真正的客户端长得一样（都有 complete_json），包在它外面。
+调用方完全不知道自己被记录了：5 处调用 LLM 的代码一行都不用改（同 compare_models.py 里的 MeteredLLM、CachingLLM）。
+
+    调用方 → TracingLLM（掐表、记一行）→ OpenAICompatibleClient → 模型服务
+
+三个原则：
+1. 先攒在内存里，最后一次写（save）：运行结束后（成功或失败都写）、问答回答完以后。
+   为什么不每次调用马上写：流水线整次运行不提交，SQLite 在这期间锁着写入；另开会话马上写会被锁住，
+   每次等 5 秒再失败（12/7 CI 的浏览器测试因此超时）。PostgreSQL 没有这个问题，但本机和测试用 SQLite。
+2. 记录用自己的数据库会话、自己提交：流水线出错回滚时，记录还在（出错时最需要看记录）。
+3. 记录失败绝不影响业务：写不进数据库只打一行日志，回答照常返回。
+"""
+
+import hashlib
+import json
+import logging
+import threading
+import time
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import UTC, datetime
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.agent.ask import SYSTEM as ASK_PROMPT
+from app.agent.classify import SYSTEM_PROMPT as CLASSIFY_PROMPT
+from app.agent.llm import LLMClient, LLMError, LLMFormatError
+from app.agent.match import EXPAND_PROMPT, RANK_PROMPT
+from app.column_mapping import LLM_SYSTEM as COLUMNS_PROMPT
+from app.models import CallStatus, LlmCall
+
+logger = logging.getLogger(__name__)
+
+# 哪一步：按 system prompt 认出来（每一步的 system prompt 都是代码里的一个常量）。
+# 为什么不让调用方传“步骤名”：那样 5 处调用都要改，LLMClient 接口也要改；
+# 匹配的排序步骤还在多个线程里同时调用，按 prompt 认最简单、也不会认错。
+# 问答的 prompt 会填进研究信息（.format），所以按开头一段比，指纹也按模板算。
+STEPS = {
+    "classify": CLASSIFY_PROMPT,
+    "expand": EXPAND_PROMPT,
+    "rank": RANK_PROMPT,
+    "ask": ASK_PROMPT,
+    "columns": COLUMNS_PROMPT,
+}
+PREFIX = 80  # 比较开头多少个字
+
+
+def fingerprint(text: str) -> str:
+    """prompt 的指纹：内容一样 → 指纹一样；改了一个字 → 指纹就变。"""
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:12]
+
+
+def identify_step(system: str) -> tuple[str, str]:
+    """(步骤名, prompt 指纹)。认不出的 prompt 记为 other，指纹按原文算。"""
+    for step, template in STEPS.items():
+        if system[:PREFIX] == template[:PREFIX]:
+            return step, fingerprint(template)
+    return "other", fingerprint(system)
+
+
+def _usage(inner: LLMClient, total: int) -> tuple[int, int]:
+    """输入 / 输出 token。真客户端有 last_usage；假 LLM 没有 → 总数都算输入。"""
+    usage = getattr(inner, "last_usage", None)
+    if usage is None:
+        return total, 0
+    return usage.prompt_tokens or 0, usage.completion_tokens or 0
+
+
+class TracingLLM:
+    """包在任何 LLMClient 外面；datapoint_id、agent_run_id 说明这些调用属于哪份研究、哪次运行。"""
+
+    def __init__(
+        self,
+        inner: LLMClient,
+        session_factory: Callable[[], Session],
+        datapoint_id: int | None = None,
+        agent_run_id: int | None = None,
+    ):
+        self.inner = inner
+        self.model = inner.model  # 调用方会读 llm.model（记进 agent_run）
+        self._session_factory = session_factory
+        self._datapoint_id = datapoint_id
+        self._agent_run_id = agent_run_id
+        self._pending: list[dict] = []  # 还没写进数据库的记录
+        self._lock = threading.Lock()
+
+    def complete_json(self, system: str, user: str) -> tuple[dict, int]:
+        step, prompt_hash = identify_step(system)
+        start = time.perf_counter()
+        try:
+            data, tokens = self.inner.complete_json(system, user)
+        except LLMFormatError as e:
+            self._record(step, prompt_hash, user, start, CallStatus.BAD_FORMAT,
+                         e.text, str(e), e.tokens)  # fmt: skip
+            raise
+        except LLMError as e:
+            self._record(step, prompt_hash, user, start, CallStatus.ERROR,
+                         None, str(e), 0)  # fmt: skip
+            raise
+        self._record(step, prompt_hash, user, start, CallStatus.OK,
+                     json.dumps(data, ensure_ascii=False), None, tokens)  # fmt: skip
+        return data, tokens
+
+    def _record(
+        self,
+        step: str,
+        prompt_hash: str,
+        request: str,
+        start: float,
+        status: CallStatus,
+        response: str | None,
+        error: str | None,
+        tokens: int,
+    ) -> None:
+        input_tokens, output_tokens = _usage(self.inner, tokens)
+        row = {
+            "step": step,
+            "datapoint_id": self._datapoint_id,
+            "agent_run_id": self._agent_run_id,
+            "model": self.model,
+            "status": status,
+            "input_tokens": input_tokens,
+            "output_tokens": output_tokens,
+            "latency_ms": round((time.perf_counter() - start) * 1000),
+            "prompt_hash": prompt_hash,
+            "request": request,
+            "response": response,
+            "error": error[:2000] if error else None,
+            "created_at": datetime.now(UTC),
+        }
+        with self._lock:  # 排序步骤在多个线程里同时调用
+            self._pending.append(row)
+
+    def save(self) -> None:
+        """把攒下的记录一次写进数据库（自己的会话、自己提交）。写失败只打日志，绝不影响业务。"""
+        with self._lock:
+            rows, self._pending = self._pending, []
+        if not rows:
+            return
+        try:
+            with self._session_factory() as session:
+                session.add_all(LlmCall(**row) for row in rows)
+                session.commit()
+        except Exception:
+            logger.exception("Could not record %d LLM calls", len(rows))
+
+
+def traced(
+    llm: LLMClient,
+    session: Session,
+    datapoint_id: int | None = None,
+    agent_run_id: int | None = None,
+) -> TracingLLM:
+    """接口里用：记录写进和这个请求同一个数据库，但用自己的会话（自己提交，不跟请求一起回滚）。
+
+    用请求会话的连接（bind）开新会话，而不是全局的 SessionLocal：测试里请求用的是内存数据库，
+    记录也就写进内存数据库，绝不会写到真的 data/app.db。
+    """
+    engine = session.get_bind()
+    return TracingLLM(llm, lambda: Session(engine), datapoint_id, agent_run_id)
+
+
+# ---------- 看记录：按步骤汇总（scripts/llm_trace_report.py 打印成表） ----------
+
+
+@dataclass
+class StepSummary:
+    step: str
+    calls: int
+    failed: int  # error + bad_format
+    avg_ms: int
+    p95_ms: int  # 95% 的调用不超过这个时间（比平均更能看出“偶尔很慢”）
+    input_tokens: int
+    output_tokens: int
+    prompts: int  # 用过几个不同的 prompt（指纹）：大于 1 = 这段时间里 prompt 改过
+
+
+def _p95(values: list[int]) -> int:
+    ordered = sorted(values)
+    return ordered[max(0, -(-len(ordered) * 95 // 100) - 1)]
+
+
+def summarize(
+    session: Session,
+    datapoint_id: int | None = None,
+    agent_run_id: int | None = None,
+    since: datetime | None = None,
+) -> tuple[list[StepSummary], list[LlmCall]]:
+    """(每一步的汇总, 最慢的 5 次调用)。可以只看某份研究、某次运行、某个时间以后。"""
+    query = select(LlmCall)
+    if datapoint_id is not None:
+        query = query.where(LlmCall.datapoint_id == datapoint_id)
+    if agent_run_id is not None:
+        query = query.where(LlmCall.agent_run_id == agent_run_id)
+    if since is not None:
+        query = query.where(LlmCall.created_at >= since)
+    rows = list(session.scalars(query))
+    by_step: dict[str, list[LlmCall]] = {}
+    for c in rows:
+        by_step.setdefault(c.step, []).append(c)
+    summary = [
+        StepSummary(
+            step=step,
+            calls=len(cs),
+            failed=sum(c.status != CallStatus.OK for c in cs),
+            avg_ms=round(sum(c.latency_ms for c in cs) / len(cs)),
+            p95_ms=_p95([c.latency_ms for c in cs]),
+            input_tokens=sum(c.input_tokens for c in cs),
+            output_tokens=sum(c.output_tokens for c in cs),
+            prompts=len({c.prompt_hash for c in cs}),
+        )
+        for step, cs in sorted(by_step.items())
+    ]
+    slowest = sorted(rows, key=lambda c: c.latency_ms, reverse=True)[:5]
+    return summary, slowest

@@ -1,9 +1,10 @@
 """数据库表（ORM 模型）：一个类 = 一张表，一个属性 = 一列。
 
-与 Detailed Design 的 ER 图一一对应（第 1–3 节 + 第 7 节 v0.2 的改动），目前 20 张表，分 3 组：
+与 Detailed Design 的 ER 图一一对应（第 1–3 节 + 第 7 节 v0.2 的改动），目前 21 张表，分 3 组：
 - 输入数据：project、datapoint、life_cycle_stage、datapoint_impact_category、source_file、process、
   process_link、activity、quality_flag
-- 匹配与审核：app_user、ef_mapping、mapping_suggestion、unit_conversion、agent_run、audit_log
+- 匹配与审核：app_user、ef_mapping、mapping_suggestion、unit_conversion、agent_run、audit_log、
+  llm_call（12/7 加：每次调用 LLM 的记录，见 app/agent/tracing.py）
 - 因子库：factor_source、emission_factor、impact_category、factor_impact、correction_memory（Should S2）
 """
 
@@ -78,6 +79,12 @@ class RunStatus(enum.StrEnum):
     RUNNING = "running"
     SUCCEEDED = "succeeded"
     FAILED = "failed"
+
+
+class CallStatus(enum.StrEnum):
+    OK = "ok"  # 拿到了合格的 JSON
+    BAD_FORMAT = "bad_format"  # 有回答，但不是合格的 JSON
+    ERROR = "error"  # 请求本身失败（网络、key、限流等）
 
 
 # ---------- 第 1 组：输入数据 ----------
@@ -413,6 +420,36 @@ class MappingSuggestion(Base):
     confidence: Mapped[float] = mapped_column(Float)
 
     mapping: Mapped[EfMapping] = relationship(back_populates="suggestions")
+
+
+class LlmCall(Base):
+    """一次 LLM 调用的记录（追踪）：哪一步、哪个模型、花了多少 token 和时间、问了什么、答了什么。
+
+    为什么要：出错时能查“当时模型看到了什么、怎么回答的”；能统计哪一步最慢 / 最贵；换模型、改 prompt 前后可对比。
+    只记脱敏后的内容（发给 LLM 的本来就是脱敏后的）；system prompt 是代码里的常量，只存它的指纹（prompt_hash），
+    指纹变了 = prompt 改过。datapoint_id、agent_run_id 故意不设外键（同 audit_log）：记录不能挡住删除。
+    """
+
+    __tablename__ = "llm_call"
+    __table_args__ = (enum_check("status", CallStatus),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    # 哪一步：classify / expand / rank / ask / columns
+    step: Mapped[str] = mapped_column(String(30), index=True)
+    datapoint_id: Mapped[int | None] = mapped_column(index=True)
+    agent_run_id: Mapped[int | None] = mapped_column(index=True)
+    model: Mapped[str] = mapped_column(String(100))
+    status: Mapped[CallStatus] = mapped_column(str_enum(CallStatus))
+    input_tokens: Mapped[int] = mapped_column(default=0)
+    output_tokens: Mapped[int] = mapped_column(default=0)
+    latency_ms: Mapped[int] = mapped_column(default=0)
+    prompt_hash: Mapped[str] = mapped_column(String(12))
+    request: Mapped[str] = mapped_column(Text)  # user prompt（脱敏后）
+    response: Mapped[str | None] = mapped_column(Text)  # 模型原样的回答；请求失败时为空
+    error: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now, index=True
+    )
 
 
 class AuditLog(Base):
