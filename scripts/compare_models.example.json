@@ -16,7 +16,10 @@
     "api_key_env": "QWEN_API_KEY",
     "price_input_per_million": 0.15,
     "price_output_per_million": 0.47,
-    "currency": "USD"
+    "currency": "USD",
+    "extra_body": {
+      "enable_thinking": false
+    }
   },
   {
     "label": "openai",

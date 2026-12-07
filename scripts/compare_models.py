@@ -7,7 +7,9 @@
 - 费用：输入 / 输出 token × 价格（价格自己填，见下面的配置文件）
 
 模型写在配置文件 data/private/compare_models.json（不进仓库；格式见 scripts/compare_models.example.json）：
-key 不写在配置里，只写 .env 里变量的名字（api_key_env）；不接受 temperature=0 的模型写 "temperature": null。
+key 不写在配置里，只写 .env 里变量的名字（api_key_env）；不接受 temperature=0 的模型写 "temperature": null；
+服务商自己的参数写 "extra_body"（如千问默认开思考模式，写 {"enable_thinking": false} 关掉，和另外两个模型同一档比）。
+注意缓存的 key 只含模型名：改了 extra_body 要用 --fresh 重问。
 LLM 回答缓存在 outputs/match_llm_cache.json，按模型分开（缓存的 key 含模型名）：第一次跑一个模型才花钱，
 以后重跑不再请求。要量速度和费用，那个模型第一次跑时的数字才算数（脚本会写明有多少来自缓存）。
 
@@ -134,7 +136,11 @@ def main() -> None:
             continue
         meter = MeteredLLM(
             OpenAICompatibleClient(
-                m["base_url"], key, m["model"], m.get("temperature", 0)
+                m["base_url"],
+                key,
+                m["model"],
+                m.get("temperature", 0),
+                m.get("extra_body"),
             )
         )
         llm = CachingLLM(

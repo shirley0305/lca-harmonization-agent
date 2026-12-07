@@ -19,6 +19,7 @@ from app.agent.classify import CATEGORIES
 from app.agent.graph import UNCLASSIFIED
 from app.agent.llm import LLMClient, LLMError, llm_from_env
 from app.agent.runner import active_run, execute_run
+from app.agent.tracing import traced
 from app.api.errors import api_error
 from app.api.types import UtcDatetime, ghg_out
 from app.audit import record
@@ -122,7 +123,11 @@ def start_run(
     session.add(run)
     session.commit()
     background.add_task(
-        execute_run, run.id, session_factory, llm, body.scope == "missing"
+        execute_run,
+        run.id,
+        session_factory,
+        traced(llm, session, datapoint_id, run.id),  # 每次调用 LLM 记一行（llm_call）
+        body.scope == "missing",
     )
     return run_out(run)
 

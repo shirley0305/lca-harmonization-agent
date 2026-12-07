@@ -162,3 +162,63 @@ def test_two_caches_on_one_file_do_not_overwrite_each_other(tmp_path):
     a.save()
     b.save()
     assert len(json.loads(path.read_text("utf-8"))) == 2
+
+
+# ---------- 回归检查（--check）：比较逻辑 ----------
+
+
+def _row(aid, top1=False, top3=False, retrieved=True, failed=False):
+    return {"activity_id": aid, "top1": top1, "top3": top3 or top1,
+            "retrieved": retrieved, "failed": failed}  # fmt: skip
+
+
+def test_outcome_codes_and_rates():
+    rows = [
+        _row("A1", top1=True),
+        _row("A2", top3=True),
+        _row("A3"),
+        _row("A4", retrieved=False),
+        _row("A5", failed=True, retrieved=False),
+    ]
+    s = ev.summarize_outcome(rows)
+    assert s["per_activity"] == {"A1": "1", "A2": "3", "A3": "r", "A4": "x", "A5": "f"}
+    # 失败的不进准确率分母（4 条答了）；召回按全部 5 条算
+    assert (s["top1"], s["top3"], s["recall"], s["failed"]) == (25.0, 50.0, 60.0, 1)
+
+
+def _summary(codes: dict) -> dict:
+    rows = [
+        _row(a, top1=c == "1", top3=c == "3", retrieved=c in "13r", failed=c == "f")
+        for a, c in codes.items()
+    ]
+    return ev.summarize_outcome(rows)
+
+
+def test_same_results_pass():
+    base = _summary({f"A{i}": "1" for i in range(10)})
+    ok, lines = ev.compare_to_baseline(base, base)
+    assert ok and "0 activities got worse, 0 got better." in lines
+
+
+def test_a_drop_beyond_tolerance_fails_and_names_the_activities():
+    base = _summary({f"A{i}": "1" for i in range(10)})
+    now = _summary({**{f"A{i}": "1" for i in range(10)}, "A3": "3"})
+    ok, lines = ev.compare_to_baseline(base, now)  # Top-1 100% → 90%
+    assert not ok
+    assert any(line.startswith("Top-1") and "WORSE" in line for line in lines)
+    assert "  worse: A3 (1->3)" in lines
+
+
+def test_a_small_drop_within_tolerance_passes():
+    base = _summary({f"A{i:02d}": "1" for i in range(100)})
+    now = _summary({**{f"A{i:02d}": "1" for i in range(100)}, "A07": "x"})
+    ok, lines = ev.compare_to_baseline(base, now, tolerance=2.0)  # 只差 1 点
+    assert ok and "1 activities got worse, 0 got better." in lines
+
+
+def test_different_activity_sets_or_many_failures_are_not_comparable():
+    base = _summary({"A1": "1", "A2": "1"})
+    ok, lines = ev.compare_to_baseline(base, _summary({"A1": "1"}))
+    assert not ok and "run the same set" in lines[0]
+    ok, lines = ev.compare_to_baseline(base, _summary({"A1": "1", "A2": "f"}))
+    assert not ok and "not comparable" in lines[0]

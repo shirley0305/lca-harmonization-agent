@@ -7,6 +7,16 @@
   uv run scripts/evaluate_matching.py                                   # 全部 362 个活动
   uv run scripts/evaluate_matching.py --memory-folds 5                 # 纠错记忆（S2）的效果：5 折模拟
   加 --show-misses 列出没检索到 / 没选对的活动；加 --fresh 不用缓存重新问 LLM
+  uv run scripts/evaluate_matching.py --check                           # 回归检查：和基线比，变差就失败（退出码 1）
+  uv run scripts/evaluate_matching.py --update-baseline                 # 把这次结果存为新基线（scripts/eval_baseline.json）
+
+回归检查（12/7）：改了检索、prompt、匹配流水线以后跑一次 --check，防止“改坏了却不知道”。
+- 和单元测试同一个思路，只是守的是“AI 的准确率”而不是“代码的对错”
+- 代码和 prompt 没变时，LLM 的回答全部来自缓存 → 不花钱、结果和基线完全一样；改了 prompt 才会真的问 LLM
+- 总分（召回、Top-1、Top-3）比基线低超过容差（默认 2 个百分点：同一设置三次运行相差约 2 点）就失败，
+  并列出“以前对、现在错”的活动编号，方便用 --show-misses 看原因
+- 只能在本机跑：专家答案和 ecoinvent 因子是私有数据，不进仓库，所以 CI 里跑不了（CI 测的是比较逻辑本身）
+- 基线只存活动编号（A0001…）和结果代码，没有活动名、没有客户信息，可以进仓库
 
 纠错记忆模拟（--memory-folds N）：活动按编号固定分成 N 份；每次用其他 N−1 份的专家选择当“研究员过去的纠正”
 （写进 correction_memory），匹配剩下的一份。同一份活动先不带记忆、再带记忆各跑一次（查询扩展的分批相同，
@@ -58,6 +68,10 @@ from app.units import standardize
 
 DATA = ROOT / "data" / "private"
 OUT = ROOT / "outputs"
+BASELINE = ROOT / "scripts" / "eval_baseline.json"
+# 每个活动的结果代码（从好到差）：1 = Top-1 对；3 = Top-3 里有；r = 检索到了但没选进 Top-3；
+# x = 检索都没检索到；f = 请求失败（不算答错，不进准确率的分母）
+RANK = {"1": 4, "3": 3, "r": 2, "x": 1, "f": 0}
 
 
 def read_csv(name: str) -> list[dict]:
@@ -308,6 +322,73 @@ def pct(hit: int, n: int) -> str:
     return f"{hit}/{n} = {hit / n:.0%}" if n else "-"
 
 
+# ---------- 回归检查（--check / --update-baseline） ----------
+
+
+def outcome_code(row: dict) -> str:
+    if row["failed"]:
+        return "f"
+    if row["top1"]:
+        return "1"
+    if row["top3"]:
+        return "3"
+    return "r" if row["retrieved"] else "x"
+
+
+def summarize_outcome(rows: list[dict]) -> dict:
+    """一次评估的结果：三个总分（百分比）+ 每个活动的结果代码。"""
+    codes = {r["activity_id"]: outcome_code(r) for r in rows}
+    answered = [c for c in codes.values() if c != "f"]
+    n = len(codes)
+
+    def rate(hit: int, total: int) -> float:
+        return round(100 * hit / total, 1) if total else 0.0
+
+    return {
+        "activities": n,
+        "failed": n - len(answered),
+        "recall": rate(sum(c in "13r" for c in codes.values()), n),
+        "top1": rate(sum(c == "1" for c in answered), len(answered)),
+        "top3": rate(sum(c in "13" for c in answered), len(answered)),
+        "per_activity": dict(sorted(codes.items())),
+    }
+
+
+def compare_to_baseline(
+    baseline: dict, current: dict, tolerance: float = 2.0
+) -> tuple[bool, list[str]]:
+    """(通过没有, 报告的每一行)。总分比基线低超过 tolerance 个百分点 = 不通过。"""
+    if set(baseline["per_activity"]) != set(current["per_activity"]):
+        message = (
+            f"The baseline has {baseline['activities']} activities, this run has "
+            f"{current['activities']}: run the same set (no --subset / --limit) to compare."
+        )
+        return False, [message]
+    if current["failed"] > 0.05 * current["activities"]:
+        message = (
+            f"{current['failed']} requests failed - not comparable; run again "
+            "(cached answers are reused)."
+        )
+        return False, [message]
+    ok, lines = True, []
+    for key, label in (("recall", "Recall"), ("top1", "Top-1"), ("top3", "Top-3")):
+        before, now = baseline[key], current[key]
+        worse = now < before - tolerance
+        ok = ok and not worse
+        mark = "WORSE" if worse else "ok"
+        lines.append(
+            f"{label:7s} {before:5.1f}% -> {now:5.1f}%  ({now - before:+.1f})  {mark}"
+        )
+    old, new = baseline["per_activity"], current["per_activity"]
+    broke = sorted(a for a in old if RANK[new[a]] < RANK[old[a]])
+    fixed = sorted(a for a in old if RANK[new[a]] > RANK[old[a]])
+    lines.append(f"{len(broke)} activities got worse, {len(fixed)} got better.")
+    if broke:
+        shown = ", ".join(f"{a} ({old[a]}->{new[a]})" for a in broke[:20])
+        lines.append(f"  worse: {shown}" + (" ..." if len(broke) > 20 else ""))
+    return ok, lines
+
+
 def memory_simulation(acts, answers, folds, llm, truth, identity, names) -> None:
     """--memory-folds：每份活动不带记忆、带记忆各跑一次，按记忆类型分组比较。"""
     before, after = {}, {}
@@ -432,6 +513,17 @@ def main() -> None:
         metavar="N",
         help="纠错记忆（S2）的效果：N 折模拟（会调用 LLM，见文件开头说明）",
     )
+    ap.add_argument(
+        "--check",
+        action="store_true",
+        help="回归检查：和基线比，变差就失败（退出码 1）",
+    )
+    ap.add_argument(
+        "--update-baseline", action="store_true", help="把这次结果存为新基线"
+    )
+    ap.add_argument(
+        "--tolerance", type=float, default=2.0, help="回归检查的容差（百分点）"
+    )
     args = ap.parse_args()
     if args.expand_batch:
         match_graph.EXPAND_BATCH = args.expand_batch  # 只改这次评估，不改系统默认值
@@ -554,6 +646,20 @@ def main() -> None:
             f"WARNING: {failed}/{n} requests failed - the scores are not reliable; run again (cached answers are reused)."
         )
     print(f"details: {OUT / 'matching_eval.csv'}")
+    current = summarize_outcome(out_rows)
+    if args.update_baseline:
+        current = {"model": llm.model, **current}
+        BASELINE.write_text(json.dumps(current, indent=1) + "\n", encoding="utf-8")
+        print(f"baseline saved: {BASELINE}")
+    elif args.check:
+        baseline = json.loads(BASELINE.read_text(encoding="utf-8"))
+        ok, lines = compare_to_baseline(baseline, current, args.tolerance)
+        print(f"\nRegression check against {BASELINE.name} ({baseline['model']}):")
+        for line in lines:
+            print("  " + line)
+        print("  PASSED" if ok else "  FAILED")
+        if not ok:
+            sys.exit(1)
     if args.show_misses:
         for r in out_rows:
             if not r["top3"]:

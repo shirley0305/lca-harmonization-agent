@@ -14,6 +14,7 @@ from sqlalchemy import select
 
 from app.agent.ask import MAX_QUESTION, ask, load_results
 from app.agent.llm import LLMError
+from app.agent.tracing import traced
 from app.api.errors import api_error
 from app.api.runs import LLMFactoryDep
 from app.audit import record
@@ -77,7 +78,13 @@ def ask_question(
     result, no_results = load_results(session, dp)
     try:
         answer = ask(
-            session, dp, result, question, llm_factory(), body.page, no_results
+            session,
+            dp,
+            result,
+            question,
+            traced(llm_factory(), session, datapoint_id),
+            body.page,
+            no_results,
         )
     except LLMError as e:
         return api_error(
