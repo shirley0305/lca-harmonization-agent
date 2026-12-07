@@ -5,18 +5,22 @@
 
     调用方 → TracingLLM（掐表、记一行）→ OpenAICompatibleClient → 模型服务
 
-两个原则：
-1. 记录用自己的数据库会话、马上提交：流水线出错回滚时，记录还在（出错时最需要看记录）。
-2. 记录失败绝不影响业务：写不进数据库只打一行日志，回答照常返回。
+三个原则：
+1. 先攒在内存里，最后一次写（save）：运行结束后（成功或失败都写）、问答回答完以后。
+   为什么不每次调用马上写：流水线整次运行不提交，SQLite 在这期间锁着写入；另开会话马上写会被锁住，
+   每次等 5 秒再失败（12/7 CI 的浏览器测试因此超时）。PostgreSQL 没有这个问题，但本机和测试用 SQLite。
+2. 记录用自己的数据库会话、自己提交：流水线出错回滚时，记录还在（出错时最需要看记录）。
+3. 记录失败绝不影响业务：写不进数据库只打一行日志，回答照常返回。
 """
 
 import hashlib
 import json
 import logging
+import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -80,6 +84,8 @@ class TracingLLM:
         self._session_factory = session_factory
         self._datapoint_id = datapoint_id
         self._agent_run_id = agent_run_id
+        self._pending: list[dict] = []  # 还没写进数据库的记录
+        self._lock = threading.Lock()
 
     def complete_json(self, system: str, user: str) -> tuple[dict, int]:
         step, prompt_hash = identify_step(system)
@@ -109,30 +115,37 @@ class TracingLLM:
         error: str | None,
         tokens: int,
     ) -> None:
-        latency_ms = round((time.perf_counter() - start) * 1000)
         input_tokens, output_tokens = _usage(self.inner, tokens)
+        row = {
+            "step": step,
+            "datapoint_id": self._datapoint_id,
+            "agent_run_id": self._agent_run_id,
+            "model": self.model,
+            "status": status,
+            "input_tokens": input_tokens,
+            "output_tokens": output_tokens,
+            "latency_ms": round((time.perf_counter() - start) * 1000),
+            "prompt_hash": prompt_hash,
+            "request": request,
+            "response": response,
+            "error": error[:2000] if error else None,
+            "created_at": datetime.now(UTC),
+        }
+        with self._lock:  # 排序步骤在多个线程里同时调用
+            self._pending.append(row)
+
+    def save(self) -> None:
+        """把攒下的记录一次写进数据库（自己的会话、自己提交）。写失败只打日志，绝不影响业务。"""
+        with self._lock:
+            rows, self._pending = self._pending, []
+        if not rows:
+            return
         try:
-            # 每次开一个新会话：排序步骤在多个线程里同时调用，会话不能跨线程共用
             with self._session_factory() as session:
-                session.add(
-                    LlmCall(
-                        step=step,
-                        datapoint_id=self._datapoint_id,
-                        agent_run_id=self._agent_run_id,
-                        model=self.model,
-                        status=status,
-                        input_tokens=input_tokens,
-                        output_tokens=output_tokens,
-                        latency_ms=latency_ms,
-                        prompt_hash=prompt_hash,
-                        request=request,
-                        response=response,
-                        error=error[:2000] if error else None,
-                    )
-                )
+                session.add_all(LlmCall(**row) for row in rows)
                 session.commit()
-        except Exception:  # 记录失败绝不影响业务
-            logger.exception("Could not record an LLM call (step=%s)", step)
+        except Exception:
+            logger.exception("Could not record %d LLM calls", len(rows))
 
 
 def traced(

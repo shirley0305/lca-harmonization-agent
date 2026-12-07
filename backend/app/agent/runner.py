@@ -40,6 +40,21 @@ def execute_run(
     only_missing: bool = False,
 ) -> None:
     """后台任务：按 run.kind 跑对应的流水线，边跑边更新进度；出错时把运行标为失败，写了一半的结果全部撤销。"""
+    try:
+        _execute(run_id, session_factory, llm, only_missing)
+    finally:
+        # LLM 调用记录（TracingLLM）在运行结束、数据库会话关掉以后才写：成功、失败都写
+        save = getattr(llm, "save", None)
+        if save:
+            save()
+
+
+def _execute(
+    run_id: int,
+    session_factory: Callable[[], Session],
+    llm: LLMClient,
+    only_missing: bool,
+) -> None:
     with session_factory() as session:
         run = session.get(AgentRun, run_id)
         pipeline = PIPELINES[run.kind]

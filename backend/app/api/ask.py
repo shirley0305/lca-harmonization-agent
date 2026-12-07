@@ -76,20 +76,19 @@ def ask_question(
     if not question:
         return api_error(422, "empty_question", "Type a question about this study.")
     result, no_results = load_results(session, dp)
+    llm = None
     try:
-        answer = ask(
-            session,
-            dp,
-            result,
-            question,
-            traced(llm_factory(), session, datapoint_id),
-            body.page,
-            no_results,
-        )
+        llm = traced(
+            llm_factory(), session, datapoint_id
+        )  # 每次调用 LLM 记一行（llm_call）
+        answer = ask(session, dp, result, question, llm, body.page, no_results)
     except LLMError as e:
         return api_error(
             503, "llm_unavailable", f"The language model could not answer: {e}"
         )
+    finally:
+        if llm is not None:  # 回答完（或失败）后把这次的 LLM 调用记录写进数据库
+            llm.save()
     cited = []
     for activity_id, _ in answer.activities:
         a = session.get(Activity, activity_id)

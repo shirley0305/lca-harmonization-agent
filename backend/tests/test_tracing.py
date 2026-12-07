@@ -1,6 +1,7 @@
 """测试 LLM 调用追踪（app/agent/tracing.py）：每次调用记一行；失败也记；记录失败不影响业务。"""
 
 import threading
+import time
 
 import pytest
 from sqlalchemy import select
@@ -60,6 +61,8 @@ def test_a_successful_call_is_recorded_and_the_answer_passed_through(factory):
     llm = TracingLLM(FakeLLM(lambda s, u: {"ok": True}), factory, 7, 3)
     assert llm.model == "fake"
     assert llm.complete_json(RANK_PROMPT, "activity: diesel") == ({"ok": True}, 100)
+    assert calls(factory) == []  # 先攒在内存里
+    llm.save()
     [c] = calls(factory)
     assert (c.step, c.status, c.datapoint_id, c.agent_run_id) == ("rank", "ok", 7, 3)
     assert c.model == "fake" and c.prompt_hash == fingerprint(RANK_PROMPT)
@@ -82,6 +85,7 @@ def test_a_failed_request_is_recorded_and_the_error_still_raised(factory):
     llm = TracingLLM(Failing(LLMError("timeout")), factory)
     with pytest.raises(LLMError):
         llm.complete_json(EXPAND_PROMPT, "q")
+    llm.save()
     [c] = calls(factory)
     assert c.status == CallStatus.ERROR and c.error == "timeout"
     assert c.response is None and c.step == "expand"
@@ -92,6 +96,7 @@ def test_a_bad_format_answer_keeps_the_raw_text(factory):
     llm = TracingLLM(Failing(error), factory)
     with pytest.raises(LLMFormatError):
         llm.complete_json(SYSTEM_PROMPT, "q")
+    llm.save()
     [c] = calls(factory)
     assert c.status == CallStatus.BAD_FORMAT
     assert c.response == "Sure! Here are the factors…" and c.input_tokens == 42
@@ -105,7 +110,8 @@ def test_recording_failure_never_breaks_the_call(monkeypatch):
     monkeypatch.setattr(tracing.logger, "exception", lambda *a: logged.append(a[0]))
     llm = TracingLLM(FakeLLM(lambda s, u: {"ok": 1}), broken_factory)
     assert llm.complete_json(RANK_PROMPT, "q") == ({"ok": 1}, 100)
-    assert logged == ["Could not record an LLM call (step=%s)"]
+    llm.save()  # 写不进去：只打日志，不抛异常
+    assert logged == ["Could not record %d LLM calls"]
 
 
 def test_token_usage_is_kept_per_thread():
@@ -123,6 +129,7 @@ def test_traced_writes_to_the_same_database_as_the_request(factory):
     with factory() as s:
         llm = traced(FakeLLM(lambda sys, u: {}), s, datapoint_id=1)
     llm.complete_json(SYSTEM_PROMPT, "q")
+    llm.save()
     assert [c.step for c in calls(factory)] == ["classify"]
 
 
@@ -169,3 +176,24 @@ def test_summary_per_step_with_failures_and_slowest(factory):
         assert [c.latency_ms for c in slowest] == [900, 200, 100, 50]
         only_run_2, _ = summarize(s, agent_run_id=2)
         assert [x.step for x in only_run_2] == ["expand"]
+
+
+def test_calls_during_a_run_are_not_blocked_by_its_open_transaction(tmp_path):
+    # 12/7 CI 发现：流水线整次运行不提交，SQLite 锁着写入；每次调用马上写会等 5 秒再失败。
+    # 现在调用时只攒在内存里，运行结束（事务结束）后再写
+    eng = make_engine(f"sqlite:///{tmp_path / 'run.db'}")
+    Base.metadata.create_all(eng)
+    llm = TracingLLM(FakeLLM(lambda s, u: {}), lambda: Session(eng), agent_run_id=1)
+    with Session(eng) as run_session:
+        run_session.add(LlmCall(step="x", model="m", status="ok", prompt_hash="h",
+                                request="holds the write lock"))  # fmt: skip
+        run_session.flush()  # 像流水线一样：写了但没提交
+        start = time.perf_counter()
+        for _ in range(3):
+            llm.complete_json(RANK_PROMPT, "q")
+        assert time.perf_counter() - start < 1  # 没有被锁住
+        run_session.rollback()
+    llm.save()
+    with Session(eng) as s:
+        assert [c.agent_run_id for c in s.scalars(select(LlmCall))] == [1, 1, 1]
+    eng.dispose()
