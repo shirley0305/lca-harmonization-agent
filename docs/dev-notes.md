@@ -62,7 +62,7 @@ backend/app/api/interpretation.py 解读接口
 backend/app/export.py           导出标准数据集：Excel + 同内容 JSON（见下文“导出”）
 backend/app/api/export.py       导出接口
 backend/app/db.py               数据库连接（默认 SQLite 文件 data/app.db，不进 Git）
-backend/app/models.py           数据库表（目前 20 张：ER 图的 18 张 + #7 加的 process、process_link）
+backend/app/models.py           数据库表（目前 21 张：ER 图的 18 张 + #7 加的 process、process_link + 12/7 的 llm_call）
 backend/app/api/projects.py     项目和 datapoint 接口（新建、列出）
 backend/app/api/goal_scope.py   ① Goal & Scope 接口（见下文“Goal & Scope”）
 backend/app/api/errors.py       统一错误格式 {code, message}
@@ -212,7 +212,7 @@ uv run scripts/evaluate_classification.py               # 全部；逐条结果�
 
 - `retrieve.py`：BM25 检索（搬自 PoC）。候选从数据库读、遵守因子库的来源开关；ecoinvent 同名只留一个地区代表（SG > RoW > GLO）；每条最多 40 个候选：原活动名 8 + 12 条，每个 LLM 关键词再补 4 + 8 条（去掉 "per kg" 这类泛泛之词）。本地因子按“名称 + reference_product”检索（文献因子的名称常是论文标题）；清洁化学品指向 "cleaning consumables"
 - `match.py`：两次 LLM 判断的 prompt 和检查——查询扩展（每次 20 条，每条最多 6 个关键词：活动本身、按重量计的物品的主要材料、没有专门数据集的设备的代用产品、货运车型）；排序（候选编成 C01…，只能回这些编号，编造的一律丢掉；每个候选附来源，文献 / SEFR 因子再附 about = 它代表什么产品；prompt 写明新加坡的通行做法：用电用新加坡电网因子、一般废弃物按新加坡焚烧（回收的、车辆和电池除外）、通用产品优先用通用数据集而不是某个品牌型号的研究、清洁化学品用 cleaning consumables、没写车型的货运按轻型商用车、包车按 coach；可以选相近的代用品并注明；连代用品都没有时如实说明）
-- `match_graph.py`：prepare → recall（纠错记忆，见下面 S2）→ expand → retrieve → rank（同时发 4 个请求）→ validate →（不合法的重试一次）→ prefer → save。结果存 `ef_mapping`（预填第 1 名，状态 suggested）和 `mapping_suggestion`（Top-3，每次运行都保留）；请求失败的加 `no_suggestion` 标记，重新运行会再试；**已审核过的活动不动**
+- `match_graph.py`：prepare → recall（纠错记忆，见下面 S2）→ expand → retrieve → rank（同时发 4 个请求）→ validate →（不合法的重试一次）→ review（可选，第二个模型复核没把握的第 1 名，见下面“复核 Agent 实验”；系统默认不开）→ prefer → save。结果存 `ef_mapping`（预填第 1 名，状态 suggested）和 `mapping_suggestion`（Top-3，每次运行都保留）；请求失败的加 `no_suggestion` 标记，重新运行会再试；**已审核过的活动不动**
 
 在网页上运行：Inventory 页顶部 Match factors 卡片点 **Run**（和分类共用同一套后台运行和进度条：`POST /api/v1/datapoints/{id}/runs`，`{"kind": "match"}`；`GET .../runs/latest?kind=match`）。结果用 `GET /api/v1/datapoints/{id}/mappings` 读（每条活动的预填因子、最近一次运行的 Top-3 和理由、是否“没有合适因子 / 没给出建议”），活动表的 **Factor** 列显示 Matched / No suitable factor / No suggestion，悬停看 Agent 选的因子、Top-3 和理由。逐条确认 / 改选在审核页（#9）。跑过之后如果还有没结果的活动（请求失败的、后来新导入的），卡片上会出现 “Match N without suggestions” / “Classify N unclassified”：只处理这些（`{"scope": "missing"}`），已有结果的不动、不再花 token；“Run again” 是全部重跑。
 
@@ -241,7 +241,35 @@ uv run scripts/evaluate_matching.py --memory-folds 5               # 纠错记�
 
 只用活动名时两种方法互补（只有 BM25 找到 27 条、只有向量找到 18 条，向量擅长“意思对、字面不同”，如 business travel → aircraft）；但 LLM 查询扩展已经把活动名改写成因子库的用词，补上了这部分，BM25 再配合同义词和 reference_product 最准。放宽上限多出的召回全部来自名额本身（对照组相同），向量没有额外贡献。所以系统保持 BM25 + LLM 查询扩展，不增加模型依赖（下载约 70 MB、Docker 镜像变大）。
 
-**多模型对比（12/2）**：`uv run scripts/compare_models.py`。同一套匹配流水线换不同的 LLM，比 Top-1 / Top-3、失败条数、每个请求的平均耗时和费用（输入 / 输出 token × 自己填的价格）。模型写在 `data/private/compare_models.json`（格式见 `scripts/compare_models.example.json`；key 只写 `.env` 里变量的名字）。回答按模型分开缓存：一个模型第一次跑才花钱；`--fresh <label>` 重新问一遍来量速度和费用。
+**多模型对比（12/2）**：`uv run scripts/compare_models.py`。同一套匹配流水线换不同的 LLM，比 Top-1 / Top-3、失败条数、每个请求的平均耗时和费用（输入 / 输出 token × 自己填的价格）。模型写在 `data/private/compare_models.json`（格式见 `scripts/compare_models.example.json`；key 只写 `.env` 里变量的名字）。回答按模型分开缓存：一个模型第一次跑才花钱；`--fresh <label>` 重新问一遍来量速度和费用。服务商自己的参数写 `"extra_body"`（如千问默认开思考模式，写 `{"enable_thinking": false}` 关掉，和别的模型同一档比；缓存的 key 含 extra_body）。
+
+12/7 全量结果（362 条，0 失败；DeepSeek 当时开着思考模式）：
+
+| 模型 | Top-1 | Top-3 | 每个请求 | 置信度 ≥ 0.9 的第 1 名准确率 |
+|---|---|---|---|---|
+| DeepSeek（deepseek-flash） | 67.1% | 80.1% | 6.4 秒 | 94.5%（165 条） |
+| OpenAI（gpt-6-luna） | 69.3% | 78.7% | 3.4 秒 | 96.2%（156 条） |
+| Qwen（qwen3.8-flash，关思考） | 64.4% | 75.7% | 4.8 秒 | 86.7%（210 条） |
+
+配对检验（McNemar 精确检验，同一批活动）：DeepSeek 和 OpenAI 没有显著差别（Top-1 p = 0.20，Top-3 p = 0.46）；Qwen 有变弱的迹象（Top-1 比 OpenAI p = 0.01，Top-3 比 DeepSeek p = 0.03），6 组比较做 Bonferroni 校正后都不严格显著。Qwen 的置信度偏高（≥ 0.9 的更多、对的更少），用它会有更多错的建议被当成“可信”。三个模型至少一个答对 Top-1 的有 74%，高于任何单个模型。OpenAI 最快；DeepSeek 每次输出约 1,000 token（思考模式），另两个约 400。系统默认仍用 DeepSeek（准确率差别不显著；改 `.env` 三行即可切换）。
+
+**回归检查（12/7）**：改了检索、prompt、匹配流水线以后，和存好的基线比，防止“改坏了却不知道”：
+```bash
+uv run scripts/evaluate_matching.py --check              # 和 scripts/eval_baseline.json 比；变差 → FAILED（退出码 1），列出变差的活动编号
+uv run scripts/evaluate_matching.py --update-baseline    # 把这次结果存为新基线
+uv run scripts/evaluate_matching.py --check --baseline outputs/xxx.json   # 换一个基线文件
+```
+- 总分（召回、Top-1、Top-3）比基线低超过容差（`--tolerance`，默认 2 个百分点：同一设置几次运行相差约 2 点）就失败；活动集不同或失败的请求超过 5% → 不可比
+- 基线 `scripts/eval_baseline.json` 只存模型名、三个总分和每个活动的结果代码（1 = Top-1 对，3 = Top-3 里有，r = 检索到没排进前 3，x = 没检索到，f = 请求失败），没有活动名和客户信息，所以进仓库
+- 代码和 prompt 没变时 LLM 回答全部来自缓存：不花钱、几秒钟、结果和基线一样；改了 prompt 才真的去问
+- 只能在本机跑（专家答案和 ecoinvent 是私有数据）；CI 里测的是比较逻辑本身（`test_evaluate_matching.py`）
+- 12/7 基线（DeepSeek，开思考）：召回 91.2%、Top-1 67.1%、Top-3 80.1%；结果代码 1 / 3 / r / x = 243 / 47 / 40 / 32
+
+**复核 Agent 实验（12/7）**：`uv run scripts/evaluate_matching.py --review openai --check --baseline <基线>`。排序给出 Top-3 后，第 1 名置信度 < 0.9（`REVIEW_BELOW`）的交给第二个模型（`--review` 后写 `compare_models.json` 里的 label）复核：它看同样的候选和第一个模型的 Top-3、理由，按同一份规则（直接取排序 prompt 的规则段）选出最好的一个；同意就不变，不同意就把它选的放第 1、原来的顺延。防编造（编号必须在候选里）；复核失败或回答不合格 → 保持原样。`match_graph.py` 的 `review` 节点，`run_matching(reviewer=None)` 默认不复核，系统本身不受影响。依据：三个模型“至少一个对”的 Top-1 比单个最好高 5 个点。
+
+**12/8 两个实验的结果（都没采用）：**
+- 关掉 DeepSeek 思考模式（`.env` 的 `LLM_EXTRA_BODY`）：总 token 约 104 万 → 76 万（少约 27%），但召回 91.2 → 89.5%、Top-1 67.1 → 64.1%（−3.0，超过容差）、Top-3 80.1 → 78.7%；配对检验 Top-1 只有开思考对 23 条 vs 只有关思考对 12 条，p = 0.09；查询扩展不思考，关键词也变差。→ 默认继续开思考（`.env` 那行留成注释）
+- 复核 Agent（开思考的系统 + OpenAI 复核置信度 < 0.9 的约 197 条）：93% 同意；改了 13 条：4 条错改对、2 条对改错、7 条错改错；Top-1 67.1 → 67.7%（+0.6），Top-3 80.1 → 80.4%，配对检验 p = 0.69；复核约 43 万 token（相当于匹配本身的约 40%）。→ 提升不显著，不接进系统；代码保留（`run_matching(reviewer=...)`、`--review`，默认关）
 
 ### 审核页（Issue #9）
 
@@ -393,6 +421,24 @@ LCA 第 ④ 步，结果页 Analysis 卡片的 **Breakdown**（热点 + 贡献�
 - 测试：后端用剧本式假 LLM（`tests/test_ask.py`）；浏览器端到端里测试服务器的假 LLM 按剧本选工具、把工具结果写成一句话，走完 “点示例问题 → 回答 → 依据 → 查过的工具”
 - 真实效果在自己电脑上试（云端连不上 DeepSeek）：`uv run scripts/try_ask.py`（列出研究）、`uv run scripts/try_ask.py 2`（问 7 个示例问题，只读）
 
+### LLM 调用追踪（12/7）
+
+每调用一次 LLM 记一行（表 `llm_call`）：哪一步（classify / expand / rank / review / ask）、属于哪份研究和哪次运行、模型、状态（ok / bad_format / error）、输入 / 输出 token、耗时、system prompt 的指纹（`prompt_hash`，12 位；变了 = prompt 改过）、发出的内容（脱敏后）、模型原样的回答、错误信息。出错时能查“当时模型看到了什么、怎么回答的”，也能统计哪一步最慢、最贵，换模型 / 改 prompt 前后可对比。
+
+- `backend/app/agent/tracing.py`：`TracingLLM` 包在任何 LLM 客户端外面（装饰器），5 处调用 LLM 的代码不用改；按 system prompt 开头认出是哪一步（问答的 prompt 填了研究信息，按模板算指纹）
+- 记录先攒在内存里，运行结束后（成功、失败都写）、问答回答完以后一次写进数据库，用自己的会话：流水线整次运行不提交，SQLite 在这期间锁着写入，每次调用马上写会被锁住（12/7 CI 的浏览器测试因此超时）。写失败只打日志，不影响业务
+- 接在分类 / 匹配的运行（带运行编号）和问答上；列映射不记（不属于任何研究）
+- 看记录（只读打开数据库）：
+```bash
+uv run scripts/llm_trace_report.py                  # 每一步的调用次数、失败、平均 / p95 毫秒、token、用过几个 prompt；最慢的 5 次
+uv run scripts/llm_trace_report.py --run 42         # 某一次运行；--datapoint 3 某份研究；--days 7 最近 7 天
+uv run scripts/llm_trace_report.py --show 118       # 某一次调用的全文
+```
+- 12/7 第一次实测（问答，一个问题 5 次调用）就看到一次 bad_format：DeepSeek 的 JSON 模式回了一串空白，问答 Agent 的重试兜住了，页面上看不出来
+- `llm.py` 的 token 用量（`last_usage`）按线程分开存：排序同时有 4 个线程在调用
+
+**服务商参数 `LLM_EXTRA_BODY`（12/7）**：`.env` 里可选写一个 JSON，原样随每个请求发出。DeepSeek 默认开着思考模式（先输出一段推理再回答，慢、输出 token 多），`LLM_EXTRA_BODY={"thinking": {"type": "disabled"}}` 关掉；不合法的 JSON 会给出清楚的配置错误。Docker / 生产配置也会把它传进后端容器。
+
 ### MCP server（12/2）
 
 `backend/app/mcp_server.py` 把研究问答的 12 个工具（加 `list_studies`）按 [MCP](https://modelcontextprotocol.io) 标准开放，Claude Desktop 等支持 MCP 的 AI 客户端可以直接查 CRADLE 里的研究。和问答 Agent 是同一套确定性代码：数字全部来自系统的计算；全部只读（标了 `readOnlyHint`）；活动名是脱敏后的名字。因子名可能来自 ecoinvent（只能本地用）→ 只在本机、对本机数据库运行（stdio），不部署到云上。
@@ -481,6 +527,8 @@ uv run alembic upgrade head                                  # 建表 / 把表�
 uv run alembic revision --autogenerate -m "说明这次改了什么"   # 改了 models.py 之后：自动生成迁移脚本（生成后要人工看一遍）
 uv run alembic downgrade -1                                  # 撤销最近一次迁移
 ```
+
+目前 21 张表（12/7 加了 `llm_call`，见“LLM 调用追踪”）。
 
 ## 前端（React，开发中）
 

@@ -222,3 +222,23 @@ def test_different_activity_sets_or_many_failures_are_not_comparable():
     assert not ok and "run the same set" in lines[0]
     ok, lines = ev.compare_to_baseline(base, _summary({"A1": "1", "A2": "f"}))
     assert not ok and "not comparable" in lines[0]
+
+
+def test_cache_keeps_answers_with_and_without_extra_body_apart(tmp_path):
+    # 关掉思考模式的回答不能覆盖原来的（12/7）；没有额外参数时 key 和以前一样，旧缓存照常能用
+    path = tmp_path / "cache.json"
+    plain = FakeLLM(lambda s, u: {"v": "plain"})
+    first = ev.CachingLLM(plain, path)
+    first.complete_json("sys", "q")
+    first.save()
+    no_think = FakeLLM(lambda s, u: {"v": "no-think"})
+    no_think.extra_body = {"thinking": {"type": "disabled"}}
+    cached = ev.CachingLLM(no_think, path)
+    assert cached.complete_json("sys", "q") == (
+        {"v": "no-think"},
+        100,
+    )  # 没有读到旧回答
+    old_key = ev.hashlib.sha256(
+        ev.json.dumps(["fake", "sys", "q"]).encode()
+    ).hexdigest()
+    assert cached.cache[old_key] == {"v": "plain"}

@@ -28,7 +28,7 @@ from sqlalchemy.orm import Session
 from app.agent.ask import SYSTEM as ASK_PROMPT
 from app.agent.classify import SYSTEM_PROMPT as CLASSIFY_PROMPT
 from app.agent.llm import LLMClient, LLMError, LLMFormatError
-from app.agent.match import EXPAND_PROMPT, RANK_PROMPT
+from app.agent.match import EXPAND_PROMPT, RANK_PROMPT, REVIEW_PROMPT
 from app.column_mapping import LLM_SYSTEM as COLUMNS_PROMPT
 from app.models import CallStatus, LlmCall
 
@@ -42,6 +42,7 @@ STEPS = {
     "classify": CLASSIFY_PROMPT,
     "expand": EXPAND_PROMPT,
     "rank": RANK_PROMPT,
+    "review": REVIEW_PROMPT,
     "ask": ASK_PROMPT,
     "columns": COLUMNS_PROMPT,
 }

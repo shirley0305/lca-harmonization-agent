@@ -97,15 +97,30 @@ class OpenAICompatibleClient:
 
 
 def llm_from_env() -> OpenAICompatibleClient:
-    """按 .env 的 LLM_BASE_URL / LLM_API_KEY / LLM_MODEL 创建客户端。"""
+    """按 .env 的 LLM_BASE_URL / LLM_API_KEY / LLM_MODEL 创建客户端。
+
+    可选 LLM_EXTRA_BODY：服务商自己的参数（JSON），原样随每个请求发出。
+    例：DeepSeek 默认开着思考模式（先输出一段推理再回答，慢、输出 token 多），
+    LLM_EXTRA_BODY={"thinking": {"type": "disabled"}} 关掉（12/7 加）。
+    """
     load_dotenv()
     missing = [
         k for k in ("LLM_BASE_URL", "LLM_API_KEY", "LLM_MODEL") if not os.getenv(k)
     ]
     if missing:
         raise LLMError(f"LLM is not configured: set {', '.join(missing)} in .env.")
+    extra = os.getenv("LLM_EXTRA_BODY", "").strip()
+    try:
+        extra_body = json.loads(extra) if extra else None
+    except json.JSONDecodeError as e:
+        raise LLMError(f"LLM_EXTRA_BODY in .env is not valid JSON: {e}") from e
+    if extra_body is not None and not isinstance(extra_body, dict):
+        raise LLMError("LLM_EXTRA_BODY in .env must be a JSON object.")
     return OpenAICompatibleClient(
-        os.environ["LLM_BASE_URL"], os.environ["LLM_API_KEY"], os.environ["LLM_MODEL"]
+        os.environ["LLM_BASE_URL"],
+        os.environ["LLM_API_KEY"],
+        os.environ["LLM_MODEL"],
+        extra_body=extra_body,
     )
 
 

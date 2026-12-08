@@ -194,3 +194,59 @@ def parse_ranking(answer: dict, candidates: list[Candidate]) -> Ranking | None:
     if answer.get("no_suitable_factor") is True:
         return Ranking(no_suitable_factor=True, reason=str(answer.get("reason") or ""))
     return None
+
+
+# ---- 复核（12/7，第二个 Agent；只在评估脚本里用 --review 打开，效果好再接进系统） ----
+
+# 规则和排序用的同一份（新加坡做法等），复核的人和排序的人按同样的标准判断
+_RULES = RANK_PROMPT.split("Rules:\n", 1)[1].split("- Reply with JSON only")[0]
+
+REVIEW_PROMPT = (
+    "You are a second LCA (life cycle assessment) expert reviewing another expert's "
+    "emission factor (EF) choice for activity data of a Singapore service company.\n"
+    "You see the activity, the CANDIDATES and the first expert's top 3 with reasons. "
+    "Pick the single best candidate. Keep the first expert's rank 1 unless another candidate "
+    "clearly fits the activity better under the rules below.\n"
+    "Rules:\n" + _RULES + "- Reply with JSON only: "
+    '{"best":"C01","agree":true,"confidence":0.9,"reason":"..."}'
+)
+
+# 第 1 名的置信度低于这个才复核（审核页同一个门槛：≥ 0.9 的第 1 名约 95% 是对的，复核它们只是多花钱）
+REVIEW_BELOW = 0.9
+
+
+def review_prompt(
+    item: MatchItem, candidates: list[Candidate], ranking: Ranking
+) -> str:
+    """排序的题目 + 第一个专家的 Top-3（用候选编号指向，理由原样给出）。"""
+    number = {c.id: n for n, c in enumerate(candidates, start=1)}
+    picks = "\n".join(
+        f"  {p.rank}. C{number[p.factor.id]:02d} (confidence {p.confidence:.2f}): {p.reason}"
+        for p in ranking.picks
+    )
+    return rank_prompt(item, candidates) + f"\n\nFIRST EXPERT'S TOP 3\n{picks}"
+
+
+def parse_review(answer: dict, candidates: list[Candidate]) -> Pick | None:
+    """复核的回答 → 它选的第 1 名；编号不在候选里（编造）或置信度不合格 → None（保持原样）。"""
+    if not isinstance(answer, dict):
+        return None
+    m = CANDIDATE_ID.fullmatch(str(answer.get("best", "")))
+    confidence = answer.get("confidence")
+    if not m or not 1 <= int(m.group(1)) <= len(candidates):
+        return None
+    if not isinstance(confidence, int | float) or not 0 <= confidence <= 1:
+        return None
+    reason = "Reviewer: " + str(answer.get("reason") or "")
+    return Pick(candidates[int(m.group(1)) - 1], 1, float(confidence), reason)
+
+
+def apply_review(ranking: Ranking, best: Pick) -> Ranking:
+    """复核同意 → 原样；不同意 → 它选的放第 1，原来的顺延（最多 3 个）。"""
+    if best.factor.id == ranking.picks[0].factor.id:
+        return ranking
+    rest = [p for p in ranking.picks if p.factor.id != best.factor.id][: TOP_N - 1]
+    return Ranking(
+        picks=[best]
+        + [Pick(p.factor, n, p.confidence, p.reason) for n, p in enumerate(rest, 2)]
+    )
