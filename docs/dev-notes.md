@@ -439,6 +439,13 @@ uv run scripts/llm_trace_report.py --show 118       # 某一次调用的全文
 
 **服务商参数 `LLM_EXTRA_BODY`（12/7）**：`.env` 里可选写一个 JSON，原样随每个请求发出。DeepSeek 默认开着思考模式（先输出一段推理再回答，慢、输出 token 多），`LLM_EXTRA_BODY={"thinking": {"type": "disabled"}}` 关掉；不合法的 JSON 会给出清楚的配置错误。Docker / 生产配置也会把它传进后端容器。
 
+**问答 Agent 的评估（12/8）**：`uv run scripts/evaluate_ask.py`（`--show` 打印回答；`--check` / `--update-baseline` 同匹配的回归检查，基线 `scripts/ask_eval_baseline.json`；默认 datapoint 2，在数据库副本上问，不改数据；回答缓存在 `outputs/ask_llm_cache.json`）。12 个固定问题覆盖全部工具 + 一个无关问题（明天的天气）。每题三项检查，都过才算通过：
+- tools：查了该查的工具（列出几个都算对的，用到任意一个就行；无关问题不查）
+- facts：回答里有该有的事实——标准答案由工具现算（确定性代码），不写死：数字差 1% 以内、活动出现在回答依据里
+- grounded：回答里的每个数都能在工具结果里找到（百分比 ↔ 比例也算）；20 以下的整数和年份不查
+
+12/8 第一次（DeepSeek，Pro test）：12/12 通过。局限：只有一份研究；小整数不查出处——例如“还没审核的”在 completeness 里是 16 条、在 review_status 里是 15 条（两个工具的口径不同：Agent 说“没有合适因子”、研究员还没确认的那一条，结果计算算“未审核”，审核进度算“没有合适因子”），回答里两个数都有出处，但放在一起读会让人困惑。
+
 ### MCP server（12/2）
 
 `backend/app/mcp_server.py` 把研究问答的 12 个工具（加 `list_studies`）按 [MCP](https://modelcontextprotocol.io) 标准开放，Claude Desktop 等支持 MCP 的 AI 客户端可以直接查 CRADLE 里的研究。和问答 Agent 是同一套确定性代码：数字全部来自系统的计算；全部只读（标了 `readOnlyHint`）；活动名是脱敏后的名字。因子名可能来自 ecoinvent（只能本地用）→ 只在本机、对本机数据库运行（stdio），不部署到云上。
