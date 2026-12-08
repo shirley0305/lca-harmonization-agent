@@ -87,11 +87,11 @@ A paired test on the same activities (exact McNemar) found no significant differ
 
 ## Engineering
 
-- **Tests:** 606 automated tests: 459 backend (96% coverage), 143 frontend (91.5% line coverage) and 4 browser end-to-end tests (Playwright)
+- **Tests:** 613 automated tests: 466 backend (96% coverage), 143 frontend (91.5% line coverage) and 4 browser end-to-end tests (Playwright)
 - **CI:** linting, tests, coverage, security scanning (dependencies, code, container images), Docker smoke test and browser tests on every pull request
 - **CD:** every merge to `main` is deployed to AWS automatically through GitHub Actions → OIDC → SSM, with no stored cloud keys and no SSH port
 - **Operations:** health and security-header checks after each deployment, database backups with a restore check, daily disk snapshots
-- **LLM observability:** every LLM call is traced (step, model, tokens, latency, prompt fingerprint, request and response) with a report script; an evaluation regression check compares accuracy with a stored baseline after any change to retrieval or prompts
+- **LLM observability:** every LLM call is traced (step, model, tokens, latency, prompt fingerprint, request and response) with a report script; an evaluation regression check compares accuracy with a stored baseline after any change to retrieval or prompts; the question-answering agent has its own 12-question evaluation (right tools, expected facts, and every number traceable to a tool result: 12/12)
 - **Load and security testing:** 20 concurrent users with 0 errors and p95 under 400 ms; OWASP ZAP baseline scan with 0 failures
 
 ## Tech stack

@@ -1,0 +1,68 @@
+{
+ "model": "deepseek-flash",
+ "datapoint": 2,
+ "passed": 12,
+ "questions": 12,
+ "per_question": {
+  "total": {
+   "tools": true,
+   "facts": true,
+   "grounded": true
+  },
+  "hotspot_stage": {
+   "tools": true,
+   "facts": true,
+   "grounded": true
+  },
+  "top_activity": {
+   "tools": true,
+   "facts": true,
+   "grounded": true
+  },
+  "top_share": {
+   "tools": true,
+   "facts": true,
+   "grounded": true
+  },
+  "review": {
+   "tools": true,
+   "facts": true,
+   "grounded": true
+  },
+  "issues": {
+   "tools": true,
+   "facts": true,
+   "grounded": true
+  },
+  "sensitivity": {
+   "tools": true,
+   "facts": true,
+   "grounded": true
+  },
+  "missing": {
+   "tools": true,
+   "facts": true,
+   "grounded": true
+  },
+  "uncertainty": {
+   "tools": true,
+   "facts": true,
+   "grounded": true
+  },
+  "scopes": {
+   "tools": true,
+   "facts": true,
+   "grounded": true
+  },
+  "assumptions": {
+   "tools": true,
+   "facts": true,
+   "grounded": true
+  },
+  "off_topic": {
+   "tools": true,
+   "facts": true,
+   "grounded": true
+  }
+ }
+}

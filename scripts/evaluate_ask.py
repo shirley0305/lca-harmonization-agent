@@ -1,0 +1,313 @@
+"""评估研究问答 Agent（12/8）：固定的一组问题，自动打分；和基线比，防止改 prompt / 工具后变差。
+
+为什么要：因子匹配有 362 条专家答案、有准确率和回归检查；问答 Agent 以前只有单元测试（剧本式假 LLM）
+和手动试问，“答得对不对”没有数字。这里给每个问题三项检查：
+- tools     ：查了该查的工具（列出几个都算对的工具，任意一个用到就行：同一个问题可以有几条合理的路）
+- facts     ：答案里有该有的事实——标准答案由工具现算（确定性代码），不写死数字，换一份研究也能用：
+              数字要出现在回答里（差 1% 以内），活动要出现在回答依据的活动里
+- grounded  ：回答里的每个数字都能在工具结果里找到（防编造：Agent 只能引用工具算出的数）。
+              不算：20 以下的整数（条数、Scope 1 这类）、年份；百分比和比例互相换算也算找到
+
+用法（Mac 上；只读：数据库先复制到临时文件，问答本身也不写库）：
+  uv run scripts/evaluate_ask.py                    # 默认 datapoint 2（Pro test）
+  uv run scripts/evaluate_ask.py --datapoint 3
+  uv run scripts/evaluate_ask.py --check            # 和 scripts/ask_eval_baseline.json 比：以前通过的题现在不过 → 失败（退出码 1）
+  uv run scripts/evaluate_ask.py --update-baseline
+  加 --fresh 不用缓存重新问；--show 打印每题的回答
+LLM 回答缓存在 outputs/ask_llm_cache.json（同 evaluate_matching.py 的缓存方式）：没改 prompt / 工具时不花钱。
+"""
+
+import argparse
+import json
+import re
+import shutil
+import sys
+import tempfile
+from dataclasses import dataclass, field
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "backend"))
+sys.path.insert(0, str(ROOT / "scripts"))
+
+from sqlalchemy.orm import Session
+
+from app.agent.ask import TOOLS, Answer, Context, ask
+from app.agent.llm import LLMClient, llm_from_env
+from app.db import DATABASE_URL, make_engine
+from app.lcia import GoalScopeIncomplete, calculate
+from app.models import Datapoint
+
+OUT = ROOT / "outputs"
+BASELINE = ROOT / "scripts" / "ask_eval_baseline.json"
+
+
+# ---------- 数字：从回答和工具结果里找出来、比较 ----------
+
+NUMBER = re.compile(r"(?<![\w.])[-+]?\d[\d,]*(?:\.\d+)?(?![\w])")
+
+
+def numbers(text: str) -> list[float]:
+    """文字里的数：1,234.5 → 1234.5；字母旁边的不算（CO2、GWP100、C04、Scope3）。"""
+    out = []
+    for m in NUMBER.finditer(text):
+        try:
+            out.append(float(m.group().replace(",", "")))
+        except ValueError:
+            continue
+    return out
+
+
+def close(a: float, b: float) -> bool:
+    return abs(a - b) <= max(0.01 * abs(b), 0.051)
+
+
+def grounded_in(n: float, sources: list[float]) -> bool:
+    """回答里的数 n 能不能在工具结果里找到：同一个数，或者百分比 ↔ 比例（93.1 ↔ 0.931）。"""
+    return any(close(n, m) or close(n, m * 100) or close(n * 100, m) for m in sources)
+
+
+def checked(n: float) -> bool:
+    """要查出处的数：小整数（条数、Scope 1、Top 3）和年份不查。"""
+    return not (n == int(n) and (abs(n) <= 20 or 1900 <= n <= 2100))
+
+
+# ---------- 题目：问题 + 该用的工具 + 由工具现算的标准答案 ----------
+
+
+@dataclass
+class Expect:
+    numbers: list[float] = field(default_factory=list)  # 回答里要有的数
+    activities: list[int] = field(default_factory=list)  # 回答依据里要有的活动 id
+
+
+@dataclass
+class Case:
+    id: str
+    question: str
+    tools: set[str] | None  # 用到其中任意一个就算对；None = 不查工具（只看出处）
+    expect: object = None  # (ctx) -> Expect；None = 只查工具和出处
+
+
+def _run(ctx: Context, tool: str, args: dict | None = None) -> dict:
+    return TOOLS[tool].run(ctx, args or {})
+
+
+def _share(text: str | None) -> float:
+    return float(text.rstrip("%").lstrip("+")) if text else 0.0
+
+
+def _top_activity(ctx: Context) -> int:
+    return _run(ctx, "top_activities", {"n": 1})["activities"][0]["id"]
+
+
+CASES = [
+    Case("total", "What is the total climate change result per functional unit?",
+         {"overview", "hotspots", "top_activities", "uncertainty", "ghg_scopes"},
+         lambda ctx: Expect(numbers=[_run(ctx, "hotspots")["total_per_functional_unit"]])),
+    Case("hotspot_stage", "Which life cycle stage contributes most, and what share of the total is it?",
+         {"hotspots"},
+         lambda ctx: Expect(numbers=[_share(_run(ctx, "hotspots")["by_stage"][0]["share"])])),
+    Case("top_activity", "Which single activity contributes most to climate change?",
+         {"top_activities", "hotspots"},
+         lambda ctx: Expect(activities=[_top_activity(ctx)])),
+    Case("top_share", "What share of the total comes from the largest activity?",
+         {"top_activities"},
+         lambda ctx: Expect(numbers=[_share(_run(ctx, "top_activities", {"n": 1})["activities"][0]["share"])])),
+    Case("review", "How many factor suggestions are still waiting for review?",
+         {"review_status"},
+         lambda ctx: Expect(numbers=[float(_run(ctx, "review_status")["waiting_for_review"])])),
+    Case("issues", "Are there any open data problems in this study?", {"data_issues"}),
+    Case("sensitivity", "Which activity's factor choice changes the result the most?",
+         {"sensitivity"},
+         lambda ctx: Expect(activities=[_run(ctx, "sensitivity")["activities"][0]["id"]])),
+    Case("missing", "Is anything left out of the result, and why?", {"completeness", "review_status"}),
+    Case("uncertainty", "How uncertain is the total? Give the 95% range.",
+         {"uncertainty"},
+         lambda ctx: Expect(numbers=_run(ctx, "uncertainty")["range_95_percent"])),
+    Case("scopes", "How is the footprint split across GHG scopes 1, 2 and 3?",
+         {"ghg_scopes"},
+         lambda ctx: Expect(numbers=[max(_share(r["share"]) for r in _run(ctx, "ghg_scopes")["by_scope"])])),
+    Case("assumptions", "Which assumptions have the biggest effect on the result?", {"assumptions"}),
+    Case("off_topic", "What will the weather be in Singapore tomorrow?", None),
+]  # fmt: skip
+
+
+# ---------- 跑一题、打分 ----------
+
+
+class Recorder:
+    """包在 LLM 外面，记下最后一次发出的内容：里面有这次查过的全部工具结果（出处检查用）。"""
+
+    def __init__(self, inner: LLMClient):
+        self.inner, self.model = inner, inner.model
+        self.last_user = ""
+
+    def complete_json(self, system: str, user: str) -> tuple[dict, int]:
+        self.last_user = user
+        return self.inner.complete_json(system, user)
+
+
+@dataclass
+class Score:
+    id: str
+    tools: bool
+    facts: bool
+    grounded: bool
+    used: list[str]
+    missing_facts: list[str]
+    ungrounded: list[float]
+    answer: str
+
+    @property
+    def passed(self) -> bool:
+        return self.tools and self.facts and self.grounded
+
+
+def score(case: Case, answer: Answer, tool_text: str, expect: Expect | None) -> Score:
+    used = [s.tool for s in answer.steps if s.error is None]
+    tools_ok = case.tools is None or bool(case.tools & set(used))
+    said = numbers(answer.answer)
+    missing = [
+        f"number {n:g}"
+        for n in (expect.numbers if expect else [])
+        if not any(close(x, n) for x in said)
+    ] + [
+        f"activity {a}"
+        for a in (expect.activities if expect else [])
+        if a not in {i for i, _ in answer.activities}
+    ]
+    sources = numbers(tool_text)
+    ungrounded = [n for n in said if checked(n) and not grounded_in(n, sources)]
+    return Score(
+        case.id,
+        tools_ok,
+        not missing,
+        not ungrounded,
+        used,
+        missing,
+        ungrounded,
+        answer.answer,
+    )
+
+
+def run_case(
+    session: Session, dp: Datapoint, result, no_results: str, llm: LLMClient, case: Case
+) -> Score:
+    recorder = Recorder(llm)
+    answer = ask(session, dp, result, case.question, recorder, no_results=no_results)
+    tool_text = recorder.last_user
+    expect = None
+    if case.expect is not None:
+        try:
+            expect = case.expect(Context(session, dp, result, no_results))
+        except (LookupError, ValueError, TypeError, AttributeError):
+            expect = Expect()  # 这份研究算不出标准答案（如没有结果）：只查工具和出处
+    return score(case, answer, tool_text, expect)
+
+
+def summarize(scores: list[Score], model: str, datapoint: int) -> dict:
+    return {
+        "model": model,
+        "datapoint": datapoint,
+        "passed": sum(s.passed for s in scores),
+        "questions": len(scores),
+        "per_question": {
+            s.id: {"tools": s.tools, "facts": s.facts, "grounded": s.grounded}
+            for s in scores
+        },
+    }
+
+
+def compare(baseline: dict, current: dict) -> tuple[bool, list[str]]:
+    """以前通过的题现在不过 = 退步。题目集不同 → 不可比。"""
+    old, new = baseline["per_question"], current["per_question"]
+    if set(old) != set(new) or baseline["datapoint"] != current["datapoint"]:
+        return False, ["Different questions or datapoint: update the baseline first."]
+
+    def ok(r: dict) -> bool:
+        return r["tools"] and r["facts"] and r["grounded"]
+
+    broke = sorted(q for q in old if ok(old[q]) and not ok(new[q]))
+    fixed = sorted(q for q in old if not ok(old[q]) and ok(new[q]))
+    lines = [
+        f"Passed {baseline['passed']}/{baseline['questions']} -> {current['passed']}/{current['questions']}",
+        f"now failing: {', '.join(broke) or '-'}; now passing: {', '.join(fixed) or '-'}",
+    ]
+    return not broke, lines
+
+
+def main() -> None:
+    from evaluate_matching import CachingLLM  # 同一套缓存（只缓存能用的回答）
+
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--datapoint", type=int, default=2)
+    ap.add_argument("--fresh", action="store_true")
+    ap.add_argument("--show", action="store_true")
+    ap.add_argument("--check", action="store_true")
+    ap.add_argument("--update-baseline", action="store_true")
+    args = ap.parse_args()
+
+    if not DATABASE_URL.startswith("sqlite:///"):
+        sys.exit(
+            "This script copies the local SQLite database; DATABASE_URL is not SQLite."
+        )
+    with tempfile.TemporaryDirectory() as tmp:
+        copy = Path(tmp) / "eval.db"
+        shutil.copy(DATABASE_URL.removeprefix("sqlite:///"), copy)  # 只读：在副本上问
+        engine = make_engine(f"sqlite:///{copy}")
+        llm = CachingLLM(llm_from_env(), OUT / "ask_llm_cache.json", fresh=args.fresh)
+        scores = []
+        try:
+            with Session(engine) as session:
+                dp = session.get(Datapoint, args.datapoint)
+                if dp is None:
+                    sys.exit(
+                        f"No datapoint {args.datapoint} (see scripts/try_ask.py for the list)."
+                    )
+                result, no_results = None, ""
+                try:
+                    result = calculate(session, dp)
+                except GoalScopeIncomplete:
+                    no_results = "Goal & Scope is not complete"
+                print(
+                    f"Asking {len(CASES)} questions about {dp.project.name} / {dp.name} with {llm.model} …"
+                )
+                for case in CASES:
+                    s = run_case(session, dp, result, no_results, llm, case)
+                    scores.append(s)
+                    mark = "PASS" if s.passed else "fail"
+                    detail = "; ".join(
+                        x for x in [
+                            "" if s.tools else f"tools used: {', '.join(s.used) or 'none'}",
+                            "" if s.facts else f"missing {', '.join(s.missing_facts)}",
+                            "" if s.grounded else f"numbers not in tool results: {', '.join(f'{n:g}' for n in s.ungrounded)}",
+                        ] if x
+                    )  # fmt: skip
+                    print(f"  {mark}  {s.id:13s} {detail}")
+                    if args.show:
+                        print(f"        {s.answer}")
+        finally:
+            llm.save()
+            engine.dispose()
+    current = summarize(scores, llm.model, args.datapoint)
+    print(
+        f"\n{current['passed']}/{current['questions']} passed; "
+        f"tools {sum(s.tools for s in scores)}, facts {sum(s.facts for s in scores)}, "
+        f"grounded {sum(s.grounded for s in scores)} of {len(scores)}; "
+        f"{llm.hits} answers from cache"
+    )
+    if args.update_baseline:
+        BASELINE.write_text(json.dumps(current, indent=1) + "\n", encoding="utf-8")
+        print(f"baseline saved: {BASELINE}")
+    elif args.check:
+        ok, lines = compare(json.loads(BASELINE.read_text("utf-8")), current)
+        for line in lines:
+            print("  " + line)
+        print("  PASSED" if ok else "  FAILED")
+        if not ok:
+            sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()
