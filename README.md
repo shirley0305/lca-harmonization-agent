@@ -49,9 +49,9 @@ Measured on 362 real activities from 26 expert LCA workbooks in three service se
 
 | What | Result |
 |---|---|
-| Factor matching, Top-1 / Top-3 (same factor as the expert) | **65% / 78%** (first prototype: 55% / 65%) |
-| Retrieval recall (expert's factor among the candidates) | **90%** (first prototype: 76%) |
-| Recommendations with confidence ≥ 0.9 | **95%** correct |
+| Factor matching, Top-1 / Top-3 (same factor as the expert) | **67% / 80%** (first prototype: 55% / 65%) |
+| Retrieval recall (expert's factor among the candidates) | **91%** (first prototype: 76%) |
+| Recommendations with confidence ≥ 0.9 | **94.5%** correct |
 | Correction memory (5-fold simulation), Top-1 | 66% → **75%** |
 | Activity classification, agreement with the expert | **95%** of 353 activities |
 | Platform totals vs the expert's own results | **19 of 20** within 1% (the other one is an error in the source workbook) |
@@ -59,6 +59,21 @@ Measured on 362 real activities from 26 expert LCA workbooks in three service se
 Some ranking rules were written after looking at the same expert data, so Top-1 may be optimistic by up to about 11 percentage points. This is reported as a limitation.
 
 **Retrieval experiment:** I compared keyword (BM25), dense (bge-small-en-v1.5) and hybrid (RRF) retrieval with the same candidate budget. With the LLM query rewriting, BM25 gave the highest recall (89.5% vs 81.2% for hybrid), so the simpler approach was kept. A control group showed that an apparent gain from adding dense results came only from the larger candidate budget.
+
+**Model comparison:** the same pipeline was run on all 362 activities with three fast-tier models:
+
+| Model | Top-1 | Top-3 | Time per request | Top-1 correct when confidence ≥ 0.9 |
+|---|---|---|---|---|
+| DeepSeek (deepseek-flash, default) | 67.1% | 80.1% | 6.4 s | 94.5% |
+| OpenAI (gpt-6-luna) | 69.3% | 78.7% | 3.4 s | 96.2% |
+| Qwen (qwen3.8-flash) | 64.4% | 75.7% | 4.8 s | 86.7% |
+
+A paired test on the same activities (exact McNemar) found no significant difference between DeepSeek and OpenAI (Top-1 p = 0.20). Qwen's high-confidence picks were less reliable, which matters because the review page trusts that threshold. OpenAI was faster and cheaper here; the model is a three-line change in `.env`.
+
+**Experiments not adopted** (both measured with the regression check against the stored baseline):
+
+- *Turning off DeepSeek's reasoning ("thinking") mode* used about 27% fewer tokens but lowered Top-1 by 3 points (67.1% → 64.1%; paired p = 0.09), so reasoning stays on. The setting remains available as `LLM_EXTRA_BODY`.
+- *A second model reviewing low-confidence picks* (a reviewer agent; OpenAI reviewed the ~200 first picks below 0.9) agreed 93% of the time and changed 13 picks: 4 wrong → right, 2 right → wrong, 7 still wrong. Top-1 rose only from 67.1% to 67.7% (p = 0.69) for about 40% more tokens, so the review step stays off by default.
 
 ## Features
 
@@ -72,10 +87,11 @@ Some ranking rules were written after looking at the same expert data, so Top-1 
 
 ## Engineering
 
-- **Tests:** 579 automated tests: 432 backend (96% coverage), 143 frontend (91.5% line coverage) and 4 browser end-to-end tests (Playwright)
+- **Tests:** 606 automated tests: 459 backend (96% coverage), 143 frontend (91.5% line coverage) and 4 browser end-to-end tests (Playwright)
 - **CI:** linting, tests, coverage, security scanning (dependencies, code, container images), Docker smoke test and browser tests on every pull request
 - **CD:** every merge to `main` is deployed to AWS automatically through GitHub Actions → OIDC → SSM, with no stored cloud keys and no SSH port
 - **Operations:** health and security-header checks after each deployment, database backups with a restore check, daily disk snapshots
+- **LLM observability:** every LLM call is traced (step, model, tokens, latency, prompt fingerprint, request and response) with a report script; an evaluation regression check compares accuracy with a stored baseline after any change to retrieval or prompts
 - **Load and security testing:** 20 concurrent users with 0 errors and p95 under 400 ms; OWASP ZAP baseline scan with 0 failures
 
 ## Tech stack

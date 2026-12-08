@@ -9,6 +9,12 @@
   加 --show-misses 列出没检索到 / 没选对的活动；加 --fresh 不用缓存重新问 LLM
   uv run scripts/evaluate_matching.py --check                           # 回归检查：和基线比，变差就失败（退出码 1）
   uv run scripts/evaluate_matching.py --update-baseline                 # 把这次结果存为新基线（scripts/eval_baseline.json）
+  uv run scripts/evaluate_matching.py --review openai --check           # 复核 Agent 实验：第二个模型复核没把握的第 1 名
+  加 --baseline 文件 换一个基线文件（例如先存一份“关掉思考模式”的基线，再比加了复核的）
+
+复核 Agent（12/7 实验）：--review 后面写 data/private/compare_models.json 里的模型 label。
+排序给出 Top-3 后，第 1 名置信度 < 0.9 的再让这个模型看一遍候选和理由，不同意就换第 1 名（app/agent/match.py 的 REVIEW_PROMPT）。
+它的回答和排序的回答存在同一个缓存文件里（key 含模型名，互不影响）。
 
 回归检查（12/7）：改了检索、prompt、匹配流水线以后跑一次 --check，防止“改坏了却不知道”。
 - 和单元测试同一个思路，只是守的是“AI 的准确率”而不是“代码的对错”
@@ -34,6 +40,7 @@ import argparse
 import csv
 import hashlib
 import json
+import os
 import re
 import sys
 import threading
@@ -44,11 +51,12 @@ from types import SimpleNamespace
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "backend"))
 
+from dotenv import load_dotenv
 from sqlalchemy import insert, select
 from sqlalchemy.orm import Session
 
 from app.agent import match, match_graph
-from app.agent.llm import LLMClient, llm_from_env
+from app.agent.llm import LLMClient, OpenAICompatibleClient, llm_from_env
 from app.agent.match import MatchItem, expand_prompt, parse_expansions
 from app.agent.match_graph import run_matching
 from app.agent.memory import activity_key, load_memories, recall
@@ -91,6 +99,10 @@ def usable(system: str, user: str, answer: dict) -> bool:
         n = len(re.findall(r"^C\d{2} \|", user, flags=re.MULTILINE))
         candidates = [SimpleNamespace(id=k) for k in range(n)]
         return match.parse_ranking(answer, candidates) is not None
+    if system == match.REVIEW_PROMPT:
+        n = len(re.findall(r"^C\d{2} \|", user, flags=re.MULTILINE))
+        candidates = [SimpleNamespace(id=k) for k in range(n)]
+        return match.parse_review(answer, candidates) is not None
     return True
 
 
@@ -106,6 +118,8 @@ class CachingLLM:
 
     def __init__(self, inner: LLMClient, path: Path, fresh: bool = False):
         self.inner, self.path, self.model = inner, path, inner.model
+        # 服务商的额外参数（如关掉思考模式）也算进缓存的 key：开 / 关思考的回答分开存，互不覆盖
+        self.variant = getattr(inner, "extra_body", None)
         self.cache = self._read()
         self.fresh = fresh
         self.asked: set[str] = set()  # --fresh 时这次已经问过的（同一次运行里仍然复用）
@@ -117,9 +131,10 @@ class CachingLLM:
         return json.loads(self.path.read_text("utf-8")) if self.path.exists() else {}
 
     def complete_json(self, system: str, user: str) -> tuple[dict, int]:
-        key = hashlib.sha256(
-            json.dumps([self.model, system, user]).encode()
-        ).hexdigest()
+        parts = [self.model, system, user]
+        if self.variant:  # 没有额外参数时 key 和以前一样，旧缓存照常能用
+            parts.insert(1, json.dumps(self.variant, sort_keys=True))
+        key = hashlib.sha256(json.dumps(parts).encode()).hexdigest()
         with self._lock:
             if key in self.cache and (not self.fresh or key in self.asked):
                 self.hits += 1
@@ -232,6 +247,7 @@ def match_and_score(
     names: dict[str, str],
     answers: dict[str, list[str]],
     memory_from: list[dict] | None = None,
+    reviewer: LLMClient | None = None,
 ) -> tuple[list[dict], object]:
     """内存数据库里跑一次系统的 run_matching 并逐条打分。memory_from：这些活动的专家选择先写成纠错记忆。"""
     engine = make_engine("sqlite://")
@@ -257,7 +273,7 @@ def match_and_score(
             )
         session.add_all(rows.values())
         session.flush()
-        result = run_matching(session, dp.id, llm)
+        result = run_matching(session, dp.id, llm, reviewer=reviewer)
 
         code_of = {f.id: f.code for f in session.scalars(select(EmissionFactor))}
         cand_of = {
@@ -288,6 +304,8 @@ def match_and_score(
                     "agent_2": names.get(picks[1], "") if len(picks) > 1 else "",
                     "agent_3": names.get(picks[2], "") if len(picks) > 2 else "",
                     "confidence_1": mapping.suggestions[0].confidence if picks else "",
+                    "reviewer_changed": bool(picks)
+                    and mapping.suggestions[0].reason.startswith("Reviewer:"),
                     "no_suitable": mapping.no_suitable_factor,
                     # 请求失败（没给出建议）不算答错：单独计数，不进准确率的分母（NFR-10）
                     "failed": not picks and not mapping.no_suitable_factor,
@@ -323,6 +341,22 @@ def pct(hit: int, n: int) -> str:
 
 
 # ---------- 回归检查（--check / --update-baseline） ----------
+
+
+def reviewer_from_config(label: str) -> OpenAICompatibleClient:
+    """复核用的模型：从 data/private/compare_models.json 里按 label 找（key 在 .env，配置里只写变量名）。"""
+    models = json.loads((DATA / "compare_models.json").read_text("utf-8"))
+    found = [m for m in models if m["label"] == label]
+    if not found:
+        sys.exit(f"No model labelled {label!r} in data/private/compare_models.json.")
+    m = found[0]
+    load_dotenv()
+    key = os.getenv(m["api_key_env"])
+    if not key:
+        sys.exit(f"{m['api_key_env']} is not set in .env.")
+    return OpenAICompatibleClient(
+        m["base_url"], key, m["model"], m.get("temperature", 0), m.get("extra_body")
+    )
 
 
 def outcome_code(row: dict) -> str:
@@ -524,6 +558,17 @@ def main() -> None:
     ap.add_argument(
         "--tolerance", type=float, default=2.0, help="回归检查的容差（百分点）"
     )
+    ap.add_argument(
+        "--baseline",
+        type=Path,
+        default=BASELINE,
+        help="基线文件（默认 scripts/eval_baseline.json）",
+    )
+    ap.add_argument(
+        "--review",
+        metavar="LABEL",
+        help="复核 Agent：compare_models.json 里的模型 label",
+    )
     args = ap.parse_args()
     if args.expand_batch:
         match_graph.EXPAND_BATCH = args.expand_batch  # 只改这次评估，不改系统默认值
@@ -614,10 +659,20 @@ def main() -> None:
         recurring_activities(acts)
         return
     print(f"Matching {n} activities with {llm.model} …")
+    reviewer = None
+    if args.review:
+        reviewer = CachingLLM(
+            reviewer_from_config(args.review), OUT / "match_llm_cache.json"
+        )
+        print(f"  with {reviewer.model} reviewing first picks below 90% confidence")
     try:
-        out_rows, result = match_and_score(acts, llm, truth, identity, names, answers)
+        out_rows, result = match_and_score(
+            acts, llm, truth, identity, names, answers, reviewer=reviewer
+        )
     finally:
         llm.save()
+        if reviewer:
+            reviewer.save()
     answered, top1, top3, failed = score(out_rows)
     recall_hits = sum(r["retrieved"] for r in out_rows)
 
@@ -645,16 +700,22 @@ def main() -> None:
         print(
             f"WARNING: {failed}/{n} requests failed - the scores are not reliable; run again (cached answers are reused)."
         )
+    if reviewer:
+        changed = sum(r["reviewer_changed"] for r in out_rows)
+        print(
+            f"reviewer: {reviewer.hits} answers from cache; changed the first pick of "
+            f"{changed} activities"
+        )
     print(f"details: {OUT / 'matching_eval.csv'}")
     current = summarize_outcome(out_rows)
     if args.update_baseline:
         current = {"model": llm.model, **current}
-        BASELINE.write_text(json.dumps(current, indent=1) + "\n", encoding="utf-8")
-        print(f"baseline saved: {BASELINE}")
+        args.baseline.write_text(json.dumps(current, indent=1) + "\n", encoding="utf-8")
+        print(f"baseline saved: {args.baseline}")
     elif args.check:
-        baseline = json.loads(BASELINE.read_text(encoding="utf-8"))
+        baseline = json.loads(args.baseline.read_text(encoding="utf-8"))
         ok, lines = compare_to_baseline(baseline, current, args.tolerance)
-        print(f"\nRegression check against {BASELINE.name} ({baseline['model']}):")
+        print(f"\nRegression check against {args.baseline.name} ({baseline['model']}):")
         for line in lines:
             print("  " + line)
         print("  PASSED" if ok else "  FAILED")

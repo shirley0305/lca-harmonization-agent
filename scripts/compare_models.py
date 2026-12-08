@@ -54,6 +54,9 @@ class MeteredLLM:
 
     def __init__(self, inner: OpenAICompatibleClient):
         self.inner, self.model = inner, inner.model
+        self.extra_body = (
+            inner.extra_body
+        )  # 缓存（CachingLLM）按它区分开 / 关思考的回答
         self.calls, self.seconds = 0, 0.0
         self.prompt_tokens = self.completion_tokens = 0
 

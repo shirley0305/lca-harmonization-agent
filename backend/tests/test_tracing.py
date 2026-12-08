@@ -13,7 +13,13 @@ from test_api_runs import answer_all, client, engine, llm_box, start  # noqa: F4
 from app.agent import tracing
 from app.agent.ask import SYSTEM as ASK_PROMPT
 from app.agent.classify import SYSTEM_PROMPT
-from app.agent.llm import FakeLLM, LLMError, LLMFormatError, OpenAICompatibleClient
+from app.agent.llm import (
+    FakeLLM,
+    LLMError,
+    LLMFormatError,
+    OpenAICompatibleClient,
+    llm_from_env,
+)
 from app.agent.match import EXPAND_PROMPT, RANK_PROMPT
 from app.agent.tracing import TracingLLM, fingerprint, identify_step, summarize, traced
 from app.column_mapping import LLM_SYSTEM
@@ -197,3 +203,34 @@ def test_calls_during_a_run_are_not_blocked_by_its_open_transaction(tmp_path):
     with Session(eng) as s:
         assert [c.agent_run_id for c in s.scalars(select(LlmCall))] == [1, 1, 1]
     eng.dispose()
+
+
+# ---------- 12/7：LLM_EXTRA_BODY（关掉思考模式等服务商参数） ----------
+
+
+def _llm_env(monkeypatch, extra: str | None):
+    monkeypatch.setattr("app.agent.llm.load_dotenv", lambda: None)  # 不读本机的 .env
+    for k, v in {
+        "LLM_BASE_URL": "http://x",
+        "LLM_API_KEY": "k",
+        "LLM_MODEL": "m",
+    }.items():
+        monkeypatch.setenv(k, v)
+    if extra is None:
+        monkeypatch.delenv("LLM_EXTRA_BODY", raising=False)
+    else:
+        monkeypatch.setenv("LLM_EXTRA_BODY", extra)
+
+
+def test_extra_body_comes_from_the_env(monkeypatch):
+    _llm_env(monkeypatch, None)
+    assert llm_from_env().extra_body is None
+    _llm_env(monkeypatch, '{"thinking": {"type": "disabled"}}')
+    assert llm_from_env().extra_body == {"thinking": {"type": "disabled"}}
+
+
+@pytest.mark.parametrize("bad", ["{thinking: off}", '["disabled"]'])
+def test_a_bad_extra_body_is_a_clear_configuration_error(monkeypatch, bad):
+    _llm_env(monkeypatch, bad)
+    with pytest.raises(LLMError, match="LLM_EXTRA_BODY"):
+        llm_from_env()

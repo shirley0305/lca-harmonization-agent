@@ -1,4 +1,4 @@
-"""因子匹配流水线（LangGraph）：prepare → recall → expand → retrieve → rank → validate →（重试）→ prefer → save。
+"""因子匹配流水线（LangGraph）：prepare → recall → expand → retrieve → rank → validate →（重试）→ review → prefer → save。
 
   prepare   代码  读活动，脱敏；同名、同单位、同输入输出的合并成一条（已审核过的活动不再匹配）
   recall    代码  翻纠错记忆（S2，memory.py）：原题、相似的题
@@ -6,6 +6,7 @@
   retrieve  代码  BM25 检索，每条最多 40 个候选（retrieve.py）；记忆里的因子排在最前面一定带上
   rank      LLM   每条问一次 Top-3（prompt 里带相似的纠正当例子）；同时发 WORKERS 个请求（几百条一条条问太慢）
   validate  代码  parse_ranking 防编造；不能用的回答进 pending
+  review    LLM   可选（12/7）：第二个模型复核置信度 < REVIEW_BELOW 的第 1 名，不同意就换；没给复核模型时什么都不做
   prefer    代码  原题：研究员记住的因子放第 1 名，LLM 的建议顺延（LLM 失败也照样有建议）
   save      代码  ef_mapping（预填第 1 名，状态 suggested）+ mapping_suggestion（Top-3，带运行编号）；
                   没有合适因子 → no_suitable_factor；没给出建议 → quality_flag no_suggestion（重新运行会再试）
@@ -30,14 +31,19 @@ from app.agent.match import (
     EXPAND_BATCH,
     EXPAND_PROMPT,
     RANK_PROMPT,
+    REVIEW_BELOW,
+    REVIEW_PROMPT,
     TOP_N,
     MatchItem,
     Pick,
     Ranking,
+    apply_review,
     expand_prompt,
     parse_expansions,
     parse_ranking,
+    parse_review,
     rank_prompt,
+    review_prompt,
 )
 from app.agent.memory import (
     MEMORY_CONFIDENCE,
@@ -220,6 +226,42 @@ def route(state: State) -> str:
     return "retry" if state["pending"] and state["attempts"] < MAX_ATTEMPTS else "done"
 
 
+def review(state: State, config: RunnableConfig) -> dict:
+    """第二个 Agent（另一个模型）复核没把握的第 1 名。请求失败或回答不合格 → 保持原样（只是没复核）。"""
+    reviewer: LLMClient | None = _cfg(config, "reviewer")
+    if reviewer is None:
+        return {}
+    by_id = {i.id: i for i in state["items"]}
+    rankings = dict(state["rankings"])
+    todo = [
+        i
+        for i, r in rankings.items()
+        if r.picks and r.picks[0].confidence < REVIEW_BELOW
+    ]
+    tokens, errors = state["tokens"], list(state["errors"])
+
+    def ask(item_id: int) -> tuple[int, dict, int, str | None]:
+        prompt = review_prompt(
+            by_id[item_id], state["candidates"][item_id], rankings[item_id]
+        )
+        try:
+            answer, used = reviewer.complete_json(REVIEW_PROMPT, prompt)
+            return item_id, answer, used, None
+        except LLMError as e:
+            return item_id, {}, 0, f"review: {e}"
+
+    with ThreadPoolExecutor(max_workers=WORKERS) as pool:
+        for future in as_completed([pool.submit(ask, i) for i in todo]):
+            item_id, answer, used, error = future.result()
+            tokens += used
+            if error:
+                errors.append(error)
+            best = parse_review(answer, state["candidates"][item_id])
+            if best is not None:
+                rankings[item_id] = apply_review(rankings[item_id], best)
+    return {"rankings": rankings, "tokens": tokens, "errors": errors}
+
+
 def prefer(state: State) -> dict:
     """原题：研究员记住的因子排第 1（FR-18 验收），LLM 的其他建议顺延到第 2、3 名。
 
@@ -305,6 +347,7 @@ def build_graph():
         ("retrieve", retrieve),
         ("rank", rank),
         ("validate", validate),
+        ("review", review),
         ("prefer", prefer),
         ("save", save),
     ]:
@@ -315,7 +358,8 @@ def build_graph():
     graph.add_edge("expand", "retrieve")
     graph.add_edge("retrieve", "rank")
     graph.add_edge("rank", "validate")
-    graph.add_conditional_edges("validate", route, {"retry": "rank", "done": "prefer"})
+    graph.add_conditional_edges("validate", route, {"retry": "rank", "done": "review"})
+    graph.add_edge("review", "prefer")
     graph.add_edge("prefer", "save")
     graph.add_edge("save", END)
     return graph.compile()
@@ -348,10 +392,12 @@ def run_matching(
     run: AgentRun | None = None,
     on_progress: Callable[[int, int], None] | None = None,
     only_missing: bool = False,
+    reviewer: LLMClient | None = None,
 ) -> MatchingRun:
     """为一个 datapoint 还没审核过的活动匹配因子（重新运行会覆盖上一次的建议）。不 commit。
 
     only_missing=True：只处理还没有建议的活动（请求失败的、从没匹配过的）。
+    reviewer：可选的第二个模型，复核没把握的第 1 名（review 节点；目前只有评估脚本用）。
     """
     if run is None:
         run = AgentRun(datapoint_id=datapoint_id, kind="match")
@@ -382,6 +428,7 @@ def run_matching(
                 "on_progress": on_progress,
                 "run_id": run.id,
                 "only_missing": only_missing,
+                "reviewer": reviewer,
             }
         },
     )
