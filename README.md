@@ -75,6 +75,22 @@ A paired test on the same activities (exact McNemar) found no significant differ
 - *Turning off DeepSeek's reasoning ("thinking") mode* used about 27% fewer tokens but lowered Top-1 by 3 points (67.1% → 64.1%; paired p = 0.09), so reasoning stays on. The setting remains available as `LLM_EXTRA_BODY`.
 - *A second model reviewing low-confidence picks* (a reviewer agent; OpenAI reviewed the ~200 first picks below 0.9) agreed 93% of the time and changed 13 picks: 4 wrong → right, 2 right → wrong, 7 still wrong. Top-1 rose only from 67.1% to 67.7% (p = 0.69) for about 40% more tokens, so the review step stays off by default.
 
+## Screenshots
+
+Demo data with fictitious quantities and the public factor library (SEFR and literature factors only).
+
+**Review:** the agent's suggested factor with its confidence and reason; the researcher accepts in bulk, picks another suggestion, searches the library or enters a factor.
+
+![Review page](docs/images/review.png)
+
+**Results:** impact by life cycle stage and category (darker cells are hotspots) and the top contributing activities.
+
+![Results page](docs/images/results.png)
+
+**Process map:** drawn from the inventory; one process per stage, input (green), output (blue) and intermediate (orange) flows with their quantities.
+
+![Process map](docs/images/process-map.png)
+
 ## Features
 
 - **Inventory:** file preview; automatic layout detection for 3 Excel layouts and Word report tables; column mapping (rules first, LLM for unknown headers); unit standardisation; process map
