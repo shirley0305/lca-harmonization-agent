@@ -5,14 +5,18 @@
 
 为什么是 agent 而不是固定流程：分类、匹配每次都走同样几步（workflow，见 graph.py / match_graph.py）；
 问答要看问题决定查什么——“为什么通勤是热点”要先看热点、再看那几条活动；“还有哪些没审核”要看审核进度。
-所以这里是 planner + tools（学长项目里多智能体的简化版）：
+所以这里是 planner + tools：
 
-    问题 → LLM（planner）选一个工具和参数 → 代码执行工具 → 结果交回 LLM → … → LLM 写回答
+    问题 → LLM 选工具和参数 → 代码执行工具 → 结果交回 LLM → … → LLM 调用 answer 工具写回答
 
 - **工具全是确定性代码**（app/lcia.py、interpretation.py、sensitivity.py、derivation.py、data_checks.py、
   审核状态），数字只来自工具；LLM 不算数，只决定查什么、把读数组织成回答
-- 每一步只用 complete_json（和匹配同一个客户端，测试换 FakeLLM）：LLM 回 {"tool", "args"} 或 {"answer", "activity_ids"}
-- 最多 MAX_STEPS 次工具调用；到了还没回答 → 再问一次、要求只用已有结果回答
+- 12/11 改为**原生 Function Calling**（以前让模型输出 {"tool", "args"} 这样的 JSON、我们自己解析）：
+  工具清单按 OpenAI 的 JSON Schema 格式交给接口（tools 参数），模型回的是结构化的 tool_calls；
+  写回答也是一个工具（answer：text + activity_ids），这样依据的活动是结构化的
+- **流式输出**（12/11）：on_event 不为空时边生成边回调——开始查哪个工具、回答的文字一段段到达（页面经 SSE 逐字显示）
+- **多轮对话**（12/11；12/14 改为最多 10 轮、合计 ≤ 6,000 字）：history 带上最近的问题和回答，可以追问“那第二大的呢”
+- 最多 MAX_STEPS 次工具调用；到了还没回答 → 只给 answer 工具，要求用已有结果回答
 - 回答引用的活动必须在工具结果里出现过（防编造）；没出现过的去掉
 - 发给 LLM 的活动名用脱敏后的 name_scrubbed（和匹配一样，NFR-07 数据最小化）
 """
@@ -25,7 +29,8 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.agent.llm import LLMClient, LLMFormatError
+from app.agent.grounding import ungrounded
+from app.agent.llm import ChatClient
 from app.data_checks import CHECKS, find_issues
 from app.dqr import DIMENSIONS
 from app.ghg_scope import ghg_scope, label
@@ -238,6 +243,7 @@ def review_status(ctx: Context, args: dict) -> dict:
         "approved": [],
         "waiting_for_review": [],
         "low_confidence_among_waiting": [],
+        "agent_found_no_factor_among_waiting": [],
         "no_suitable_factor": [],
         "not_matched_yet": [],
     }
@@ -249,12 +255,20 @@ def review_status(ctx: Context, args: dict) -> dict:
             and not m.no_suitable_factor
         ):
             groups["not_matched_yet"].append(a)
-        elif m.no_suitable_factor:
+        elif m.status == MappingStatus.REJECTED or (
+            m.status == MappingStatus.APPROVED and m.chosen_factor_id is None
+        ):
+            # 研究员确认过“没有合适因子”（和 lcia.py 的口径一致）
             groups["no_suitable_factor"].append(a)
         elif m.status == MappingStatus.APPROVED:
             groups["approved"].append(a)
         else:
+            # 还没审核，包括 Agent 说“没有合适因子”、研究员还没确认的：
+            # 和结果计算的口径一致（这些都算“未审核”）
             groups["waiting_for_review"].append(a)
+            if m.no_suitable_factor:
+                groups["agent_found_no_factor_among_waiting"].append(a)
+                continue
             latest = max((s.agent_run_id for s in m.suggestions), default=None)
             top = next(
                 (s for s in m.suggestions if s.agent_run_id == latest and s.rank == 1),
@@ -324,7 +338,13 @@ def activity_details(ctx: Context, args: dict) -> dict:
             return ctx.session.get(EmissionFactor, s.factor_id)
 
         out["factor_review"] = {
-            "status": "no suitable factor" if m.no_suitable_factor else str(m.status),
+            "status": (
+                "no suitable factor (confirmed)"
+                if m.status == MappingStatus.REJECTED
+                else "waiting for review: the agent found no suitable factor"
+                if m.no_suitable_factor
+                else str(m.status)
+            ),
             "chosen_factor": chosen.name if chosen else None,
             "agent_suggestions": [
                 {
@@ -517,6 +537,12 @@ def sensitivity(ctx: Context, args: dict) -> dict:
                             o.results[code].total
                         ),
                         "change_in_total": _pct(o.results[code].change, sign=True),
+                        # 12/14：也给变化量本身（同单位）——否则模型会自己做减法（评估抓到 68,100）
+                        "change_in_total_amount": (
+                            None
+                            if o.results[code].total is None
+                            else _r(o.results[code].total - current.per_fu)
+                        ),
                         "why_not_calculated": o.results[code].missing,
                     }
                     for o in fs.options
@@ -660,38 +686,84 @@ def ghg_scopes(ctx: Context, args: dict) -> dict:
 class Tool:
     run: Callable[[Context, dict], dict]
     description: str
-    args: str
+    params: dict  # 参数的 JSON Schema properties（原生 Function Calling 用）
+    required: tuple[str, ...] = ()
+
+    def spec(self, name: str) -> dict:
+        """OpenAI 格式的工具说明（DeepSeek、千问同一格式）。"""
+        return {
+            "type": "function",
+            "function": {
+                "name": name,
+                "description": self.description,
+                "parameters": {
+                    "type": "object",
+                    "properties": self.params,
+                    "required": list(self.required),
+                },
+            },
+        }
+
+
+_CATEGORY = {
+    "category": {
+        "type": "string",
+        "description": "Impact category code; leave out for the default one.",
+    }
+}
+_ACTIVITY = {
+    "activity_id": {"type": "integer", "description": "Activity id from a tool result."}
+}
 
 
 TOOLS: dict[str, Tool] = {
-    "overview": Tool(overview, "The study: functional unit, stages, impact categories, number of activities, and totals if results exist.", "{}"),
-    "find_activities": Tool(find_activities, "Find activities whose name, stage or category contains a word (e.g. 'commute', 'electricity', 'waste').", '{"text": word}'),
-    "activity_details": Tool(activity_details, "One activity: quantity, stage, category, the chosen factor or the agent's suggestions, its result, open data issues, and for calculation sheets the formula and assumptions behind the quantity.", '{"activity_id": id}'),
-    "assumptions": Tool(assumptions, "Parameters marked as assumptions in calculation sheets (e.g. operating hours, load factors), largest share of the result first.", "{}"),
-    "review_status": Tool(review_status, "How far the factor review is: approved, waiting (and low confidence), no suitable factor, not matched yet.", "{}"),
-    "data_issues": Tool(data_issues, "Data problems found automatically in the imported data that are still open (wrong signs, units, duplicates…).", "{}"),
-    "hotspots": Tool(hotspots, "Results: totals by life cycle stage and the largest stage × category cells.", '{"category"?: code}'),
-    "top_activities": Tool(top_activities, "Results: the activities that contribute most, with their share and factor.", '{"category"?: code, "n"?: 1-20}'),
-    "sensitivity": Tool(sensitivity, "Results: how the total changes if an activity's factor is replaced by the agent's other suggestions; without activity_id, the activities whose factor choice matters most.", '{"category"?: code, "activity_id"?: id, "n"?: 1-10}'),
-    "uncertainty": Tool(uncertainty, "Results: the 95% range of the total from the data quality of each activity, and the activities that widen it most.", '{"category"?: code}'),
-    "ghg_scopes": Tool(ghg_scopes, "Results: totals by GHG scope (Scope 1 direct, Scope 2 purchased electricity, Scope 3 value chain and its categories) with the largest activity in each, and activities whose scope needs checking.", '{"category"?: code}'),
-    "completeness": Tool(completeness, "Results: activities not counted in the result and why.", '{"category"?: code}'),
+    "overview": Tool(overview, "The study: functional unit, stages, impact categories, number of activities, and totals if results exist.", {}),
+    "find_activities": Tool(find_activities, "Find activities whose name, stage or category contains a word (e.g. 'commute', 'electricity', 'waste').", {"text": {"type": "string", "description": "One word or a short phrase."}}, ("text",)),
+    "activity_details": Tool(activity_details, "One activity: quantity, stage, category, the chosen factor or the agent's suggestions, its result, open data issues, and for calculation sheets the formula and assumptions behind the quantity.", _ACTIVITY, ("activity_id",)),
+    "assumptions": Tool(assumptions, "Parameters marked as assumptions in calculation sheets (e.g. operating hours, load factors), largest share of the result first.", {}),
+    "review_status": Tool(review_status, "How far the factor review is: approved, waiting (of which low confidence, or no factor found by the agent), confirmed no suitable factor, not matched yet.", {}),
+    "data_issues": Tool(data_issues, "Data problems found automatically in the imported data that are still open (wrong signs, units, duplicates…).", {}),
+    "hotspots": Tool(hotspots, "Results: totals by life cycle stage and the largest stage × category cells.", _CATEGORY),
+    "top_activities": Tool(top_activities, "Results: the activities that contribute most, with their share and factor.", {**_CATEGORY, "n": {"type": "integer", "minimum": 1, "maximum": 20}}),
+    "sensitivity": Tool(sensitivity, "Results: how the total changes if an activity's factor is replaced by the agent's other suggestions; without activity_id, the activities whose factor choice matters most.", {**_CATEGORY, **_ACTIVITY, "n": {"type": "integer", "minimum": 1, "maximum": 10}}),
+    "uncertainty": Tool(uncertainty, "Results: the 95% range of the total from the data quality of each activity, and the activities that widen it most.", _CATEGORY),
+    "ghg_scopes": Tool(ghg_scopes, "Results: totals by GHG scope (Scope 1 direct, Scope 2 purchased electricity, Scope 3 value chain and its categories) with the largest activity in each, and activities whose scope needs checking.", _CATEGORY),
+    "completeness": Tool(completeness, "Results: activities not counted in the result and why.", _CATEGORY),
 }  # fmt: skip
+
+# 写回答也是一个工具：这样回答依据哪些活动（activity_ids）是结构化的，不用从文字里猜；
+# text 放第一个参数，流式时参数一段段到达，先到的就是回答文字，可以边生成边显示
+ANSWER = "answer"
+ANSWER_SPEC = {
+    "type": "function",
+    "function": {
+        "name": ANSWER,
+        "description": "Give the final answer to the researcher. Call this once you can answer.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "text": {"type": "string", "description": "The answer, plain text."},
+                "activity_ids": {
+                    "type": "array",
+                    "items": {"type": "integer"},
+                    "description": "Ids (from tool results) of the activities the answer is based on.",
+                },
+            },
+            "required": ["text"],
+        },
+    },
+}
 
 
 SYSTEM = """You answer a researcher's questions about one life cycle assessment (LCA) study in CRADLE:
 its activity data, the review of emission factors and the results. The researcher is on {page}.
-You cannot see the data directly. Call tools to look things up, one tool per step, then answer.
-
-Tools:
-{tools}
-
-Each reply is one JSON object, either
-  {{"tool": "<name>", "args": {{...}}}}                      to look something up, or
-  {{"answer": "<text>", "activity_ids": [<ids>]}}             when you can answer.
+You cannot see the data directly. Call the tools to look things up, then call the answer tool.
+Earlier questions and answers in this conversation are context for follow-up questions; look numbers up again
+rather than relying on an earlier answer. The conversation may change topic: use earlier turns only when the new
+question refers back to them.
 
 Rules:
-- Every number in the answer must come from a tool result; never estimate or invent one. Give units.
+- Every number in the answer must be copied from a tool result in this conversation turn (rounding is fine); never estimate, invent or calculate one yourself (no sums, differences or ratios). Give units. Numbers are checked against the tool results.
 - activity_ids: the activities your answer is based on (ids from tool results).
 - Keep the answer short: at most four sentences (about 80 words), plain text, in the language of the question.
 - Name activities by their name; never write ids, tool names, field names (like "not_matched_yet") or impact category codes (like "gwp100") in the answer; use the category names given below.
@@ -718,6 +790,9 @@ class Answer:
     chart: dict | None = (
         None  # 回答下面的小条形图（chart_from，数字来自工具，不经过 LLM）
     )
+    unverified: list[float] = field(
+        default_factory=list
+    )  # 重答一次后仍找不到出处的数（grounding.py）：页面上提醒研究员先核对
 
 
 # ---------- 回答下面的小条形图（11/3 用户要的可视化） ----------
@@ -877,19 +952,134 @@ def chart_from(tool: str, out: dict) -> dict | None:
     return {"title": title, "kind": kind, "rows": rows}
 
 
+MAX_HISTORY = 10  # 追问时最多带最近几轮问答（只带问题和回答文字，不带工具结果：省 token，数字让它重新查）
+HISTORY_CHARS = (
+    6000  # 这些历史加起来的上限：从最近的往前带，超了就丢掉更早的（屏幕上仍显示）
+)
+# 12/14 用户试用：3 轮不够，真实使用会一直在同一个对话框里问、不会想着点 Start over → 10 轮 + 字数上限
+
+
+def _history_messages(history) -> list[dict]:
+    """最近的几轮（最多 MAX_HISTORY 轮、合计不超过 HISTORY_CHARS 字），按原来的先后顺序。"""
+    kept: list[tuple[str, str]] = []
+    used = 0
+    for q, a in reversed(list(history)[-MAX_HISTORY:]):
+        q, a = str(q)[:MAX_QUESTION], str(a)[:600]
+        if kept and used + len(q) + len(a) > HISTORY_CHARS:
+            break
+        kept.append((q, a))
+        used += len(q) + len(a)
+    out: list[dict] = []
+    for q, a in reversed(kept):
+        out += [{"role": "user", "content": q}, {"role": "assistant", "content": a}]
+    return out
+
+
+RECHECK = (
+    "These numbers in your answer are not in the tool results of this question: {numbers}. "
+    "Every number must be copied from a tool result. Look them up with a tool or leave them out, "
+    "then call the answer tool again."
+)
+
+
+def _fmt(ns: list[float]) -> str:
+    return ", ".join(f"{n:,.10g}" for n in ns)
+
+
+class AnswerTextStream:
+    """流式时从 answer 工具一段段到达的参数（JSON 文字）里，边收边取出 "text" 的值。
+
+    例：先后收到 '{"te'、'xt": "Elec'、'tricity is 7'、'3%"…' → 依次吐出 "Elec"、"tricity is 7"、"3%"。
+    JSON 的转义（\n、\"、\u00b2）要解开；转义被切成两半时等下一段到了再解。
+    """
+
+    def __init__(self) -> None:
+        self.raw = ""
+        self.sent = 0  # 已经吐出的字数
+
+    def feed(self, fragment: str) -> str:
+        self.raw += fragment
+        text = self._decoded()
+        new, self.sent = text[self.sent :], max(self.sent, len(text))
+        return new
+
+    def _decoded(self) -> str:
+        key = self.raw.find('"text"')
+        if key < 0:
+            return ""
+        colon = self.raw.find(":", key + 6)
+        quote = self.raw.find('"', colon + 1) if colon >= 0 else -1
+        if quote < 0:
+            return ""
+        out, i, raw = [], quote + 1, self.raw
+        escapes = {
+            "n": "\n",
+            "t": "\t",
+            "r": "",
+            '"': '"',
+            "\\": "\\",
+            "/": "/",
+            "b": "",
+            "f": "",
+        }
+        while i < len(raw):
+            ch = raw[i]
+            if ch == '"':
+                break
+            if ch != "\\":
+                out.append(ch)
+                i += 1
+                continue
+            if i + 1 >= len(raw):
+                break  # 转义的后半还没到
+            nxt = raw[i + 1]
+            if nxt == "u":
+                if i + 6 > len(raw):
+                    break
+                try:
+                    out.append(chr(int(raw[i + 2 : i + 6], 16)))
+                except ValueError:
+                    pass
+                i += 6
+                continue
+            out.append(escapes.get(nxt, nxt))
+            i += 2
+        return "".join(out)
+
+
+def _cite(ctx: "Context", ids: list, text: str) -> list[tuple[int, str]]:
+    """回答依据的活动：只留工具结果里出现过的（防编造）。
+
+    模型没用 answer 工具、直接写了文字时没有 ids：退而按名字找——回答里提到的、工具结果里出现过的活动。
+    """
+    picked = []
+    for x in ids or []:
+        try:
+            picked.append(int(x))
+        except (TypeError, ValueError):
+            continue
+    if not picked:
+        low = text.lower()
+        picked = [i for i, name in ctx.seen.items() if name and name.lower() in low]
+    return [(i, ctx.seen[i]) for i in dict.fromkeys(picked) if i in ctx.seen]
+
+
 def ask(
     session: Session,
     dp: Datapoint,
     result: LciaResult | None,
     question: str,
-    llm: LLMClient,
+    llm: ChatClient,
     page: str | None = None,
     no_results: str = "",
+    history: list[tuple[str, str]] | tuple = (),
+    on_event: Callable[[str, Any], None] | None = None,
 ) -> Answer:
+    """问一个问题。on_event 不为空时流式：("step", Step) 开始查一个工具、("text", 片段) 回答的文字、
+    ("reset", None) 之前吐出的文字不是回答（模型边说边又去查工具了），页面清掉重来。"""
     ctx = Context(session, dp, result, no_results)
     system = SYSTEM.format(
         page=PAGES.get(page or "", "a page of the study"),
-        tools="\n".join(f"- {n} {t.args}: {t.description}" for n, t in TOOLS.items()),
         results=(
             f"Results exist. The default impact category is {ctx.default_code}. Impact categories (code: name): "
             + "; ".join(
@@ -900,78 +1090,147 @@ def ask(
             else f"There are no results yet ({no_results}); the result tools will say so."
         ),
     )
-    transcript: list[dict] = []
+    messages: list[dict] = [{"role": "system", "content": system}]
+    messages += _history_messages(history)
+    messages.append({"role": "user", "content": question})
+    specs = [t.spec(n) for n, t in TOOLS.items()] + [ANSWER_SPEC]
+    emit = on_event or (lambda kind, data: None)
     steps: list[Step] = []
     tokens = 0
-    bad_replies = 0
     charts: dict[
         str, dict
     ] = {}  # 工具名 → 它能画的图（同一个工具查了几次，用最后一次）
-    for turn in range(MAX_STEPS + 1):
-        last = turn == MAX_STEPS
-        user = json.dumps(
-            {
-                "question": question,
-                "tool_results_so_far": transcript,
-                **(
-                    {"instruction": "No more tools: answer now from the results above."}
-                    if last
-                    else {}
-                ),
-            },
-            ensure_ascii=False,
-        )
-        try:
-            reply, used = llm.complete_json(system, user)
-        except LLMFormatError as e:
-            # 真实模型偶尔回的不是 JSON（11/3 DeepSeek 实测遇到）：告诉它、再给一次机会；连续两次就放弃，不让整个提问报错
-            tokens += e.tokens
-            bad_replies += 1
-            if bad_replies >= 2 or last:
-                return Answer(GAVE_UP, [], steps, tokens)
-            transcript.append(
+
+    rechecked = False  # 数字核对没过时让模型重答一次（只一次）
+    for turn in range(MAX_STEPS + 2):  # 多一轮：留给数字核对后的重答
+        last = turn >= MAX_STEPS or len(steps) >= MAX_STEPS
+        if last:  # 查够了：只给 answer 一个工具，要它用已有结果回答
+            messages.append(
                 {
-                    "error": "Your last reply was not one valid JSON object. Reply with exactly one JSON object."
+                    "role": "user",
+                    "content": "No more look-ups: answer now from the results above.",
                 }
             )
-            continue
-        bad_replies = 0
-        tokens += used
-        if "answer" in reply or last:
-            text = (
-                str(reply.get("answer") or "").strip()
-                or "I could not find an answer in this study."
-            )
-            ids = []
-            for x in reply.get("activity_ids") or []:
+        stream = AnswerTextStream()
+        streamed = False
+
+        def on_delta(kind: str, *data: str, _stream: AnswerTextStream = stream) -> None:
+            nonlocal streamed
+            if kind == "text":
+                streamed = True
+                emit("text", data[0])
+            elif kind == "tool_args" and data[0] == ANSWER:
+                piece = _stream.feed(data[1])
+                if piece:
+                    streamed = True
+                    emit("text", piece)
+
+        reply = llm.chat(
+            messages,
+            [ANSWER_SPEC] if last else specs,
+            on_delta if on_event else None,
+        )
+        tokens += reply.tokens
+        answer_call = next((c for c in reply.tool_calls if c.name == ANSWER), None)
+        lookups = [c for c in reply.tool_calls if c.name != ANSWER]
+
+        if answer_call is not None or not reply.tool_calls:
+            if answer_call is not None:
                 try:
-                    ids.append(int(x))
-                except (TypeError, ValueError):
-                    continue
-            cited = [
-                (i, ctx.seen[i]) for i in dict.fromkeys(ids) if i in ctx.seen
-            ]  # 只留工具结果里出现过的
-            return Answer(text, cited, steps, tokens, pick_chart(question, charts))
-        name = str(reply.get("tool") or "")
-        args = reply.get("args") if isinstance(reply.get("args"), dict) else {}
-        step = Step(name, args)
-        steps.append(step)
-        tool = TOOLS.get(name)
-        if tool is None:
-            step.error = f"Unknown tool '{name}'."
-            transcript.append(
-                {"tool": name, "error": f"{step.error} Use one of: {', '.join(TOOLS)}."}
+                    args = json.loads(answer_call.arguments or "{}", strict=False)
+                except json.JSONDecodeError:
+                    args = {"text": stream.feed("") or reply.content}
+                text, ids = str(args.get("text") or ""), args.get("activity_ids") or []
+            else:  # 模型直接写了文字
+                text, ids = reply.content, []
+            text = text.strip() or (GAVE_UP if last else "")
+            if not text and not last:  # 什么都没说：再给一次机会
+                messages.append(
+                    {"role": "user", "content": "Call a tool or the answer tool."}
+                )
+                continue
+            # 12/14 数字核对：回答里的每个数都要能在这次查到的工具结果里找到（规则见 grounding.py）
+            found = "\n".join(m["content"] for m in messages if m["role"] == "tool")
+            bad = [] if text == GAVE_UP else ungrounded(text, found, question)
+            if bad and not rechecked:
+                rechecked = True
+                if streamed:  # 页面上已经显示的文字作废，等重答
+                    emit("reset", None)
+                messages += [
+                    {"role": "assistant", "content": text},
+                    {"role": "user", "content": RECHECK.format(numbers=_fmt(bad))},
+                ]
+                continue
+            if on_event and not streamed:
+                emit("text", text)
+            return Answer(
+                text,
+                _cite(ctx, ids, text),
+                steps,
+                tokens,
+                pick_chart(question, charts),
+                unverified=bad,
             )
-            continue
-        try:
-            output = tool.run(ctx, args)
-        except (ToolError, ValueError, TypeError) as e:
-            step.error = str(e)
-            transcript.append({"tool": name, "args": args, "error": str(e)})
-            continue
-        transcript.append({"tool": name, "args": args, "result": output})
-        drawn = chart_from(name, output)
-        if drawn is not None:
-            charts.pop(name, None)  # 重新插入：保持“最后查的在最后”
-            charts[name] = drawn
-    raise RuntimeError("unreachable")  # pragma: no cover
+
+        if streamed:  # 边说边又去查工具：刚才的文字不是回答
+            emit("reset", None)
+        assistant: dict[str, Any] = {
+            "role": "assistant",
+            "content": reply.content or None,
+            "tool_calls": [
+                {
+                    "id": c.id,
+                    "type": "function",
+                    "function": {"name": c.name, "arguments": c.arguments},
+                }
+                for c in lookups
+            ],
+        }
+        if reply.reasoning:  # DeepSeek 思考模式：同一个问题里的推理要带回去
+            assistant["reasoning_content"] = reply.reasoning
+        messages.append(assistant)
+        for (
+            call
+        ) in lookups:  # 每个工具调用都要有一条结果（接口要求），超出次数的也回一句
+            output: dict[str, Any]
+            try:
+                args = json.loads(call.arguments or "{}", strict=False)
+                if not isinstance(args, dict):
+                    raise TypeError("arguments must be a JSON object")
+            except (json.JSONDecodeError, TypeError):
+                args = {}
+                step = Step(call.name, args, "The arguments were not valid JSON.")
+            else:
+                step = Step(call.name, args)
+            if len(steps) >= MAX_STEPS:
+                output = {
+                    "error": "No more look-ups allowed: answer from the results so far."
+                }
+            elif step.error:
+                output = {"error": step.error}
+                steps.append(step)
+            elif (tool := TOOLS.get(call.name)) is None:
+                step.error = f"Unknown tool '{call.name}'."
+                output = {"error": f"{step.error} Use one of: {', '.join(TOOLS)}."}
+                steps.append(step)
+            else:
+                steps.append(step)
+                emit("step", step)
+                try:
+                    output = tool.run(ctx, args)
+                except (ToolError, ValueError, TypeError) as e:
+                    step.error = str(e)
+                    output = {"error": str(e)}
+                else:
+                    drawn = chart_from(call.name, output)
+                    if drawn is not None:
+                        charts.pop(call.name, None)  # 重新插入：保持“最后查的在最后”
+                        charts[call.name] = drawn
+            messages.append(
+                {
+                    "role": "tool",
+                    "tool_call_id": call.id,
+                    "content": json.dumps(output, ensure_ascii=False),
+                }
+            )
+    return Answer(GAVE_UP, [], steps, tokens)

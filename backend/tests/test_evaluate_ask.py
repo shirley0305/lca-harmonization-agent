@@ -17,6 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 import evaluate_ask as ev
 
 from app.agent.ask import Answer, Step
+from app.agent.llm import ChatReply, ToolCall
 from app.lcia import calculate
 from app.models import Datapoint
 
@@ -67,6 +68,27 @@ def test_score_checks_tools_facts_and_grounding():
     assert not invented.grounded and invented.ungrounded == [5000.0]
 
 
+def test_unicode_minus_question_numbers_and_entirely(  # 12/14 三个误判
+):
+    assert ev.numbers("range \u221231.0% / +46.2%") == [-31.0, 46.2]
+    case = ev.Case(
+        "uncertainty", "How uncertain is the total? Give the 95% range.", {"hotspots"}
+    )
+    tool_text = json.dumps({"range_relative_to_total": "-31.0% / +46.2%"})
+    s = ev.score(
+        case, answer("The 95% range is \u221231.0% / +46.2%."), tool_text, None
+    )
+    assert s.grounded, s.ungrounded
+    scopes = ev.Case("scopes", "q", {"hotspots"})
+    whole = ev.score(scopes, answer("The footprint is entirely Scope 3."), "{}",
+                     ev.Expect(numbers=[100.0]))  # fmt: skip
+    assert whole.facts
+    part = ev.score(
+        scopes, answer("Most of it is Scope 3."), "{}", ev.Expect(numbers=[100.0])
+    )
+    assert not part.facts
+
+
 def test_a_question_without_expected_tools_only_checks_grounding():
     case = ev.Case("off_topic", "weather?", None)
     s = ev.score(
@@ -81,14 +103,20 @@ def test_run_case_with_a_scripted_model(engine):
     class Script:
         model = "script"
 
-        def complete_json(self, system, user):
-            results = json.loads(user)["tool_results_so_far"]
+        def chat(self, messages, tools, on_delta=None):
+            results = [
+                json.loads(m["content"]) for m in messages if m["role"] == "tool"
+            ]
             if not results:
-                return {"tool": "hotspots", "args": {}}, 10
-            total = results[0]["result"]["total_per_functional_unit"]
-            return {
-                "answer": f"The total is {total} kg CO2-eq per functional unit."
-            }, 10
+                return ChatReply(
+                    tool_calls=[ToolCall("c1", "hotspots", "{}")], tokens=10
+                )
+            total = results[0]["total_per_functional_unit"]
+            text = f"The total is {total} kg CO2-eq per functional unit."
+            return ChatReply(
+                tool_calls=[ToolCall("c2", "answer", json.dumps({"text": text}))],
+                tokens=10,
+            )
 
     with Session(engine) as s:
         dp = s.get(Datapoint, dp_id)
@@ -96,6 +124,22 @@ def test_run_case_with_a_scripted_model(engine):
         case = next(c for c in ev.CASES if c.id == "total")
         score = ev.run_case(s, dp, result, "", Script(), case)
     assert score.passed and score.used == ["hotspots"]
+
+    # 多轮题：前一轮（由工具现算）在本轮问题之前发给模型
+    seen = []
+
+    class Recorder(Script):
+        def chat(self, messages, tools, on_delta=None):
+            seen.append([m["role"] for m in messages])
+            return super().chat(messages, tools, on_delta)
+
+    with Session(engine) as s:
+        dp = s.get(Datapoint, dp_id)
+        result = calculate(s, dp)
+        case = next(c for c in ev.CASES if c.id == "topic_switch")
+        ev.run_case(s, dp, result, "", Recorder(), case)
+    assert seen[0] == ["system", "user", "assistant", "user"]
+    assert {c.id for c in ev.CASES} >= {"follow_up", "topic_switch"}
 
 
 def test_compare_flags_questions_that_stopped_passing():
@@ -116,3 +160,27 @@ def test_compare_flags_questions_that_stopped_passing():
     assert not ok and "now failing: a" in lines[1]
     ok, lines = ev.compare(summary(a=True), summary(a=True, b=True))
     assert not ok and "Different questions" in lines[0]
+
+
+def test_the_chat_cache_reuses_answers_and_skips_empty_ones(tmp_path):
+    class Model:
+        model, calls = "m", 0
+
+        def chat(self, messages, tools, on_delta=None):
+            Model.calls += 1
+            if messages[-1]["content"] == "empty":
+                return ChatReply()
+            return ChatReply(tool_calls=[ToolCall("c1", "overview", "{}")], tokens=5)
+
+    path = tmp_path / "cache.json"
+    cache = ev.CachingChat(Model(), path)
+    first = cache.chat([{"role": "user", "content": "q"}], [])
+    again = cache.chat([{"role": "user", "content": "q"}], [])
+    cache.chat([{"role": "user", "content": "empty"}], [])
+    cache.chat([{"role": "user", "content": "empty"}], [])
+    cache.save()
+    assert Model.calls == 3 and cache.hits == 1
+    assert again.tool_calls == first.tool_calls and again.tokens == 0
+    reread = ev.CachingChat(Model(), path)
+    reread.chat([{"role": "user", "content": "q"}], [])
+    assert reread.hits == 1 and Model.calls == 3

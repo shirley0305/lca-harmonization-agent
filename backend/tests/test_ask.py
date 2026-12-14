@@ -18,28 +18,98 @@ from sqlalchemy.orm import Session
 from test_api_results import HAND_GWP, REFERENCE, build, client, engine  # noqa: F401
 
 from app.agent.ask import MAX_STEPS, TOOLS, Context, ToolError, ask
-from app.agent.llm import LLMError
+from app.agent.llm import ChatReply, LLMError, ToolCall
 from app.api.runs import get_llm_factory
 from app.auth import current_user
 from app.lcia import calculate
 from app.main import app
-from app.models import Activity, AuditLog, Datapoint, Project, UserRole
+from app.models import (
+    Activity,
+    AuditLog,
+    Datapoint,
+    EfMapping,
+    MappingStatus,
+    Project,
+    UserRole,
+)
 
 
 class Script:
-    """按顺序给出回答的假 LLM；回答可以是函数（看 prompt 决定）。"""
+    """按顺序给出回答的假 LLM；回答可以是函数（看“这次看到了什么”决定）。
+
+    12/11 问答改成原生 Function Calling 后，剧本仍按以前的写法：{"tool", "args"} = 调用一个工具，
+    {"answer", "activity_ids"} = 调用 answer 工具，{"text": "..."} = 直接写文字。
+    prompts 也整理成以前的样子（question、tool_results_so_far、instruction），方便断言。
+    """
 
     model = "script"
 
     def __init__(self, *replies):
         self.replies = list(replies)
         self.prompts: list[dict] = []
+        self.messages: list[list[dict]] = []
+        self.tools: list[list[dict]] = []
+        self.calls = 0
 
-    def complete_json(self, system, user):
-        self.prompts.append(json.loads(user))
-        self.system = system
+    def chat(self, messages, tools, on_delta=None):
+        self.system = messages[0]["content"]
+        self.messages.append([dict(m) for m in messages])
+        self.tools.append(tools)
+        seen = _as_prompt(messages)
+        self.prompts.append(seen)
         reply = self.replies.pop(0) if len(self.replies) > 1 else self.replies[0]
-        return (reply(json.loads(user)) if callable(reply) else reply), 50
+        reply = reply(seen) if callable(reply) else reply
+        self.calls += 1
+        n = self.calls
+        if "tool" in reply:
+            call = ToolCall(f"c{n}", reply["tool"], json.dumps(reply.get("args", {})))
+            return ChatReply(tool_calls=[call], tokens=50)
+        if "answer" in reply:
+            args = {
+                "text": reply["answer"],
+                "activity_ids": reply.get("activity_ids", []),
+            }
+            out = ChatReply(
+                tool_calls=[ToolCall(f"c{n}", "answer", json.dumps(args))], tokens=50
+            )
+        else:
+            out = ChatReply(content=reply.get("text", ""), tokens=50)
+        if on_delta:
+            for c in out.tool_calls:
+                for i in range(0, len(c.arguments), 5):
+                    on_delta("tool_args", c.name, c.arguments[i : i + 5])
+            if out.content:
+                on_delta("text", out.content)
+        return out
+
+
+def _as_prompt(messages):
+    """消息列表 → 以前的 {"question", "tool_results_so_far", "instruction"?}（断言用）。"""
+    users = [m["content"] for m in messages if m["role"] == "user"]
+    instruction = users and users[-1].startswith("No more look-ups")
+    question = [u for u in users if not u.startswith("No more look-ups")][-1]
+    calls = {
+        c["id"]: c["function"]
+        for m in messages
+        if m["role"] == "assistant"
+        for c in m.get("tool_calls") or []
+    }
+    done = []
+    for m in messages:
+        if m["role"] != "tool":
+            continue
+        f = calls[m["tool_call_id"]]
+        out = json.loads(m["content"])
+        item = {"tool": f["name"], "args": json.loads(f["arguments"] or "{}")}
+        if set(out) == {"error"}:
+            item["error"] = out["error"]
+        else:
+            item["result"] = out
+        done.append(item)
+    p = {"question": question, "tool_results_so_far": done}
+    if instruction:
+        p["instruction"] = "answer now"
+    return p
 
 
 def use(llm):
@@ -94,8 +164,10 @@ def test_the_agent_looks_things_up_then_answers_with_its_sources(client, engine)
     assert hot["by_stage"][0]["stage"] == "Operations"
     found = llm.prompts[2]["tool_results_so_far"][1]["result"]["activities"]
     assert found[0]["id"] == elec and found[0]["share"] == "72.6%"
-    # 系统提示列出了所有工具和默认指标
-    assert all(name in llm.system for name in TOOLS) and "gwp100" in llm.system
+    # 工具按 JSON Schema 交给接口（原生 Function Calling），answer 也是一个工具；系统提示写明默认指标
+    names = [t["function"]["name"] for t in llm.tools[0]]
+    assert names == [*TOOLS, "answer"] and "gwp100" in llm.system
+    assert llm.tools[0][1]["function"]["parameters"]["required"] == ["text"]
 
 
 def test_tool_mistakes_go_back_to_the_model(client, engine):
@@ -192,6 +264,14 @@ def test_tools_return_numbers_from_the_calculation(ctx):
             assert change is None or re.fullmatch(
                 r"[+-]\d+\.\d%", change
             )  # 写明是百分比
+            amount = alt["change_in_total_amount"]  # 变化量本身也给，模型不用自己减
+            if amount is not None:
+                assert amount == pytest.approx(
+                    alt["total_per_functional_unit_with_this_factor"]
+                    - sens["current_total_per_functional_unit"],
+                    rel=1e-3,
+                    abs=1e-9,
+                )
     # 矩阵导入的研究没有“假设”参数：如实说
     assert TOOLS["assumptions"].run(ctx, {})["assumptions"] == 0
     with pytest.raises(ToolError):
@@ -292,7 +372,7 @@ def test_api_errors_and_audit(client, engine):
     class Down:
         model = "down"
 
-        def complete_json(self, system, user):
+        def chat(self, messages, tools, on_delta=None):
             raise LLMError("LLM request failed: timeout")
 
     use(Down())
@@ -319,44 +399,147 @@ def test_api_errors_and_audit(client, engine):
     assert not any(e["action"] == "ask" for e in log)
 
 
-# ---------- 真实模型偶尔回的不是 JSON（11/3 DeepSeek 实测遇到） ----------
+# ---------- 模型回得不规范时（原生 Function Calling 也会遇到） ----------
 
 
-class Flaky:
-    """前 bad 次回答不是 JSON，之后按 replies 答。"""
+class Raw:
+    """直接给出 ChatReply 的假 LLM（测试参数不是 JSON、什么都没说这类情况）。"""
 
-    model = "flaky"
+    model = "raw"
 
-    def __init__(self, bad, *replies):
-        self.bad = bad
+    def __init__(self, *replies):
         self.replies = list(replies)
-        self.prompts = []
+        self.messages = []
 
-    def complete_json(self, system, user):
-        from app.agent.llm import LLMFormatError
-
-        self.prompts.append(json.loads(user))
-        if self.bad > 0:
-            self.bad -= 1
-            raise LLMFormatError("LLM did not return valid JSON.", "{oops", 30)
-        return self.replies.pop(0), 50
+    def chat(self, messages, tools, on_delta=None):
+        self.messages.append([dict(m) for m in messages])
+        return self.replies.pop(0)
 
 
-def test_one_bad_reply_is_retried(ctx):
-    llm = Flaky(1, {"answer": "Fine now."})
+def test_bad_tool_arguments_go_back_to_the_model(ctx):
+    answer = json.dumps({"text": "Fine now."})
+    llm = Raw(
+        ChatReply(tool_calls=[ToolCall("c1", "hotspots", "{oops")], tokens=30),
+        ChatReply(tool_calls=[ToolCall("c2", "answer", answer)], tokens=50),
+    )
     a = ask(ctx.session, ctx.dp, ctx.result, "q", llm)
     assert a.answer == "Fine now." and a.tokens == 80
-    assert (
-        "not one valid JSON object" in llm.prompts[1]["tool_results_so_far"][0]["error"]
+    assert a.steps[0].error == "The arguments were not valid JSON."
+    tool_msg = llm.messages[1][-1]
+    assert tool_msg["role"] == "tool" and tool_msg["tool_call_id"] == "c1"
+    assert "not valid JSON" in tool_msg["content"]
+
+
+def test_an_empty_reply_gets_one_more_chance_then_a_polite_answer(ctx):
+    llm = Raw(*[ChatReply(tokens=10) for _ in range(MAX_STEPS + 1)])
+    a = ask(ctx.session, ctx.dp, ctx.result, "q", llm)
+    assert a.answer.startswith("Sorry, I could not put an answer together")
+    assert llm.messages[1][-1]["content"] == "Call a tool or the answer tool."
+
+
+def test_a_plain_text_answer_cites_the_activities_it_names(ctx):
+    llm = Script(
+        {"tool": "top_activities", "args": {"n": 2}},
+        {"text": "Electricity is the largest, then Diesel."},
+    )
+    a = ask(ctx.session, ctx.dp, ctx.result, "q", llm)
+    assert a.answer.startswith("Electricity is the largest")
+    assert [name for _, name in a.activities] == ["Electricity", "Diesel"]
+
+
+def test_after_the_step_limit_only_the_answer_tool_is_offered(ctx):
+    llm = Script(
+        lambda p: (
+            {"answer": "Done."}
+            if "instruction" in p
+            else {"tool": "overview", "args": {}}
+        )
+    )
+    a = ask(ctx.session, ctx.dp, ctx.result, "q", llm)
+    assert a.answer == "Done." and len(a.steps) == MAX_STEPS
+    assert [t["function"]["name"] for t in llm.tools[-1]] == ["answer"]
+
+
+# ---------- 流式输出、多轮对话（12/11） ----------
+
+
+def test_streaming_emits_steps_then_the_answer_text_in_pieces(ctx):
+    events = []
+    llm = Script(
+        {"tool": "hotspots", "args": {}},
+        {"answer": 'Operations: 73% \u2014 "big".', "activity_ids": []},
+    )
+    a = ask(
+        ctx.session,
+        ctx.dp,
+        ctx.result,
+        "q",
+        llm,
+        on_event=lambda k, d: events.append((k, d)),
+    )
+    assert events[0][0] == "step" and events[0][1].tool == "hotspots"
+    texts = [d for k, d in events if k == "text"]
+    assert len(texts) > 1  # 一段段到达
+    assert "".join(texts) == a.answer == 'Operations: 73% \u2014 "big".'
+
+
+def test_text_written_before_a_tool_call_is_reset(ctx):
+    events = []
+    llm = Raw(
+        ChatReply(
+            content="Let me check.", tool_calls=[ToolCall("c1", "overview", "{}")]
+        ),
+        ChatReply(content="The study has 9 activities."),
     )
 
+    def chat(messages, tools, on_delta=None):
+        reply = Raw.chat(llm, messages, tools)
+        if on_delta and reply.content:
+            on_delta("text", reply.content)
+        return reply
 
-def test_two_bad_replies_in_a_row_give_a_polite_answer(client, engine):
-    dp = build(engine)
-    use(Flaky(2, {"answer": "never used"}))
-    r = post(client, dp)
-    assert r.status_code == 200
-    assert r.json()["answer"].startswith("Sorry, I could not put an answer together")
+    llm.chat = chat
+    ask(
+        ctx.session,
+        ctx.dp,
+        ctx.result,
+        "q",
+        llm,
+        on_event=lambda k, d: events.append(k),
+    )
+    assert events == ["text", "reset", "step", "text"]
+
+
+def test_follow_up_questions_see_the_earlier_turns(ctx):
+    llm = Script({"answer": "Diesel."})
+    history = [(f"Question {i}?", f"Answer {i}.") for i in range(12)]
+    ask(ctx.session, ctx.dp, ctx.result, "And the second?", llm, history=history)
+    roles = [m["role"] for m in llm.messages[0]]
+    # 最多带最近 10 轮（问题 + 回答文字），按原来的先后顺序，最后是这次的问题
+    assert roles == ["system"] + ["user", "assistant"] * 10 + ["user"]
+    assert llm.messages[0][1]["content"] == "Question 2?"
+    assert llm.messages[0][-2]["content"] == "Answer 11."
+    assert llm.messages[0][-1]["content"] == "And the second?"
+
+
+def test_long_history_keeps_the_latest_turns_within_the_budget():
+    from app.agent.ask import HISTORY_CHARS, _history_messages
+
+    long = [(f"Q{i}", "x" * 600) for i in range(10)]
+    msgs = _history_messages(long)
+    assert sum(len(m["content"]) for m in msgs) <= HISTORY_CHARS
+    assert 0 < len(msgs) < 20 and msgs[-2]["content"] == "Q9"  # 丢的是最早的
+    assert _history_messages([]) == []
+
+
+def test_the_answer_text_stream_decodes_json_in_pieces():
+    from app.agent.ask import AnswerTextStream
+
+    raw = json.dumps({"text": 'Line 1\nsaid "hi" \u00b2', "activity_ids": [1]})
+    for size in (1, 2, 3, 7):
+        s = AnswerTextStream()
+        out = "".join(s.feed(raw[i : i + size]) for i in range(0, len(raw), size))
+        assert out == 'Line 1\nsaid "hi" \u00b2'
 
 
 def test_the_model_is_told_not_to_show_ids(ctx):
@@ -485,3 +668,126 @@ def test_the_chart_follows_the_question_not_the_route(client, engine):
     use(Script(*route))
     other = post(client, dp, "Tell me about electricity").json()["chart"]
     assert other["title"].endswith("largest activities")  # 没有指明类型：最后一个能画的
+
+
+def test_review_status_counts_the_agents_no_factor_as_waiting(engine):
+    """Agent 说“没有合适因子”、研究员还没确认的：审核进度和结果计算都算“待审”（两处数字一致）。"""
+    dp_id = build(engine)
+    with Session(engine) as s:
+        dp = s.get(Datapoint, dp_id)
+        pending = s.scalars(
+            select(EfMapping).where(EfMapping.status == MappingStatus.SUGGESTED)
+        ).first()
+        pending.no_suitable_factor = True
+        s.flush()
+        ctx = Context(s, dp, calculate(s, dp), "gwp100")
+        review = TOOLS["review_status"].run(ctx, {})
+        assert review["waiting_for_review"] == 1
+        assert review["agent_found_no_factor_among_waiting"] == 1
+        assert review["no_suitable_factor"] == 1  # 只算研究员确认过的
+        missing = TOOLS["completeness"].run(ctx, {})["not_counted"]
+        assert missing["not_reviewed"]["activities"] == review["waiting_for_review"]
+        details = TOOLS["activity_details"].run(
+            ctx, {"activity_id": pending.activity_id}
+        )
+        assert details["factor_review"]["status"].startswith("waiting for review")
+
+
+def _sse_events(text):
+    out = []
+    for block in text.strip().split("\n\n"):
+        lines = dict(line.split(": ", 1) for line in block.splitlines())
+        out.append((lines["event"], json.loads(lines["data"])))
+    return out
+
+
+def test_the_stream_endpoint_sends_steps_text_then_the_full_answer(client, engine):
+    dp = build(engine)
+    elec = electricity_id(engine, dp)
+    use(
+        Script(
+            {"tool": "top_activities", "args": {}},
+            {
+                "answer": "Electricity is the largest contributor.",
+                "activity_ids": [elec],
+            },
+        )
+    )
+    r = client.post(
+        f"/api/v1/datapoints/{dp}/ask/stream",
+        json={
+            "question": "And what is largest?",
+            "history": [
+                {"question": "What does it cover?", "answer": "Nine activities."}
+            ],
+        },
+    )
+    assert r.status_code == 200
+    assert r.headers["content-type"].startswith("text/event-stream")
+    events = _sse_events(r.text)
+    kinds = [k for k, _ in events]
+    assert kinds[0] == "step" and events[0][1]["tool"] == "top_activities"
+    assert kinds[-1] == "done" and kinds.count("text") > 1
+    text = "".join(d["text"] for k, d in events if k == "text")
+    done = events[-1][1]
+    assert text == done["answer"] == "Electricity is the largest contributor."
+    assert [a["name"] for a in done["activities"]] == ["Electricity"]
+    # 追问也记审计日志，标明是追问
+    with Session(engine) as s:
+        log = s.scalars(select(AuditLog).where(AuditLog.action == "ask")).all()[-1]
+        assert log.after["follow_up"] is True and log.actor == TEST_USER.name
+
+
+def test_the_stream_endpoint_reports_errors_as_events(client, engine):
+    dp = build(engine)
+
+    class Down:
+        model = "down"
+
+        def chat(self, messages, tools, on_delta=None):
+            raise LLMError("LLM request failed: timeout")
+
+    use(Down())
+    events = _sse_events(
+        client.post(f"/api/v1/datapoints/{dp}/ask/stream", json={"question": "q"}).text
+    )
+    assert events == [
+        (
+            "error",
+            {
+                "code": "llm_unavailable",
+                "message": "The language model could not answer: LLM request failed: timeout",
+            },
+        )
+    ]
+    # 研究不存在：普通的 404（还没开始推）
+    r = client.post("/api/v1/datapoints/99999/ask/stream", json={"question": "q"})
+    assert r.status_code == 404
+
+
+def test_an_answer_with_a_made_up_number_is_checked_and_answered_again(ctx):
+    """12/14 数字核对：回答里有工具结果里没有的数 → 告诉模型、清掉已显示的文字、重答一次。"""
+    total = TOOLS["hotspots"].run(ctx, {})["total_per_functional_unit"]
+    llm = Script(
+        {"tool": "hotspots", "args": {}},
+        {"answer": f"The total is {total:,} kg, about 123,456 kg more than last year."},
+        {"answer": f"The total is {total:,} kg CO2-eq per functional unit."},
+    )
+    events = []
+    out = ask(ctx.session, ctx.dp, ctx.result, "What is the total?", llm,
+              on_event=lambda k, d: events.append(k))  # fmt: skip
+    assert out.answer.startswith("The total is") and "123,456" not in out.answer
+    assert out.unverified == []
+    recheck = llm.messages[2][-1]["content"]
+    assert "123,456" in recheck and "copied from a tool result" in recheck
+    assert "reset" in events
+
+
+def test_numbers_still_untraced_after_the_recheck_are_flagged(ctx):
+    llm = Script(
+        {"tool": "hotspots", "args": {}},
+        {"answer": "It is about 123,456 kg."},
+    )
+    out = ask(ctx.session, ctx.dp, ctx.result, "What is the total?", llm)
+    assert out.unverified == [123456.0]  # 页面上提醒研究员先核对
+    assert llm.calls == 3  # 查一次 + 回答 + 重答一次，不会一直重来

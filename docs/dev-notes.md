@@ -421,6 +421,32 @@ LCA 第 ④ 步，结果页 Analysis 卡片的 **Breakdown**（热点 + 贡献�
 - 测试：后端用剧本式假 LLM（`tests/test_ask.py`）；浏览器端到端里测试服务器的假 LLM 按剧本选工具、把工具结果写成一句话，走完 “点示例问题 → 回答 → 依据 → 查过的工具”
 - 真实效果在自己电脑上试（云端连不上 DeepSeek）：`uv run scripts/try_ask.py`（列出研究）、`uv run scripts/try_ask.py 2`（问 7 个示例问题，只读）
 
+### 问答升级：原生 Function Calling、流式输出、多轮追问（12/11）
+
+为什么改：以前让模型每一步回一个 JSON（{"tool", "args"} 或 {"answer", ...}），我们自己解析；现在主流做法是接口自带的工具调用。
+- **原生 Function Calling**：12 个工具按 OpenAI 的 JSON Schema 格式交给接口（`tools` 参数），模型回结构化的 `tool_calls`，
+  每个工具结果作为 `role: tool` 的消息回给它；写回答也是一个工具 `answer`（`text` + `activity_ids`），这样依据的活动仍是结构化的。
+  模型直接写文字不调 answer 也能用：依据的活动改为“回答里提到名字、又在工具结果里出现过的”。
+  查到上限（5 次）后只给 answer 一个工具。参数不是合法 JSON → 作为这个工具的错误回给模型，它可以改了再调
+- **流式输出（SSE）**：`POST /api/v1/datapoints/{id}/ask/stream`，事件 `step`（开始查哪个工具）/ `text`（回答的一小段）/
+  `reset`（模型边说边又去查工具，清掉刚才的文字）/ `done`（完整结果，同 `/ask`）/ `error`。
+  answer 工具的参数是一段段到达的 JSON，`AnswerTextStream` 边收边取出 `text` 的值（转义被切成两半时等下一段）。
+  问答在另一个线程里跑、用自己的数据库会话，事件经队列交给响应；页面用 fetch 读响应流（EventSource 只能 GET）
+- **多轮追问**：请求带 `history`（前几轮的问题和回答，页面记着；服务器不存对话），最多带最近 10 轮、合计不超过 6,000 字（从最近的往前带，更早的丢掉，屏幕上仍显示；12/14 用户试用后从 3 轮放宽：真实使用会一直在一个对话里问），只带文字不带工具结果；prompt 写明对话可能换话题、只在新问题指回前面时参考
+  （省 token，数字让它重新查）；面板上 “Start over” 清掉对话；审计日志标 `follow_up`
+- DeepSeek 思考模式下工具调用要把 `reasoning_content` 带回同一个问题的后续请求：`ChatReply.reasoning` 存着、原样带回
+- 评估：`scripts/evaluate_ask.py` 改用 `CachingChat`（缓存文件换成 `outputs/ask_chat_cache.json`）；第一次运行要重新问 12 题
+- 原来的同步接口 `/ask` 保留（同样支持 `history`）
+
+### 回答里的数字核对（12/14）
+
+prompt 里写了“数字只能来自工具”，但模型偶尔还是自己做减法、或把前一轮的数凭印象再说一遍；研究员会直接拿这些数写报告，所以**回答完以后用代码核对**（`backend/app/agent/grounding.py`）：
+
+- 回答里的每个数都要能在**这次**查到的工具结果里找到：允许四舍五入（1% 以内）、百分比 ↔ 比例、kg ↔ t；小整数（≤ 20）、年份和问题里自己说的数不查；前几轮回答里的数不算出处（可能已经过时）
+- 有对不上的 → 把这些数告诉模型，要它查或删掉、重答一次（流式时先发 `reset` 清掉已显示的文字）；只重答一次
+- 重答后还对不上 → 照样给回答，但 `unverified_numbers` 列出这些数，页面在回答下面用琥珀色小字提醒 “Could not trace … Check before using.”；审计日志也记下
+- `scripts/evaluate_ask.py` 用同一套规则（评估和线上同一标准）
+
 ### LLM 调用追踪（12/7）
 
 每调用一次 LLM 记一行（表 `llm_call`）：哪一步（classify / expand / rank / review / ask）、属于哪份研究和哪次运行、模型、状态（ok / bad_format / error）、输入 / 输出 token、耗时、system prompt 的指纹（`prompt_hash`，12 位；变了 = prompt 改过）、发出的内容（脱敏后）、模型原样的回答、错误信息。出错时能查“当时模型看到了什么、怎么回答的”，也能统计哪一步最慢、最贵，换模型 / 改 prompt 前后可对比。
@@ -444,7 +470,7 @@ uv run scripts/llm_trace_report.py --show 118       # 某一次调用的全文
 - facts：回答里有该有的事实——标准答案由工具现算（确定性代码），不写死：数字差 1% 以内、活动出现在回答依据里
 - grounded：回答里的每个数都能在工具结果里找到（百分比 ↔ 比例也算）；20 以下的整数和年份不查
 
-12/8 第一次（DeepSeek，Pro test）：12/12 通过。局限：只有一份研究；小整数不查出处——例如“还没审核的”在 completeness 里是 16 条、在 review_status 里是 15 条（两个工具的口径不同：Agent 说“没有合适因子”、研究员还没确认的那一条，结果计算算“未审核”，审核进度算“没有合适因子”），回答里两个数都有出处，但放在一起读会让人困惑。
+12/8 第一次（DeepSeek，Pro test）：12/12 通过。局限：只有一份研究；小整数不查出处——例如“还没审核的”在 completeness 里是 16 条、在 review_status 里是 15 条（两个工具的口径不同：Agent 说“没有合适因子”、研究员还没确认的那一条，结果计算算“未审核”，审核进度算“没有合适因子”），回答里两个数都有出处，但放在一起读会让人困惑。12/9 已改：review_status 也把这条算进“待审”（另报其中 Agent 没找到因子的条数），“没有合适因子”只算研究员确认过的，两个工具的数字一致。
 
 ### MCP server（12/2）
 

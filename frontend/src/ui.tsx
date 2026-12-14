@@ -303,7 +303,7 @@ export function StepCard({
 }
 
 // 还没选研究时各页面共用的提示（10/28 修：以前各页写法不一样、位置也不一样）
-export const NO_STUDY_TEXT = 'Create a project and a datapoint in the side bar (open the study card at the top) to start.'
+const NO_STUDY_TEXT = 'Create a project and a datapoint in the side bar (open the study card at the top) to start.'
 export function NoStudy() {
   return <Empty style={{ margin: '64px 0' }} description={NO_STUDY_TEXT} />
 }

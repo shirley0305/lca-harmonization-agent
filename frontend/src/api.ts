@@ -961,6 +961,8 @@ export interface AskAnswer {
   tokens: number
   // 回答下面的小条形图（数字来自工具，不经过 LLM）；没有可画的为 null
   chart?: AskChart | null
+  // 12/14 数字核对：重答一次后仍找不到出处的数（后端 grounding.py）；页面提醒研究员先核对
+  unverified_numbers?: number[]
 }
 
 export interface AskChart {
@@ -969,9 +971,84 @@ export interface AskChart {
   rows: { label: string; activity_id: number | null; value: number; text: string }[]
 }
 
+// 前几轮的问题和回答（追问用；服务器不存对话，每次由页面带上）
+export interface AskTurn {
+  question: string
+  answer: string
+}
+
 // page：研究员在哪一页提问（overview / goal_scope / inventory / review / results）
-export const askQuestion = (datapointId: number, question: string, page?: string) =>
+export const askQuestion = (datapointId: number, question: string, page?: string, history: AskTurn[] = []) =>
   requestJson<AskAnswer>(`/api/v1/datapoints/${datapointId}/ask`, {
     method: 'POST',
-    body: JSON.stringify({ question, page }),
+    body: JSON.stringify({ question, page, history }),
   })
+
+export interface AskStreamHandlers {
+  onStep?: (step: { tool: string; args: Record<string, unknown> }) => void // 开始查一个工具
+  onText?: (text: string) => void // 回答的一小段文字
+  onReset?: () => void // 刚才的文字不算（模型又去查工具了）
+}
+
+// 流式问答（12/11）：POST …/ask/stream，服务器用 SSE（Server-Sent Events）边算边推：
+// event: step / text / reset / done / error，每条一个 JSON。EventSource 只能 GET，所以用 fetch 读响应流自己拆。
+export async function askQuestionStream(
+  datapointId: number,
+  question: string,
+  page: string | undefined,
+  history: AskTurn[],
+  handlers: AskStreamHandlers,
+): Promise<AskAnswer> {
+  let response: Response
+  try {
+    response = await fetch(`/api/v1/datapoints/${datapointId}/ask/stream`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ question, page, history }),
+    })
+  } catch {
+    throw new ApiError('network_error', 'Backend not reachable.')
+  }
+  if (!response.ok) {
+    const body = await response.json().catch(() => null)
+    noticeSignedOut(response.status, body?.code)
+    throw new ApiError(body?.code ?? 'http_error', body?.message ?? `Request failed (HTTP ${response.status}).`)
+  }
+  let result: AskAnswer | undefined
+  const handle = (block: string) => {
+    let event = 'message'
+    let data = ''
+    for (const line of block.split('\n')) {
+      if (line.startsWith('event: ')) event = line.slice(7)
+      else if (line.startsWith('data: ')) data += line.slice(6)
+    }
+    if (!data) return
+    const payload = JSON.parse(data)
+    if (event === 'step') handlers.onStep?.(payload)
+    else if (event === 'text') handlers.onText?.(payload.text)
+    else if (event === 'reset') handlers.onReset?.()
+    else if (event === 'done') result = payload as AskAnswer
+    else if (event === 'error') throw new ApiError(payload.code ?? 'llm_unavailable', payload.message ?? 'Could not get an answer.')
+  }
+  // 一条消息以空行结束；网络上一段可能只有半条，所以攒在 buffer 里，凑齐一条处理一条
+  let buffer = ''
+  const reader = response.body?.getReader()
+  if (reader) {
+    const decoder = new TextDecoder()
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      buffer += decoder.decode(value, { stream: true })
+      let end: number
+      while ((end = buffer.indexOf('\n\n')) >= 0) {
+        handle(buffer.slice(0, end))
+        buffer = buffer.slice(end + 2)
+      }
+    }
+  } else {
+    buffer = await response.text()
+  }
+  for (const block of buffer.split('\n\n')) if (block.trim()) handle(block)
+  if (!result) throw new ApiError('stream_ended', 'The answer was cut off. Try asking again.')
+  return result
+}

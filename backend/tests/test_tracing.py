@@ -234,3 +234,34 @@ def test_a_bad_extra_body_is_a_clear_configuration_error(monkeypatch, bad):
     _llm_env(monkeypatch, bad)
     with pytest.raises(LLMError, match="LLM_EXTRA_BODY"):
         llm_from_env()
+
+
+def test_ask_chat_calls_are_recorded_too(factory):
+    from app.agent.llm import ChatReply, ToolCall
+
+    reply = ChatReply(tool_calls=[ToolCall("c1", "hotspots", "{}")], tokens=30)
+    llm = TracingLLM(FakeLLM(chat_answer=lambda m, t: reply), factory, 7)
+    system = ASK_PROMPT + "\nStudy: A"
+    got = llm.chat(
+        [{"role": "system", "content": system}, {"role": "user", "content": "q"}], []
+    )
+    assert got is reply
+    llm.save()
+    [c] = calls(factory)
+    assert (c.step, c.status, c.input_tokens) == ("ask", "ok", 30)
+    assert '"content": "q"' in c.request and '"hotspots"' in c.response
+
+
+def test_a_failed_chat_call_is_recorded(factory):
+    class Down:
+        model = "down"
+
+        def chat(self, messages, tools, on_delta=None):
+            raise LLMError("timeout")
+
+    llm = TracingLLM(Down(), factory)
+    with pytest.raises(LLMError):
+        llm.chat([{"role": "system", "content": ASK_PROMPT}], [])
+    llm.save()
+    [c] = calls(factory)
+    assert (c.step, c.status, c.error) == ("ask", "error", "timeout")

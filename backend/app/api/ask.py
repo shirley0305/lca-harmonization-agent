@@ -6,11 +6,25 @@ page = 研究员在哪一页提问（overview / goal_scope / inventory / review 
 Agent 见 app/agent/ask.py（planner + tools：LLM 选工具，工具是确定性代码，数字只来自工具）。
 回答：一段文字、它依据的活动（只留工具结果里出现过的）、查了哪些工具（页面上可以展开看）、用了多少 token。
 同步返回（真实 LLM 一般 5–20 秒）；审核人也能问（只读）。每次提问记审计日志（问题和依据的活动，不记回答全文）。
+
+12/11 加：
+- history：前几轮的问题和回答（页面记着、每次带上；服务器不存对话），可以追问
+- POST …/ask/stream：同样的问答，用 SSE（Server-Sent Events）边算边推给页面——
+  event: step（开始查哪个工具）/ text（回答的一小段文字）/ reset（清掉刚才的文字）/ done（完整结果，同 /ask）/ error
+  为什么用 SSE 而不是 WebSocket：只需要服务器单向往页面推，SSE 就是普通 HTTP 响应，代理、鉴权都不用另配
 """
 
+import json
+import logging
+import queue
+import threading
+from collections.abc import Iterator
+
 from fastapi import APIRouter
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import select
+from sqlalchemy.orm import Session
 
 from app.agent.ask import MAX_QUESTION, ask, load_results
 from app.agent.llm import LLMError
@@ -21,12 +35,19 @@ from app.audit import record
 from app.db import SessionDep
 from app.models import Activity, Datapoint, ImpactCategory
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1", tags=["ask"])
+
+
+class HistoryTurn(BaseModel):
+    question: str = Field(max_length=MAX_QUESTION)
+    answer: str = Field(max_length=4000)
 
 
 class AskIn(BaseModel):
     question: str = Field(min_length=1, max_length=MAX_QUESTION)
     page: str | None = Field(default=None, max_length=30)
+    history: list[HistoryTurn] = Field(default_factory=list, max_length=20)
 
 
 class CitedActivity(BaseModel):
@@ -61,31 +82,36 @@ class AskOut(BaseModel):
     steps: list[StepOut]
     tokens: int
     chart: Chart | None = None  # 回答下面的小条形图（数字来自工具，不经过 LLM）
+    # 重答一次后仍找不到出处的数（12/14 数字核对，backend/app/agent/grounding.py）：页面提醒先核对
+    unverified_numbers: list[float] = []
 
 
-@router.post("/datapoints/{datapoint_id}/ask", response_model=AskOut)
-def ask_question(
-    datapoint_id: int, body: AskIn, session: SessionDep, llm_factory: LLMFactoryDep
-):
+def _check(session: Session, datapoint_id: int, body: AskIn):
+    """(研究, 问题)，或出错时的响应。"""
     dp = session.get(Datapoint, datapoint_id)
     if dp is None:
-        return api_error(
+        return None, api_error(
             404, "datapoint_not_found", f"Datapoint {datapoint_id} not found."
         )
     question = body.question.strip()
     if not question:
-        return api_error(422, "empty_question", "Type a question about this study.")
+        return None, api_error(
+            422, "empty_question", "Type a question about this study."
+        )
+    return (dp, question), None
+
+
+def _answer(session, dp, question, body: AskIn, llm_factory, on_event=None) -> AskOut:
+    """问一次（同步 / 流式共用）：记 LLM 调用、写审计日志、组装回答。LLMError 交给调用方。"""
     result, no_results = load_results(session, dp)
     llm = None
     try:
-        llm = traced(
-            llm_factory(), session, datapoint_id
-        )  # 每次调用 LLM 记一行（llm_call）
-        answer = ask(session, dp, result, question, llm, body.page, no_results)
-    except LLMError as e:
-        return api_error(
-            503, "llm_unavailable", f"The language model could not answer: {e}"
-        )
+        llm = traced(llm_factory(), session, dp.id)  # 每次调用 LLM 记一行（llm_call）
+        answer = ask(
+            session, dp, result, question, llm, body.page, no_results,
+            history=[(h.question, h.answer) for h in body.history],
+            on_event=on_event,
+        )  # fmt: skip
     finally:
         if llm is not None:  # 回答完（或失败）后把这次的 LLM 调用记录写进数据库
             llm.save()
@@ -105,8 +131,10 @@ def ask_question(
         {
             "question": question,
             "page": body.page,
+            "follow_up": bool(body.history),
             "activities": [c.activity_id for c in cited],
             "tools": [s.tool for s in answer.steps],
+            "unverified_numbers": answer.unverified,  # 审计日志里也能查到哪些回答有没核对上的数
         },
     )
     session.commit()
@@ -116,7 +144,85 @@ def ask_question(
         activities=cited,
         steps=[StepOut(tool=s.tool, args=s.args, error=s.error) for s in answer.steps],
         tokens=answer.tokens,
+        unverified_numbers=answer.unverified,
         chart=_chart(session, answer.chart),
+    )
+
+
+@router.post("/datapoints/{datapoint_id}/ask", response_model=AskOut)
+def ask_question(
+    datapoint_id: int, body: AskIn, session: SessionDep, llm_factory: LLMFactoryDep
+):
+    checked, error = _check(session, datapoint_id, body)
+    if error is not None:
+        return error
+    dp, question = checked
+    try:
+        return _answer(session, dp, question, body, llm_factory)
+    except LLMError as e:
+        return api_error(
+            503, "llm_unavailable", f"The language model could not answer: {e}"
+        )
+
+
+def _sse(event: str, data) -> str:
+    """一条 SSE 消息：event 一行、data 一行（JSON）、空一行结束。"""
+    return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
+
+
+@router.post("/datapoints/{datapoint_id}/ask/stream")
+def ask_question_stream(
+    datapoint_id: int, body: AskIn, session: SessionDep, llm_factory: LLMFactoryDep
+):
+    """同 /ask，但边算边推（SSE）。问答在另一个线程里跑、用自己的数据库会话，事件经队列交给响应。"""
+    checked, error = _check(session, datapoint_id, body)
+    if error is not None:
+        return error
+    question = checked[1]
+    bind, actor = session.get_bind(), session.info.get("actor")
+    session.close()  # 这次请求的会话不再用（问答在线程里用自己的会话）
+    events: queue.Queue[str | None] = queue.Queue()
+
+    def on_event(kind: str, data) -> None:
+        if kind == "step":
+            events.put(_sse("step", {"tool": data.tool, "args": data.args}))
+        elif kind == "text":
+            events.put(_sse("text", {"text": data}))
+        elif kind == "reset":
+            events.put(_sse("reset", {}))
+
+    def work() -> None:
+        with Session(bind) as s:
+            if actor:  # 审计日志记登录用户（新会话里要重新设）
+                s.info["actor"] = actor
+            try:
+                dp = s.get(Datapoint, datapoint_id)
+                out = _answer(s, dp, question, body, llm_factory, on_event)
+                events.put(_sse("done", out.model_dump()))
+            except LLMError as e:
+                message = f"The language model could not answer: {e}"
+                events.put(
+                    _sse("error", {"code": "llm_unavailable", "message": message})
+                )
+            except Exception:  # 别的错误也要告诉页面，不能让它一直等
+                logger.exception("Streaming answer failed")
+                message = "Something went wrong while answering."
+                events.put(
+                    _sse("error", {"code": "internal_error", "message": message})
+                )
+            finally:
+                events.put(None)
+
+    def stream() -> Iterator[str]:
+        threading.Thread(target=work, daemon=True).start()
+        while (item := events.get()) is not None:
+            yield item
+
+    return StreamingResponse(
+        stream(),
+        media_type="text/event-stream",
+        # 不缓存；X-Accel-Buffering 让 nginx 等代理不要攒着整段才转发
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
 
 

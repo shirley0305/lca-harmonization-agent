@@ -108,6 +108,12 @@ test('a study goes through all four steps in the browser', async ({ page }) => {
   await expect(ask.getByRole('figure', { name: /largest activities/ })).toBeVisible() // 回答下面的小条形图
   await ask.getByRole('button', { name: /How this was found · 1 look-up/ }).click()
   await expect(ask.getByText('Largest contributors')).toBeVisible()
+  // 追问（12/11）：带上前一轮问答，回答经 SSE 一段段到达
+  await ask.getByLabel('Question').fill('And the second largest?')
+  await ask.getByRole('button', { name: /Ask$/ }).click()
+  await expect(ask.getByText(/The second largest contributor is .+ per functional unit/)).toBeVisible()
+  await ask.getByRole('button', { name: 'Start over' }).click()
+  await expect(ask.getByText(/contributor is/)).toHaveCount(0)
   await page.keyboard.press('Escape')
 
   // ---- 管理员：头像菜单 → Manage users；最后退出，回到登录页 ----

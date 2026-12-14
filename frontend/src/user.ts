@@ -3,7 +3,7 @@ import type { User } from './api'
 
 // 当前登录的用户（AuthGate.tsx 登录后提供）。页面用 useUser() / useCanEdit() 读。
 // 默认值是一个研究员：单独测试某个页面时不用先登录（真正运行时一定有 AuthGate 包着）
-export const DEFAULT_USER: User = {
+const DEFAULT_USER: User = {
   id: 0,
   name: 'Researcher',
   email: '',

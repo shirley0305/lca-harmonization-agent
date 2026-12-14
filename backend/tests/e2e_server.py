@@ -34,7 +34,7 @@ sys.path.insert(0, str(TESTS.parent))
 import uvicorn
 from sqlalchemy.orm import Session
 
-from app.agent.llm import FakeLLM
+from app.agent.llm import ChatReply, FakeLLM, ToolCall
 from app.agent.match import EXPAND_PROMPT
 from app.api import auth as auth_api
 from app.api.runs import get_llm_factory
@@ -61,11 +61,17 @@ def _tier1(name: str) -> str:
     return "Materials and equipment"
 
 
-def ask_answer(user: str) -> dict:
-    """研究问答（C1）的剧本：第一步按问题里的词选一个工具；拿到结果后把工具给的数字写成一句话。"""
-    body = json.loads(user)
-    q = body["question"].lower()
-    done = body["tool_results_so_far"]
+def _answer_call(text: str, ids: list[int]) -> ChatReply:
+    args = json.dumps({"text": text, "activity_ids": ids})
+    return ChatReply(tool_calls=[ToolCall("a1", "answer", args)], tokens=50)
+
+
+def ask_chat(messages: list[dict], tools: list[dict]) -> ChatReply:
+    """研究问答（C1）的剧本：第一步按问题里的词选一个工具；拿到结果后把工具给的数字写成一句话（answer 工具）。
+    追问（前面有对话）时，问 “second” 就答第二大的活动。"""
+    asked = [m for m in messages if m["role"] == "user"]
+    q = asked[-1]["content"].lower()
+    done = [m for m in messages if m["role"] == "tool"]
     if not done:
         tool = (
             "data_issues"
@@ -74,32 +80,31 @@ def ask_answer(user: str) -> dict:
             if "review" in q
             else "top_activities"
         )
-        return {"tool": tool, "args": {}}
-    step = done[0]
-    if "error" in step:
-        return {"answer": f"Not available yet: {step['error']}", "activity_ids": []}
-    r = step["result"]
-    if step["tool"] == "top_activities":
-        top = r["activities"][0]
-        return {
-            "answer": f"The largest contributor is {top['name']} with {top['value']} "
-            f"per functional unit ({top['share']} of {r['total_per_functional_unit']}).",
-            "activity_ids": [top["id"]],
-        }
-    if step["tool"] == "review_status":
-        return {
-            "answer": f"{r['approved']} of {r['activities']} activities are approved.",
-            "activity_ids": [],
-        }
-    return {
-        "answer": f"There are {r['open_issues']} open data problems.",
-        "activity_ids": [i["id"] for i in r["issues"]],
-    }
+        return ChatReply(tool_calls=[ToolCall("t1", tool, "{}")], tokens=50)
+    tool = next(m for m in messages if m.get("tool_calls"))["tool_calls"][0][
+        "function"
+    ]["name"]
+    r = json.loads(done[0]["content"])
+    if "error" in r:
+        return _answer_call(f"Not available yet: {r['error']}", [])
+    if tool == "top_activities":
+        top = r["activities"][1 if "second" in q and len(r["activities"]) > 1 else 0]
+        return _answer_call(
+            f"The {'second largest' if 'second' in q else 'largest'} contributor is {top['name']} "
+            f"with {top['value']} per functional unit ({top['share']} of {r['total_per_functional_unit']}).",
+            [top["id"]],
+        )
+    if tool == "review_status":
+        return _answer_call(
+            f"{r['approved']} of {r['activities']} activities are approved.", []
+        )
+    return _answer_call(
+        f"There are {r['open_issues']} open data problems.",
+        [i["id"] for i in r["issues"]],
+    )
 
 
 def answer(system: str, user: str) -> dict:
-    if system.startswith("You answer a researcher's questions"):  # 研究问答（C1）
-        return ask_answer(user)
     if system == EXPAND_PROMPT:
         rows = json.loads(user)["activities"]
         return {"results": [{"id": a["id"], "queries": [a["activity"]]} for a in rows]}
@@ -173,7 +178,9 @@ def prepare() -> None:
 
 if __name__ == "__main__":
     prepare()
-    app.dependency_overrides[get_llm_factory] = lambda: lambda: FakeLLM(answer)
+    app.dependency_overrides[get_llm_factory] = lambda: (
+        lambda: FakeLLM(answer, chat_answer=ask_chat)
+    )
     auth_api.send_reset_link = keep_reset_link  # 接口里用的是导入进来的名字，换这个
     app.add_api_route("/api/v1/e2e/outbox", last_reset_link, methods=["GET"])
     uvicorn.run(app, host="127.0.0.1", port=int(os.getenv("E2E_API_PORT", "8000")))

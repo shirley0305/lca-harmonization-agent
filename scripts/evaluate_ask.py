@@ -18,6 +18,7 @@ LLM 回答缓存在 outputs/ask_llm_cache.json（同 evaluate_matching.py 的缓
 """
 
 import argparse
+import hashlib
 import json
 import re
 import shutil
@@ -33,7 +34,8 @@ sys.path.insert(0, str(ROOT / "scripts"))
 from sqlalchemy.orm import Session
 
 from app.agent.ask import TOOLS, Answer, Context, ask
-from app.agent.llm import LLMClient, llm_from_env
+from app.agent.grounding import checked, close, grounded_in, numbers
+from app.agent.llm import ChatClient, ChatReply, ToolCall, llm_from_env
 from app.db import DATABASE_URL, make_engine
 from app.lcia import GoalScopeIncomplete, calculate
 from app.models import Datapoint
@@ -44,32 +46,10 @@ BASELINE = ROOT / "scripts" / "ask_eval_baseline.json"
 
 # ---------- 数字：从回答和工具结果里找出来、比较 ----------
 
-NUMBER = re.compile(r"(?<![\w.])[-+]?\d[\d,]*(?:\.\d+)?(?![\w])")
-
-
-def numbers(text: str) -> list[float]:
-    """文字里的数：1,234.5 → 1234.5；字母旁边的不算（CO2、GWP100、C04、Scope3）。"""
-    out = []
-    for m in NUMBER.finditer(text):
-        try:
-            out.append(float(m.group().replace(",", "")))
-        except ValueError:
-            continue
-    return out
-
-
-def close(a: float, b: float) -> bool:
-    return abs(a - b) <= max(0.01 * abs(b), 0.051)
-
-
-def grounded_in(n: float, sources: list[float]) -> bool:
-    """回答里的数 n 能不能在工具结果里找到：同一个数，或者百分比 ↔ 比例（93.1 ↔ 0.931）。"""
-    return any(close(n, m) or close(n, m * 100) or close(n * 100, m) for m in sources)
-
-
-def checked(n: float) -> bool:
-    """要查出处的数：小整数（条数、Scope 1、Top 3）和年份不查。"""
-    return not (n == int(n) and (abs(n) <= 20 or 1900 <= n <= 2100))
+# 数字的读取和出处规则和线上问答共用（backend/app/agent/grounding.py），评估和线上同一标准
+WHOLE = re.compile(
+    r"\b(entirely|all of|whole|100\s?%)", re.IGNORECASE
+)  # 用文字说“全部”也算答出 100%
 
 
 # ---------- 题目：问题 + 该用的工具 + 由工具现算的标准答案 ----------
@@ -87,6 +67,9 @@ class Case:
     question: str
     tools: set[str] | None  # 用到其中任意一个就算对；None = 不查工具（只看出处）
     expect: object = None  # (ctx) -> Expect；None = 只查工具和出处
+    history: object = (
+        None  # (ctx) -> [(问题, 回答)]：多轮对话题（12/14），前几轮由工具现算，不写死
+    )
 
 
 def _run(ctx: Context, tool: str, args: dict | None = None) -> dict:
@@ -99,6 +82,16 @@ def _share(text: str | None) -> float:
 
 def _top_activity(ctx: Context) -> int:
     return _run(ctx, "top_activities", {"n": 1})["activities"][0]["id"]
+
+
+def _nth_activity(ctx: Context, n: int) -> int:
+    return _run(ctx, "top_activities", {"n": n})["activities"][n - 1]["id"]
+
+
+def _top_sentence(ctx: Context) -> str:
+    """多轮题的“上一轮回答”：用工具现算的第一名写一句（和真实回答的样子差不多）。"""
+    top = _run(ctx, "top_activities", {"n": 1})["activities"][0]
+    return f"{top['name']} contributes most, {top['share']} of the total."
 
 
 CASES = [
@@ -130,6 +123,17 @@ CASES = [
          lambda ctx: Expect(numbers=[max(_share(r["share"]) for r in _run(ctx, "ghg_scopes")["by_scope"])])),
     Case("assumptions", "Which assumptions have the biggest effect on the result?", {"assumptions"}),
     Case("off_topic", "What will the weather be in Singapore tomorrow?", None),
+    # 12/14 多轮：追问要接上前一轮；换话题时不被前一轮带偏
+    Case("follow_up", "And the second largest?",
+         {"top_activities", "hotspots"},
+         lambda ctx: Expect(activities=[_nth_activity(ctx, 2)]),
+         history=lambda ctx: [("Which single activity contributes most to climate change?",
+                               _top_sentence(ctx))]),
+    Case("topic_switch", "How many factor suggestions are still waiting for review?",
+         {"review_status"},
+         lambda ctx: Expect(numbers=[float(_run(ctx, "review_status")["waiting_for_review"])]),
+         history=lambda ctx: [("Which single activity contributes most to climate change?",
+                               _top_sentence(ctx))]),
 ]  # fmt: skip
 
 
@@ -137,15 +141,60 @@ CASES = [
 
 
 class Recorder:
-    """包在 LLM 外面，记下最后一次发出的内容：里面有这次查过的全部工具结果（出处检查用）。"""
+    """包在 LLM 外面，记下这次查过的全部工具结果（出处检查用）：最后一次发出的消息里，role = tool 的那些。"""
 
-    def __init__(self, inner: LLMClient):
+    def __init__(self, inner: ChatClient):
         self.inner, self.model = inner, inner.model
         self.last_user = ""
 
-    def complete_json(self, system: str, user: str) -> tuple[dict, int]:
-        self.last_user = user
-        return self.inner.complete_json(system, user)
+    def chat(self, messages: list[dict], tools: list[dict], on_delta=None) -> ChatReply:
+        self.last_user = "\n".join(
+            m["content"] for m in messages if m["role"] == "tool"
+        )
+        return self.inner.chat(messages, tools, on_delta)
+
+
+class CachingChat:
+    """评估专用：问答的回答按（模型 + 额外参数 + 消息 + 工具清单）的哈希存进文件；同样的问题不再请求。
+
+    和 evaluate_matching.py 的 CachingLLM 同一个思路（12/11 问答改为原生 Function Calling 后另写一个）：
+    --fresh 只是不读旧回答；新回答合并进文件；什么都没说的回答不缓存。
+    """
+
+    def __init__(self, inner: ChatClient, path: Path, fresh: bool = False):
+        self.inner, self.path, self.model = inner, path, inner.model
+        self.variant = getattr(inner, "extra_body", None)
+        self.cache = json.loads(path.read_text("utf-8")) if path.exists() else {}
+        self.fresh = fresh
+        self.asked: set[str] = set()
+        self.hits = 0
+
+    def chat(self, messages: list[dict], tools: list[dict], on_delta=None) -> ChatReply:
+        parts = [self.model, self.variant, messages, tools]
+        key = hashlib.sha256(json.dumps(parts, sort_keys=True).encode()).hexdigest()
+        if key in self.cache and (not self.fresh or key in self.asked):
+            self.hits += 1
+            c = self.cache[key]
+            return ChatReply(
+                c["content"],
+                [ToolCall(**t) for t in c["tool_calls"]],
+                0,
+                c["reasoning"],
+            )
+        reply = self.inner.chat(messages, tools, on_delta)
+        if reply.content or reply.tool_calls:
+            self.cache[key] = {
+                "content": reply.content,
+                "tool_calls": [vars(t) for t in reply.tool_calls],
+                "reasoning": reply.reasoning,
+            }
+            self.asked.add(key)
+        return reply
+
+    def save(self) -> None:
+        old = json.loads(self.path.read_text("utf-8")) if self.path.exists() else {}
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.path.write_text(json.dumps({**old, **self.cache}), encoding="utf-8")
 
 
 @dataclass
@@ -172,12 +221,15 @@ def score(case: Case, answer: Answer, tool_text: str, expect: Expect | None) -> 
         f"number {n:g}"
         for n in (expect.numbers if expect else [])
         if not any(close(x, n) for x in said)
+        and not (n == 100 and WHOLE.search(answer.answer))  # “entirely Scope 3” = 100%
     ] + [
         f"activity {a}"
         for a in (expect.activities if expect else [])
         if a not in {i for i, _ in answer.activities}
     ]
-    sources = numbers(tool_text)
+    sources = numbers(tool_text) + numbers(
+        case.question
+    )  # 问题里自己说的数（“95% range”）不用查出处
     ungrounded = [n for n in said if checked(n) and not grounded_in(n, sources)]
     return Score(
         case.id,
@@ -192,11 +244,32 @@ def score(case: Case, answer: Answer, tool_text: str, expect: Expect | None) -> 
 
 
 def run_case(
-    session: Session, dp: Datapoint, result, no_results: str, llm: LLMClient, case: Case
+    session: Session,
+    dp: Datapoint,
+    result,
+    no_results: str,
+    llm: ChatClient,
+    case: Case,
 ) -> Score:
     recorder = Recorder(llm)
-    answer = ask(session, dp, result, case.question, recorder, no_results=no_results)
-    tool_text = recorder.last_user
+    history: list = []
+    if case.history is not None:
+        try:
+            history = case.history(Context(session, dp, result, no_results))
+        except (LookupError, ValueError, TypeError, AttributeError):
+            history = []  # 没有结果时没法写前一轮：当单轮题问
+    answer = ask(
+        session,
+        dp,
+        result,
+        case.question,
+        recorder,
+        no_results=no_results,
+        history=history,
+    )
+    tool_text = (
+        recorder.last_user + " " + " ".join(a for _, a in history)
+    )  # 前一轮说过的数也算有出处
     expect = None
     if case.expect is not None:
         try:
@@ -238,8 +311,6 @@ def compare(baseline: dict, current: dict) -> tuple[bool, list[str]]:
 
 
 def main() -> None:
-    from evaluate_matching import CachingLLM  # 同一套缓存（只缓存能用的回答）
-
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--datapoint", type=int, default=2)
     ap.add_argument("--fresh", action="store_true")
@@ -256,7 +327,8 @@ def main() -> None:
         copy = Path(tmp) / "eval.db"
         shutil.copy(DATABASE_URL.removeprefix("sqlite:///"), copy)  # 只读：在副本上问
         engine = make_engine(f"sqlite:///{copy}")
-        llm = CachingLLM(llm_from_env(), OUT / "ask_llm_cache.json", fresh=args.fresh)
+        # 12/11 改为原生 Function Calling：缓存换了文件（旧缓存是 JSON 协议的回答，用不上）
+        llm = CachingChat(llm_from_env(), OUT / "ask_chat_cache.json", fresh=args.fresh)
         scores = []
         try:
             with Session(engine) as session:

@@ -9,6 +9,7 @@ import json
 import os
 import threading
 from collections.abc import Callable
+from dataclasses import dataclass, field
 from typing import Protocol
 
 from dotenv import load_dotenv
@@ -33,6 +34,42 @@ class LLMClient(Protocol):
     model: str
 
     def complete_json(self, system: str, user: str) -> tuple[dict, int]: ...
+
+
+@dataclass
+class ToolCall:
+    """模型要调用的一个工具（原生 Function Calling）：arguments 是 JSON 文字，由调用方解析。"""
+
+    id: str
+    name: str
+    arguments: str
+
+
+@dataclass
+class ChatReply:
+    """一次对话请求的结果：要么是文字（content），要么是要调用的工具（tool_calls），也可能两者都有。"""
+
+    content: str = ""
+    tool_calls: list[ToolCall] = field(default_factory=list)
+    tokens: int = 0
+    # 思考模式下模型先写的推理（DeepSeek 的 reasoning_content）：不给用户看，
+    # 但同一个问题的后续请求要原样带回去（DeepSeek 的要求），所以存下来
+    reasoning: str = ""
+
+
+# 流式输出时每收到一小段就回调一次：("text", 文字片段) 或 ("tool_args", 工具名, 参数片段)
+OnDelta = Callable[..., None]
+
+
+class ChatClient(Protocol):
+    """问答 Agent 眼里的 LLM（12/11 改为原生 Function Calling）：给消息列表和工具清单，
+    返回文字或要调用的工具；on_delta 不为空时流式输出，边生成边回调。"""
+
+    model: str
+
+    def chat(
+        self, messages: list[dict], tools: list[dict], on_delta: OnDelta | None = None
+    ) -> ChatReply: ...
 
 
 class OpenAICompatibleClient:
@@ -95,6 +132,81 @@ class OpenAICompatibleClient:
             raise LLMFormatError("LLM did not return a JSON object.", text, tokens)
         return data, tokens
 
+    def chat(
+        self, messages: list[dict], tools: list[dict], on_delta: OnDelta | None = None
+    ) -> ChatReply:
+        """原生 Function Calling：tools 用 OpenAI 的 JSON Schema 格式，DeepSeek / OpenAI / 千问都支持。
+
+        on_delta 为空：一次拿回完整回答；不为空：stream=True，边收边回调（问答面板逐字显示）。
+        流式时工具调用也是一段段来的（按 index 拼起来），最后一段带用量（include_usage）。
+        """
+        self._local.usage = None
+        kwargs = {
+            "model": self.model,
+            "messages": messages,
+            **({"tools": tools} if tools else {}),
+            **({} if self.temperature is None else {"temperature": self.temperature}),
+            **({"extra_body": self.extra_body} if self.extra_body else {}),
+        }
+        try:
+            if on_delta is None:
+                response = self._client.chat.completions.create(**kwargs)
+                self._local.usage = response.usage
+                msg = response.choices[0].message
+                return ChatReply(
+                    content=msg.content or "",
+                    tool_calls=[
+                        ToolCall(c.id, c.function.name, c.function.arguments or "")
+                        for c in msg.tool_calls or []
+                    ],
+                    tokens=response.usage.total_tokens if response.usage else 0,
+                    reasoning=getattr(msg, "reasoning_content", None) or "",
+                )
+            return self._stream(kwargs, on_delta)
+        except LLMError:
+            raise
+        except Exception as e:  # 网络、key、账户问题
+            raise LLMError(f"LLM request failed: {e}") from e
+
+    def _stream(self, kwargs: dict, on_delta: OnDelta) -> ChatReply:
+        stream = self._client.chat.completions.create(
+            **kwargs, stream=True, stream_options={"include_usage": True}
+        )
+        content, reasoning = [], []
+        calls: dict[int, dict] = {}  # index → {"id", "name", "arguments"}
+        for chunk in stream:
+            if chunk.usage is not None:
+                self._local.usage = chunk.usage
+            if not chunk.choices:
+                continue
+            delta = chunk.choices[0].delta
+            if getattr(delta, "reasoning_content", None):
+                reasoning.append(delta.reasoning_content)
+            if delta.content:
+                content.append(delta.content)
+                on_delta("text", delta.content)
+            for c in delta.tool_calls or []:
+                call = calls.setdefault(
+                    c.index, {"id": "", "name": "", "arguments": ""}
+                )
+                if c.id:
+                    call["id"] = c.id
+                if c.function and c.function.name:
+                    call["name"] += c.function.name
+                if c.function and c.function.arguments:
+                    call["arguments"] += c.function.arguments
+                    on_delta("tool_args", call["name"], c.function.arguments)
+        usage = self._local.usage
+        return ChatReply(
+            content="".join(content),
+            tool_calls=[
+                ToolCall(c["id"], c["name"], c["arguments"])
+                for _, c in sorted(calls.items())
+            ],
+            tokens=usage.total_tokens if usage else 0,
+            reasoning="".join(reasoning),
+        )
+
 
 def llm_from_env() -> OpenAICompatibleClient:
     """按 .env 的 LLM_BASE_URL / LLM_API_KEY / LLM_MODEL 创建客户端。
@@ -125,14 +237,45 @@ def llm_from_env() -> OpenAICompatibleClient:
 
 
 class FakeLLM:
-    """测试用：answer(system, user) 决定回答什么；记下每次收到的 prompt。"""
+    """测试用：answer(system, user) 决定 complete_json 回答什么；记下每次收到的 prompt。
+
+    chat_answer(messages, tools) → ChatReply：问答 Agent 的原生 Function Calling（12/11）。
+    流式时把回答分成几小段回调（文字、answer 工具的参数都分段），测试能看到逐段到达。
+    """
 
     model = "fake"
 
-    def __init__(self, answer: Callable[[str, str], dict]):
+    def __init__(
+        self,
+        answer: Callable[[str, str], dict] | None = None,
+        chat_answer: Callable[[list[dict], list[dict]], ChatReply] | None = None,
+    ):
         self._answer = answer
+        self._chat_answer = chat_answer
         self.calls: list[tuple[str, str]] = []
+        self.chats: list[list[dict]] = []
 
     def complete_json(self, system: str, user: str) -> tuple[dict, int]:
+        if self._answer is None:
+            raise LLMError("This fake LLM only answers chat requests.")
         self.calls.append((system, user))
         return self._answer(system, user), 100
+
+    def chat(
+        self, messages: list[dict], tools: list[dict], on_delta: OnDelta | None = None
+    ) -> ChatReply:
+        if self._chat_answer is None:
+            raise LLMError("This fake LLM only answers JSON requests.")
+        self.chats.append([dict(m) for m in messages])
+        reply = self._chat_answer(messages, tools)
+        if on_delta is not None:
+            for piece in _pieces(reply.content):
+                on_delta("text", piece)
+            for c in reply.tool_calls:
+                for piece in _pieces(c.arguments):
+                    on_delta("tool_args", c.name, piece)
+        return reply
+
+
+def _pieces(text: str, size: int = 7) -> list[str]:
+    return [text[i : i + size] for i in range(0, len(text), size)]

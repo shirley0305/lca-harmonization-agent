@@ -27,7 +27,7 @@ from sqlalchemy.orm import Session
 
 from app.agent.ask import SYSTEM as ASK_PROMPT
 from app.agent.classify import SYSTEM_PROMPT as CLASSIFY_PROMPT
-from app.agent.llm import LLMClient, LLMError, LLMFormatError
+from app.agent.llm import ChatReply, LLMClient, LLMError, LLMFormatError, OnDelta
 from app.agent.match import EXPAND_PROMPT, RANK_PROMPT, REVIEW_PROMPT
 from app.column_mapping import LLM_SYSTEM as COLUMNS_PROMPT
 from app.models import CallStatus, LlmCall
@@ -104,6 +104,33 @@ class TracingLLM:
         self._record(step, prompt_hash, user, start, CallStatus.OK,
                      json.dumps(data, ensure_ascii=False), None, tokens)  # fmt: skip
         return data, tokens
+
+    def chat(
+        self, messages: list[dict], tools: list[dict], on_delta: OnDelta | None = None
+    ) -> ChatReply:
+        """问答 Agent 的原生 Function Calling（12/11）：同样掐表、记一行；请求记最后一条消息（新问题或工具结果）。"""
+        system = messages[0]["content"] if messages else ""
+        step, prompt_hash = identify_step(system)
+        request = json.dumps(messages[-1], ensure_ascii=False)
+        start = time.perf_counter()
+        try:
+            reply = self.inner.chat(messages, tools, on_delta)
+        except LLMError as e:
+            self._record(step, prompt_hash, request, start, CallStatus.ERROR,
+                         None, str(e), 0)  # fmt: skip
+            raise
+        response = json.dumps(
+            {
+                "content": reply.content,
+                "tool_calls": [
+                    {"name": c.name, "arguments": c.arguments} for c in reply.tool_calls
+                ],
+            },
+            ensure_ascii=False,
+        )
+        self._record(step, prompt_hash, request, start, CallStatus.OK,
+                     response, None, reply.tokens)  # fmt: skip
+        return reply
 
     def _record(
         self,
