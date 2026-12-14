@@ -47,6 +47,38 @@ BASELINE = ROOT / "scripts" / "ask_eval_baseline.json"
 # ---------- 数字：从回答和工具结果里找出来、比较 ----------
 
 # 数字的读取和出处规则和线上问答共用（backend/app/agent/grounding.py），评估和线上同一标准
+WORDS = [
+    "zero",
+    "one",
+    "two",
+    "three",
+    "four",
+    "five",
+    "six",
+    "seven",
+    "eight",
+    "nine",
+    "ten",
+    "eleven",
+    "twelve",
+    "thirteen",
+    "fourteen",
+    "fifteen",
+    "sixteen",
+    "seventeen",
+    "eighteen",
+    "nineteen",
+    "twenty",
+]
+
+
+def spelled(text: str) -> list[float]:
+    """写成单词的小数目（12/14 评估：模型写了 “Sixteen factor suggestions…”）。prompt 已要求写数字，这里只防误判。"""
+    return [
+        float(WORDS.index(w)) for w in re.findall(r"[a-z]+", text.lower()) if w in WORDS
+    ]
+
+
 WHOLE = re.compile(
     r"\b(entirely|all of|whole|100\s?%)", re.IGNORECASE
 )  # 用文字说“全部”也算答出 100%
@@ -59,6 +91,9 @@ WHOLE = re.compile(
 class Expect:
     numbers: list[float] = field(default_factory=list)  # 回答里要有的数
     activities: list[int] = field(default_factory=list)  # 回答依据里要有的活动 id
+    sources: list[str] = field(
+        default_factory=list
+    )  # 回答出处里要有的方法说明小节（12/14 RAG）
 
 
 @dataclass
@@ -123,6 +158,13 @@ CASES = [
          lambda ctx: Expect(numbers=[max(_share(r["share"]) for r in _run(ctx, "ghg_scopes")["by_scope"])])),
     Case("assumptions", "Which assumptions have the biggest effect on the result?", {"assumptions"}),
     Case("off_topic", "What will the weather be in Singapore tomorrow?", None),
+    # 12/14 方法问题（RAG）：要查方法说明、注明出处，不能凭模型自己的知识答
+    Case("method_range", "How is the 95% range of the total worked out?",
+         {"methodology"},
+         lambda ctx: Expect(sources=["Data quality and uncertainty › Uncertainty range"])),
+    Case("method_coverage", "Why is there no water use result for the Singapore emission factors?",
+         {"methodology"},
+         lambda ctx: Expect(sources=["Factor sources and impact categories › Impact categories"])),
     # 12/14 多轮：追问要接上前一轮；换话题时不被前一轮带偏
     Case("follow_up", "And the second largest?",
          {"top_activities", "hotspots"},
@@ -216,17 +258,29 @@ class Score:
 def score(case: Case, answer: Answer, tool_text: str, expect: Expect | None) -> Score:
     used = [s.tool for s in answer.steps if s.error is None]
     tools_ok = case.tools is None or bool(case.tools & set(used))
-    said = numbers(answer.answer)
-    missing = [
-        f"number {n:g}"
-        for n in (expect.numbers if expect else [])
-        if not any(close(x, n) for x in said)
-        and not (n == 100 and WHOLE.search(answer.answer))  # “entirely Scope 3” = 100%
-    ] + [
-        f"activity {a}"
-        for a in (expect.activities if expect else [])
-        if a not in {i for i, _ in answer.activities}
-    ]
+    said = numbers(answer.answer) + spelled(
+        answer.answer
+    )  # 12/14：“Sixteen” 也算答出 16
+    missing = (
+        [
+            f"number {n:g}"
+            for n in (expect.numbers if expect else [])
+            if not any(close(x, n) for x in said)
+            and not (
+                n == 100 and WHOLE.search(answer.answer)
+            )  # “entirely Scope 3” = 100%
+        ]
+        + [
+            f"activity {a}"
+            for a in (expect.activities if expect else [])
+            if a not in {i for i, _ in answer.activities}
+        ]
+        + [
+            f"source {src}"
+            for src in (expect.sources if expect else [])
+            if src not in {label for label, _ in answer.sources}
+        ]
+    )
     sources = numbers(tool_text) + numbers(
         case.question
     )  # 问题里自己说的数（“95% range”）不用查出处

@@ -89,6 +89,18 @@ def test_unicode_minus_question_numbers_and_entirely(  # 12/14 三个误判
     assert not part.facts
 
 
+def test_small_numbers_written_as_words_count_as_said():
+    case = ev.Case("review", "q", {"hotspots"})
+    s = ev.score(
+        case,
+        answer("Sixteen suggestions are waiting."),
+        "{}",
+        ev.Expect(numbers=[16.0]),
+    )
+    assert s.facts
+    assert ev.spelled("Twelve of them, not twenty-one") == [12.0, 20.0, 1.0]
+
+
 def test_a_question_without_expected_tools_only_checks_grounding():
     case = ev.Case("off_topic", "weather?", None)
     s = ev.score(

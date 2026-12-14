@@ -144,6 +144,16 @@ def create_server(session_factory: Callable[[], Session] = SessionLocal) -> MCPS
     def completeness(study_id: int, category: str | None = None) -> dict:
         return run(study_id, "completeness", category=category)
 
+    @server.tool(annotations=READ_ONLY, description=describe("methodology"))
+    def methodology(question: str) -> dict:
+        """12/14：方法说明不属于某个研究，不要 study_id。"""
+        try:
+            return TOOLS["methodology"].run(
+                Context(None, None, None), {"question": question}
+            )  # type: ignore[arg-type]
+        except ToolError as e:
+            raise McpToolError(str(e)) from e
+
     return server
 
 

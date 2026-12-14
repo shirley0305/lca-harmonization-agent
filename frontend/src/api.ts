@@ -963,6 +963,8 @@ export interface AskAnswer {
   chart?: AskChart | null
   // 12/14 数字核对：重答一次后仍找不到出处的数（后端 grounding.py）；页面提醒研究员先核对
   unverified_numbers?: number[]
+  // 12/14 方法说明（RAG）：回答依据的小节；label = “文档 › 小节”，path = docs/methodology/… 文件
+  sources?: { label: string; path: string }[]
 }
 
 export interface AskChart {

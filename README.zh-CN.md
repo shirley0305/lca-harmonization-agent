@@ -96,8 +96,9 @@ flowchart LR
 - **清单：** 文件预览；自动识别 3 种 Excel 版式和 Word 报告表格；列映射（先用规则，认不出的表头再问 LLM）；单位标准化；过程图（Process Map）
 - **影响评估：** 因子匹配 Agent、可批量接受的审核页、手动录入因子、纠错记忆、多指标计算（GWP100、CED、ReCiPe 2016）
 - **解读：** 按阶段和类别的热点、贡献最大的活动、完整性检查、敏感性分析（换成 Agent 的其他候选）、Monte Carlo 不确定性（95% 范围）、数据质量评分、GHG Protocol 范围
-- **问答：** 用原生 Function Calling 的 Agent 从 12 个分析工具里自己选着查，回答关于研究的问题；正在查什么、回答文字经 SSE 流式显示；可以追问；回答里的每个数字都来自平台自己的计算
-- **MCP server：** 13 个只读分析工具按 [Model Context Protocol](https://modelcontextprotocol.io) 开放，Claude Desktop 等 MCP 客户端可以直接查询研究
+- **问答：** 用原生 Function Calling 的 Agent 从 12 个分析工具里自己选着查，回答关于研究的问题；正在查什么、回答文字经 SSE 流式显示；可以追问（最多带 10 轮）；回答里的每个数字都用代码和工具结果核对，对不上的重答或标出
+- **方法说明（RAG）：** 问“系统怎么算、为什么这样做”时，从 [`docs/methodology/`](docs/methodology)（40 个小节）检索后回答：BM25 + 可选的本地向量模型（fastembed 的 bge-small，RRF 合并排名），回答注明出自哪几节
+- **MCP server：** 14 个只读分析工具按 [Model Context Protocol](https://modelcontextprotocol.io) 开放，Claude Desktop 等 MCP 客户端可以直接查询研究
 - **账号：** 研究员、审核人、管理员三种角色，邮件找回密码，审计日志
 - **导出：** Excel 和 JSON，包含活动表、影响结果、摘要和审计日志
 
@@ -107,7 +108,7 @@ flowchart LR
 - **CI：** 每个 PR 都跑 lint、测试、覆盖率、安全扫描（依赖、代码、容器镜像）、Docker 冒烟测试和浏览器测试
 - **CD：** 合并到 `main` 后通过 GitHub Actions → OIDC → SSM 自动部署到 AWS，不存长期云密钥，也不开 SSH 端口
 - **运维：** 每次部署后自动检查健康状态和安全响应头；数据库备份并检查能否恢复；每日磁盘快照
-- **LLM 可观测性：** 每次调用 LLM 都有记录（哪一步、模型、token、耗时、prompt 指纹、发出的内容和回答），附报表脚本；改了检索或 prompt 后，用回归检查和存好的基线比准确率；问答 Agent 也有一套 12 题的评估（查对工具、答出该有的事实、每个数字都能在工具结果里找到：12/12）
+- **LLM 可观测性：** 每次调用 LLM 都有记录（哪一步、模型、token、耗时、prompt 指纹、发出的内容和回答），附报表脚本；改了检索或 prompt 后，用回归检查和存好的基线比准确率；问答 Agent 也有一套 16 题的评估，含追问和方法问题（查对工具、答出该有的事实和出处、每个数字都能在工具结果里找到）
 - **压测和安全测试：** 20 个并发用户、0 错误、p95 低于 400 ms；OWASP ZAP 基线扫描 0 失败
 
 ## 技术栈
