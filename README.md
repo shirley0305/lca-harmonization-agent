@@ -104,11 +104,11 @@ Demo data with fictitious quantities and the public factor library (SEFR and lit
 
 ## Engineering
 
-- **Tests:** 613 automated tests: 466 backend (96% coverage), 143 frontend (91.5% line coverage) and 4 browser end-to-end tests (Playwright)
+- **Tests:** 654 automated tests: 502 backend (96% coverage), 148 frontend and 4 browser end-to-end tests (Playwright)
 - **CI:** linting, tests, coverage, security scanning (dependencies, code, container images), Docker smoke test and browser tests on every pull request
 - **CD:** every merge to `main` is deployed to AWS automatically through GitHub Actions → OIDC → SSM, with no stored cloud keys and no SSH port
 - **Operations:** health and security-header checks after each deployment, database backups with a restore check, daily disk snapshots
-- **LLM observability:** every LLM call is traced (step, model, tokens, latency, prompt fingerprint, request and response) with a report script; an evaluation regression check compares accuracy with a stored baseline after any change to retrieval or prompts; the question-answering agent has its own 16-question evaluation, including follow-ups and method questions (right tools, expected facts and sources, and every number traceable to a tool result)
+- **LLM observability:** every LLM call is traced (step, model, tokens, latency, prompt fingerprint, request and response) with a report script; an evaluation regression check compares accuracy with a stored baseline after any change to retrieval or prompts; the question-answering agent has its own 17-question evaluation on two studies, including follow-ups, method questions and a prompt-injection case (right tools, expected facts and sources, and every number traceable to a tool result), with tokens and latency per answer (12/2026, DeepSeek: about 4,700 tokens and 1.6 s median per answer, about 11,000 tokens and 3.5 s at p95)
 - **Load and security testing:** 20 concurrent users with 0 errors and p95 under 400 ms; OWASP ZAP baseline scan with 0 failures
 
 ## Tech stack
