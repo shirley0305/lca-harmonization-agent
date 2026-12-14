@@ -112,10 +112,17 @@ jobs:
       - uses: astral-sh/setup-uv@v9.0.0
 
       # Python 依赖：按 uv.lock 导出部署用的依赖清单（不含开发工具），查已知漏洞（PyPI 漏洞库 / OSV）
+      # 12/14：orjson 3.13.0（最新版）出了 4 个还没有修复版本的公告，让所有 PR 都过不了。
+      # orjson 只经 langgraph → langchain-core → langsmith 间接装进来，用于把调用记录上传到 LangSmith；
+      # 本系统没有开 LangSmith（没有 LANGSMITH_* 配置），代码也不直接用 orjson → 触发不到。
+      # 暂时忽略这 4 个编号（用户 12/14 决定）；orjson 有修复版本后 `uv lock --upgrade-package orjson`
+      # 并删掉下面的 --ignore-vuln。其他依赖的新漏洞照样让 CI 失败
       - name: pip-audit (Python dependencies)
         run: |
           uv export --no-dev --no-emit-project --format requirements-txt -o requirements-audit.txt
-          uvx --from pip-audit==2.10.1 pip-audit -r requirements-audit.txt --disable-pip
+          uvx --from pip-audit==2.10.1 pip-audit -r requirements-audit.txt --disable-pip \
+            --ignore-vuln PYSEC-2026-4403 --ignore-vuln PYSEC-2026-4404 \
+            --ignore-vuln PYSEC-2026-4405 --ignore-vuln PYSEC-2026-4406
 
       # Python 代码：Bandit 找常见的不安全写法（如 SQL 拼字符串、硬编码密码、eval）
       - name: Bandit (Python code)
