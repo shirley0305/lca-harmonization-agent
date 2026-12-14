@@ -21,6 +21,13 @@ dependencies = [
     "mcp>=2.3",            # MCP server：把问答 Agent 的工具开放给 Claude Desktop 等 AI 客户端（backend/app/mcp_server.py）
 ]
 
+[project.optional-dependencies]
+# 12/14 方法论知识库的向量检索（backend/app/agent/knowledge.py）：本地 ONNX 小模型，不用 PyTorch。
+# 可选：`uv sync --extra rag`；没装时问答照常，只用 BM25 检索
+rag = [
+    "fastembed>=0.9.1",
+]
+
 [tool.uv]
 # 只用 uv 自己下载的 Python，不借用电脑上已有的（比如 conda 的）
 # 这样项目不会因为 conda 升级或卸载而坏掉

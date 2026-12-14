@@ -69,6 +69,8 @@ class Script:
                 "text": reply["answer"],
                 "activity_ids": reply.get("activity_ids", []),
             }
+            if "sources" in reply:  # 12/14 方法说明的出处
+                args["sources"] = reply["sources"]
             out = ChatReply(
                 tool_calls=[ToolCall(f"c{n}", "answer", json.dumps(args))], tokens=50
             )
@@ -791,3 +793,36 @@ def test_numbers_still_untraced_after_the_recheck_are_flagged(ctx):
     out = ask(ctx.session, ctx.dp, ctx.result, "What is the total?", llm)
     assert out.unverified == [123456.0]  # 页面上提醒研究员先核对
     assert llm.calls == 3  # 查一次 + 回答 + 重答一次，不会一直重来
+
+
+def test_method_questions_use_the_method_notes_and_cite_them(ctx):
+    """12/14 RAG：methodology 工具返回方法说明的小节；回答的出处只留真的查到过的小节。"""
+    out = TOOLS["methodology"].run(
+        ctx, {"question": "How is the 95% range calculated? Monte Carlo"}
+    )
+    labels = [x["source"] for x in out["sections"]]
+    assert labels[0] == "Data quality and uncertainty › Uncertainty range"
+    assert "Monte Carlo" in out["sections"][0]["text"]
+    with pytest.raises(ToolError):
+        TOOLS["methodology"].run(ctx, {"question": " "})
+
+    label = "Data quality and uncertainty › Uncertainty range"
+    llm = Script(
+        {"tool": "methodology", "args": {"question": "95% range Monte Carlo"}},
+        {"answer": "Each flow is treated as lognormal and a Monte Carlo simulation gives the range.",
+         "sources": [label, "Made-up notes › Nowhere"]},
+    )  # fmt: skip
+    answer = ask(ctx.session, ctx.dp, ctx.result, "How is the range worked out?", llm)
+    assert [lab for lab, _ in answer.sources] == [label]  # 编造的出处丢掉
+    assert answer.sources[0][1] == "docs/methodology/07-data-quality-and-uncertainty.md"
+    assert answer.unverified == []
+    assert "methodology tool" in llm.system
+
+
+def test_without_named_sources_all_sections_looked_up_are_listed(ctx):
+    llm = Script(
+        {"tool": "methodology", "args": {"question": "GHG scope rules electricity"}},
+        {"answer": "Electricity is Scope 2."},
+    )
+    answer = ask(ctx.session, ctx.dp, ctx.result, "Why is electricity Scope 2?", llm)
+    assert len(answer.sources) == 3  # 查到的 3 节都列出，让研究员能核对

@@ -438,6 +438,16 @@ LCA 第 ④ 步，结果页 Analysis 卡片的 **Breakdown**（热点 + 贡献�
 - 评估：`scripts/evaluate_ask.py` 改用 `CachingChat`（缓存文件换成 `outputs/ask_chat_cache.json`）；第一次运行要重新问 12 题
 - 原来的同步接口 `/ask` 保留（同样支持 `history`）
 
+### 方法说明知识库（RAG，12/14）
+
+问答原来只会查“这份研究的数据”。研究员还常问方法问题（“95% 范围怎么算？”“为什么 SEFR 因子没有用水指标？”），以前模型只能凭自己的印象答，可能和系统实际做法不一样。现在先检索方法说明再回答，并注明出处（类比开卷考试写出处页码）。
+
+- **知识库**：`docs/methodology/` 9 份英文说明（ISO 四步、单位、因子匹配、因子来源和指标、计算、解读和敏感性、数据质量和不确定性、GHG scope、局限），按 “## 小节” 切成 40 块（一节讲一件事，不按字数切）。改系统做法时要同步改这里
+- **检索**（`backend/app/agent/knowledge.py`）：BM25（同因子检索）+ 向量（fastembed 的 bge-small-en-v1.5，本地 ONNX，不调 API）+ 混合（RRF，k = 60）。向量是可选依赖：`uv sync --extra rag`；没装或模型下载失败自动只用 BM25。`KB_RETRIEVAL` = bm25 / dense / hybrid（默认 hybrid）。Docker 镜像不装向量模型（只 BM25）
+- **工具**：问答加 `methodology`（每次取前 3 节）；prompt 要求方法问题只按查到的小节回答、在 answer 的 `sources` 里列出用到的小节；代码只留真的查到过的小节（防编造出处），模型没写时列出查到的全部。页面在回答下面 “From the method notes” 列出，悬停看文件。MCP server 也开放（不要 study_id）
+- **评估**：`uv run --extra rag scripts/evaluate_knowledge.py`（20 道题，报 BM25 / 向量 / 混合的 Hit@1、Hit@3、MRR；不调 LLM、不花钱）；`evaluate_ask.py` 加 2 道方法题（要用 methodology、出处里要有对的小节）
+- **结果（12/14，Mac）**：BM25 Hit@1 75% / Hit@3 90% / MRR 0.85；向量 80% / 95% / 0.88；混合 75% / 95% / 0.85。20 道题里 5% = 1 道，三种分不出高低（同 12/2 因子检索实验的结论）。默认保持混合：问答取前 3 节，Hit@3 混合 = 向量；混合还能接住缩写和专有名词（SEFR、GWP100、Scope 2）。Docker / 线上只用 BM25（Hit@3 90%，只差 1 道题，不值得在镜像里多装 70 MB 模型）
+
 ### 回答里的数字核对（12/14）
 
 prompt 里写了“数字只能来自工具”，但模型偶尔还是自己做减法、或把前一轮的数凭印象再说一遍；研究员会直接拿这些数写报告，所以**回答完以后用代码核对**（`backend/app/agent/grounding.py`）：
@@ -474,7 +484,7 @@ uv run scripts/llm_trace_report.py --show 118       # 某一次调用的全文
 
 ### MCP server（12/2）
 
-`backend/app/mcp_server.py` 把研究问答的 12 个工具（加 `list_studies`）按 [MCP](https://modelcontextprotocol.io) 标准开放，Claude Desktop 等支持 MCP 的 AI 客户端可以直接查 CRADLE 里的研究。和问答 Agent 是同一套确定性代码：数字全部来自系统的计算；全部只读（标了 `readOnlyHint`）；活动名是脱敏后的名字。因子名可能来自 ecoinvent（只能本地用）→ 只在本机、对本机数据库运行（stdio），不部署到云上。
+`backend/app/mcp_server.py` 把研究问答的 13 个工具（加 `list_studies`；12/14 加的 `methodology` 不要 study_id）按 [MCP](https://modelcontextprotocol.io) 标准开放，Claude Desktop 等支持 MCP 的 AI 客户端可以直接查 CRADLE 里的研究。和问答 Agent 是同一套确定性代码：数字全部来自系统的计算；全部只读（标了 `readOnlyHint`）；活动名是脱敏后的名字。因子名可能来自 ecoinvent（只能本地用）→ 只在本机、对本机数据库运行（stdio），不部署到云上。
 
 接到 Claude Desktop：Settings → Developer → Edit Config，在 `claude_desktop_config.json` 里加（`uv` 写完整路径，用 `which uv` 查；目录换成自己的）：
 

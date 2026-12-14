@@ -24,6 +24,8 @@ RUN uv sync --locked --no-dev --no-install-project --python-preference only-syst
 # 再复制代码（代码常改，放在后面）
 COPY alembic.ini ./
 COPY backend ./backend
+# 12/14 方法说明：问答的 methodology 工具查它（backend/app/agent/knowledge.py）
+COPY docs/methodology ./docs/methodology
 COPY scripts/import_factors.py ./scripts/import_factors.py
 
 # 让 alembic、uvicorn 等命令直接用 .venv 里的版本

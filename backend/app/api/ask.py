@@ -84,6 +84,8 @@ class AskOut(BaseModel):
     chart: Chart | None = None  # 回答下面的小条形图（数字来自工具，不经过 LLM）
     # 重答一次后仍找不到出处的数（12/14 数字核对，backend/app/agent/grounding.py）：页面提醒先核对
     unverified_numbers: list[float] = []
+    # 12/14 方法说明（RAG）：回答依据的小节（“文档 › 小节”）和文件路径（docs/methodology/…）
+    sources: list[dict[str, str]] = []
 
 
 def _check(session: Session, datapoint_id: int, body: AskIn):
@@ -135,6 +137,7 @@ def _answer(session, dp, question, body: AskIn, llm_factory, on_event=None) -> A
             "activities": [c.activity_id for c in cited],
             "tools": [s.tool for s in answer.steps],
             "unverified_numbers": answer.unverified,  # 审计日志里也能查到哪些回答有没核对上的数
+            "sources": [label for label, _ in answer.sources],
         },
     )
     session.commit()
@@ -145,6 +148,7 @@ def _answer(session, dp, question, body: AskIn, llm_factory, on_event=None) -> A
         steps=[StepOut(tool=s.tool, args=s.args, error=s.error) for s in answer.steps],
         tokens=answer.tokens,
         unverified_numbers=answer.unverified,
+        sources=[{"label": label, "path": path} for label, path in answer.sources],
         chart=_chart(session, answer.chart),
     )
 

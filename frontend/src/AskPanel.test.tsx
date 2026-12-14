@@ -150,6 +150,16 @@ describe('AskPanel chart', () => {
     expect(screen.queryByRole('note')).not.toBeInTheDocument()
   })
 
+  it('lists the method note sections the answer is based on', async () => {
+    const label = 'Data quality and uncertainty › Uncertainty range'
+    fakeBackend({ [URL]: stream({ ...ANSWER, sources: [{ label, path: 'docs/methodology/07-data-quality-and-uncertainty.md' }] }) })
+    render(<AskPanel datapoint={DP} page="inventory" />)
+    fireEvent.click(screen.getByRole('button', { name: 'Which data problems are open?' }))
+    await screen.findByText(ANSWER.answer)
+    expect(screen.getByText('From the method notes')).toBeInTheDocument()
+    expect(screen.getByText(label)).toBeInTheDocument()
+  })
+
   it('warns about numbers that could not be traced to the study data', async () => {
     fakeBackend({ [URL]: stream({ ...ANSWER, unverified_numbers: [68100] }) })
     render(<AskPanel datapoint={DP} page="inventory" />)

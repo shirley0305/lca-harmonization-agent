@@ -53,6 +53,7 @@ function describeStep(s: { tool: string; args: Record<string, unknown> }): strin
     completeness: 'Activities not counted in the result',
     uncertainty: 'The 95% range of the total',
     ghg_scopes: 'Totals by GHG scope',
+    methodology: `Method notes on “${String(a.question ?? '')}”`,
   }
   return text[s.tool] ?? s.tool
 }
@@ -141,6 +142,19 @@ function Answer({ turn }: { turn: Turn }) {
                 <Tooltip key={x.activity_id} title={x.stage ?? undefined}>
                   <span style={{ border: `1px solid ${C.line}`, background: C.canvas, borderRadius: 7, padding: '2px 8px', color: C.leaf }}>
                     {x.name}
+                  </span>
+                </Tooltip>
+              ))}
+            </div>
+          )}
+          {/* 12/14 方法说明（RAG）：回答依据的小节，和 Based on 同样的小标签；悬停看文件 */}
+          {a.sources && a.sources.length > 0 && (
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center', marginTop: 10, fontSize: 12.5, color: C.muted }}>
+              From the method notes
+              {a.sources.map((x) => (
+                <Tooltip key={x.label} title={x.path}>
+                  <span style={{ border: `1px solid ${C.line}`, background: C.canvas, borderRadius: 7, padding: '2px 8px', color: C.leaf }}>
+                    {x.label}
                   </span>
                 </Tooltip>
               ))}

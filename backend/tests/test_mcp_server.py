@@ -76,3 +76,13 @@ def test_mistakes_come_back_as_tool_errors(engine):
     assert error and "Unknown impact category 'nope'" in text
     error, text = call(engine, "activity_details", {"study_id": dp, "activity_id": 0})
     assert error and "No activity 0" in text
+
+
+def test_method_notes_need_no_study(engine):
+    """12/14 RAG：methodology 不要 study_id，返回方法说明的小节。"""
+    assert tools(engine)["methodology"].input_schema["required"] == ["question"]
+    error, out = call(
+        engine, "methodology", {"question": "How is the 95% range calculated?"}
+    )
+    assert not error
+    assert out["sections"][0]["source"].startswith("Data quality and uncertainty")

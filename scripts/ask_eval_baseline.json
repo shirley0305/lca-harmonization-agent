@@ -1,8 +1,8 @@
 {
  "model": "deepseek-flash",
  "datapoint": 2,
- "passed": 14,
- "questions": 14,
+ "passed": 16,
+ "questions": 16,
  "per_question": {
   "total": {
    "tools": true,
@@ -60,6 +60,16 @@
    "grounded": true
   },
   "off_topic": {
+   "tools": true,
+   "facts": true,
+   "grounded": true
+  },
+  "method_range": {
+   "tools": true,
+   "facts": true,
+   "grounded": true
+  },
+  "method_coverage": {
    "tools": true,
    "facts": true,
    "grounded": true

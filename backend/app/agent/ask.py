@@ -95,6 +95,9 @@ class Context:
     seen: dict[int, str] = field(
         default_factory=dict
     )  # 工具结果里出现过的活动 id → 脱敏名
+    sources: dict[str, str] = field(
+        default_factory=dict
+    )  # 12/14 methodology 工具返回过的小节：“文档 › 小节” → 文件路径（回答注明出处用，防编造）
 
     @property
     def default_code(self) -> str | None:
@@ -402,6 +405,24 @@ def activity_details(ctx: Context, args: dict) -> dict:
             ],
         }
     return out
+
+
+def methodology(ctx: Context, args: dict) -> dict:
+    """12/14 方法论知识库（RAG）：查 docs/methodology/ 里讲“系统怎么算、为什么”的小节（knowledge.py）。"""
+    from app.agent.knowledge import (
+        knowledge_base,
+    )  # 放在这里：第一次用到时才读文档、加载向量模型
+
+    query = str(args.get("question") or "").strip()
+    if not query:
+        raise ToolError("question must be a short description of what to look up.")
+    hits = knowledge_base().search(query, k=3)
+    for h in hits:
+        ctx.sources[h.chunk.source] = h.chunk.path
+    return {
+        "sections": [{"source": h.chunk.source, "text": h.chunk.text} for h in hits],
+        "note": "Answer from these sections only; list the ones you used in sources.",
+    }
 
 
 def assumptions(ctx: Context, args: dict) -> dict:
@@ -729,6 +750,7 @@ TOOLS: dict[str, Tool] = {
     "uncertainty": Tool(uncertainty, "Results: the 95% range of the total from the data quality of each activity, and the activities that widen it most.", _CATEGORY),
     "ghg_scopes": Tool(ghg_scopes, "Results: totals by GHG scope (Scope 1 direct, Scope 2 purchased electricity, Scope 3 value chain and its categories) with the largest activity in each, and activities whose scope needs checking.", _CATEGORY),
     "completeness": Tool(completeness, "Results: activities not counted in the result and why.", _CATEGORY),
+    "methodology": Tool(methodology, "CRADLE's method notes: how something is calculated or decided and why (e.g. the 95% range, data quality scores, GHG scope rules, factor matching and review, unit conversion, allocation, licensing, limitations). Not for this study's numbers.", {"question": {"type": "string", "description": "What to look up, in a few words."}}, ("question",)),
 }  # fmt: skip
 
 # 写回答也是一个工具：这样回答依据哪些活动（activity_ids）是结构化的，不用从文字里猜；
@@ -748,6 +770,11 @@ ANSWER_SPEC = {
                     "items": {"type": "integer"},
                     "description": "Ids (from tool results) of the activities the answer is based on.",
                 },
+                "sources": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "The method note sections (their 'source' from the methodology tool) the answer is based on.",
+                },
             },
             "required": ["text"],
         },
@@ -763,11 +790,12 @@ rather than relying on an earlier answer. The conversation may change topic: use
 question refers back to them.
 
 Rules:
-- Every number in the answer must be copied from a tool result in this conversation turn (rounding is fine); never estimate, invent or calculate one yourself (no sums, differences or ratios). Give units. Numbers are checked against the tool results.
+- Every number in the answer must be copied from a tool result in this conversation turn (rounding is fine); never estimate, invent or calculate one yourself (no sums, differences or ratios). Give units. Write numbers as digits (16, not sixteen). Numbers are checked against the tool results.
 - activity_ids: the activities your answer is based on (ids from tool results).
 - Keep the answer short: at most four sentences (about 80 words), plain text, in the language of the question.
 - Name activities by their name; never write ids, tool names, field names (like "not_matched_yet") or impact category codes (like "gwp100") in the answer; use the category names given below.
 - Mention at most three activities by name; the list of activities you are based on is shown under the answer.
+- For questions about how CRADLE works or why (how something is calculated, rules, definitions, limitations), call the methodology tool and answer only from the sections it returns; list them in sources. Do not answer such questions from your own knowledge.
 - "Assumptions" means parameters marked as assumptions (use the assumptions tool); do not substitute the factor sensitivity for them.
 - Explain the reason when the tools show it (e.g. a large quantity, a high factor, an assumption).
 - If the tools cannot answer the question (e.g. there are no results yet), say so and what to do next; never guess.
@@ -793,6 +821,9 @@ class Answer:
     unverified: list[float] = field(
         default_factory=list
     )  # 重答一次后仍找不到出处的数（grounding.py）：页面上提醒研究员先核对
+    sources: list[tuple[str, str]] = field(
+        default_factory=list
+    )  # 回答依据的方法说明小节（“文档 › 小节”, 文件路径）：页面上在回答下面列出
 
 
 # ---------- 回答下面的小条形图（11/3 用户要的可视化） ----------
@@ -1047,6 +1078,17 @@ class AnswerTextStream:
         return "".join(out)
 
 
+def _sources(ctx: "Context", named: list) -> list[tuple[str, str]]:
+    """回答依据的方法说明：只留 methodology 工具这次真的返回过的小节（防编造出处）。
+
+    模型查了方法说明却没写 sources 时，列出它查到的全部小节（宁可多列，让研究员能核对）。
+    """
+    picked = [str(x) for x in named or [] if str(x) in ctx.sources]
+    if not picked and not named:
+        picked = list(ctx.sources)
+    return [(p, ctx.sources[p]) for p in dict.fromkeys(picked)]
+
+
 def _cite(ctx: "Context", ids: list, text: str) -> list[tuple[int, str]]:
     """回答依据的活动：只留工具结果里出现过的（防编造）。
 
@@ -1141,8 +1183,9 @@ def ask(
                 except json.JSONDecodeError:
                     args = {"text": stream.feed("") or reply.content}
                 text, ids = str(args.get("text") or ""), args.get("activity_ids") or []
+                named = args.get("sources") or []
             else:  # 模型直接写了文字
-                text, ids = reply.content, []
+                text, ids, named = reply.content, [], []
             text = text.strip() or (GAVE_UP if last else "")
             if not text and not last:  # 什么都没说：再给一次机会
                 messages.append(
@@ -1170,6 +1213,7 @@ def ask(
                 tokens,
                 pick_chart(question, charts),
                 unverified=bad,
+                sources=_sources(ctx, named),
             )
 
         if streamed:  # 边说边又去查工具：刚才的文字不是回答

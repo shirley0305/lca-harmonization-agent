@@ -96,8 +96,9 @@ Demo data with fictitious quantities and the public factor library (SEFR and lit
 - **Inventory:** file preview; automatic layout detection for 3 Excel layouts and Word report tables; column mapping (rules first, LLM for unknown headers); unit standardisation; process map
 - **Impact assessment:** factor matching agent, review page with bulk accept, manual factor entry, correction memory, multi-indicator calculation (GWP100, CED, ReCiPe 2016)
 - **Interpretation:** hotspots by stage and category, top contributors, completeness checks, sensitivity analysis (swap in the agent's other candidates), Monte Carlo uncertainty (95% range), data quality scoring, GHG Protocol scopes
-- **Question answering:** an agent with native function calling picks from 12 analysis tools to answer questions about a study, streams its look-ups and answer over Server-Sent Events, and takes follow-up questions; every number in an answer comes from the platform's own calculations
-- **MCP server:** 13 read-only analysis tools exposed through the [Model Context Protocol](https://modelcontextprotocol.io), so MCP clients such as Claude Desktop can query studies
+- **Question answering:** an agent with native function calling picks from 12 analysis tools to answer questions about a study, streams its look-ups and answer over Server-Sent Events, and takes follow-up questions (up to 10 turns); every number in an answer is checked against the tool results, and numbers that cannot be traced are answered again or flagged
+- **Method notes (RAG):** questions about how CRADLE calculates or decides something are answered from [`docs/methodology/`](docs/methodology) (40 sections), retrieved with BM25 and optional local embeddings (bge-small via fastembed, merged with reciprocal rank fusion); the answer names the sections it used
+- **MCP server:** 14 read-only analysis tools exposed through the [Model Context Protocol](https://modelcontextprotocol.io), so MCP clients such as Claude Desktop can query studies
 - **Accounts:** researcher, reviewer and administrator roles, password reset by email, audit log
 - **Export:** Excel and JSON with the activity table, impact results, summary and audit log
 
@@ -107,7 +108,7 @@ Demo data with fictitious quantities and the public factor library (SEFR and lit
 - **CI:** linting, tests, coverage, security scanning (dependencies, code, container images), Docker smoke test and browser tests on every pull request
 - **CD:** every merge to `main` is deployed to AWS automatically through GitHub Actions → OIDC → SSM, with no stored cloud keys and no SSH port
 - **Operations:** health and security-header checks after each deployment, database backups with a restore check, daily disk snapshots
-- **LLM observability:** every LLM call is traced (step, model, tokens, latency, prompt fingerprint, request and response) with a report script; an evaluation regression check compares accuracy with a stored baseline after any change to retrieval or prompts; the question-answering agent has its own 12-question evaluation (right tools, expected facts, and every number traceable to a tool result: 12/12)
+- **LLM observability:** every LLM call is traced (step, model, tokens, latency, prompt fingerprint, request and response) with a report script; an evaluation regression check compares accuracy with a stored baseline after any change to retrieval or prompts; the question-answering agent has its own 16-question evaluation, including follow-ups and method questions (right tools, expected facts and sources, and every number traceable to a tool result)
 - **Load and security testing:** 20 concurrent users with 0 errors and p95 under 400 ms; OWASP ZAP baseline scan with 0 failures
 
 ## Tech stack
