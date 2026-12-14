@@ -96,7 +96,7 @@ Demo data with fictitious quantities and the public factor library (SEFR and lit
 - **Inventory:** file preview; automatic layout detection for 3 Excel layouts and Word report tables; column mapping (rules first, LLM for unknown headers); unit standardisation; process map
 - **Impact assessment:** factor matching agent, review page with bulk accept, manual factor entry, correction memory, multi-indicator calculation (GWP100, CED, ReCiPe 2016)
 - **Interpretation:** hotspots by stage and category, top contributors, completeness checks, sensitivity analysis (swap in the agent's other candidates), Monte Carlo uncertainty (95% range), data quality scoring, GHG Protocol scopes
-- **Question answering:** a planner-and-tools agent answers questions about a study; every number in an answer comes from the platform's own calculations
+- **Question answering:** an agent with native function calling picks from 12 analysis tools to answer questions about a study, streams its look-ups and answer over Server-Sent Events, and takes follow-up questions; every number in an answer comes from the platform's own calculations
 - **MCP server:** 13 read-only analysis tools exposed through the [Model Context Protocol](https://modelcontextprotocol.io), so MCP clients such as Claude Desktop can query studies
 - **Accounts:** researcher, reviewer and administrator roles, password reset by email, audit log
 - **Export:** Excel and JSON with the activity table, impact results, summary and audit log

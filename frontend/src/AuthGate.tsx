@@ -36,9 +36,16 @@ export default function AuthGate({ children }: { children: React.ReactNode }) {
     getMe()
       .then(setUser)
       .catch(() => setUser(null))
-    getAuthOptions()
-      .then((o) => setAllowSignUp(o.allow_sign_up))
-      .catch(() => setAllowSignUp(false))
+    // 后端还没起来时问不到：每 5 秒再问一次，起来后“Create an account”自己出现，不用刷新页面
+    let retry: ReturnType<typeof setTimeout> | undefined
+    const loadOptions = () =>
+      getAuthOptions()
+        .then((o) => setAllowSignUp(o.allow_sign_up))
+        .catch(() => {
+          setAllowSignUp(false)
+          retry = setTimeout(loadOptions, 5000)
+        })
+    loadOptions()
     // 任何接口回 401（登录过期、在别处改了密码、被停用）→ 回登录页并说明原因
     // （刚打开页面时 /auth/me 的 401 只是“还没登录”，不显示这句）
     const onSignedOut = () => {
@@ -47,7 +54,10 @@ export default function AuthGate({ children }: { children: React.ReactNode }) {
       setNotice('Your session has ended. Please sign in again.')
     }
     window.addEventListener(SIGNED_OUT_EVENT, onSignedOut)
-    return () => window.removeEventListener(SIGNED_OUT_EVENT, onSignedOut)
+    return () => {
+      clearTimeout(retry)
+      window.removeEventListener(SIGNED_OUT_EVENT, onSignedOut)
+    }
   }, [])
 
   const signOut = useCallback(() => {

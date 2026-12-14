@@ -96,7 +96,7 @@ flowchart LR
 - **清单：** 文件预览；自动识别 3 种 Excel 版式和 Word 报告表格；列映射（先用规则，认不出的表头再问 LLM）；单位标准化；过程图（Process Map）
 - **影响评估：** 因子匹配 Agent、可批量接受的审核页、手动录入因子、纠错记忆、多指标计算（GWP100、CED、ReCiPe 2016）
 - **解读：** 按阶段和类别的热点、贡献最大的活动、完整性检查、敏感性分析（换成 Agent 的其他候选）、Monte Carlo 不确定性（95% 范围）、数据质量评分、GHG Protocol 范围
-- **问答：** planner 加工具调用的 Agent 回答关于研究的问题；回答里的每个数字都来自平台自己的计算
+- **问答：** 用原生 Function Calling 的 Agent 从 12 个分析工具里自己选着查，回答关于研究的问题；正在查什么、回答文字经 SSE 流式显示；可以追问；回答里的每个数字都来自平台自己的计算
 - **MCP server：** 13 个只读分析工具按 [Model Context Protocol](https://modelcontextprotocol.io) 开放，Claude Desktop 等 MCP 客户端可以直接查询研究
 - **账号：** 研究员、审核人、管理员三种角色，邮件找回密码，审计日志
 - **导出：** Excel 和 JSON，包含活动表、影响结果、摘要和审计日志

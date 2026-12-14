@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Alert, Button, Input, Spin, Tooltip, Typography } from 'antd'
-import { ApiError, askQuestion, type AskAnswer, type AskChart, type Datapoint } from './api'
+import { ApiError, askQuestionStream, type AskAnswer, type AskChart, type AskTurn, type Datapoint } from './api'
 import type { Page } from './pages'
 import { C } from './theme'
 import { Bar, Mono } from './ui'
@@ -9,6 +9,8 @@ import { Bar, Mono } from './ui'
 // 一问一答排成对话；每条回答下面是小条形图（有可画的数时）、它依据的活动（“Based on”）和可展开的 “How this was found”
 // （Agent 查了哪些工具）——研究员能检查它的思路。示例问题跟着页面变。
 // 后端见 backend/app/agent/ask.py（planner + tools，数字只来自工具）。
+// 12/11：流式（SSE）——等回答时显示 Agent 正在查什么，回答一段段出现；可以追问。
+// 12/14：带最近 10 轮问答（后端再按字数截），用户一直在一个对话里问也行；“Start over” 只是可选的清空。
 
 // 页面 → 后端认的 page 代码
 const PAGE_CODE: Partial<Record<Page, string>> = {
@@ -32,8 +34,11 @@ const SUGGESTIONS: Partial<Record<Page, string[]>> = {
 }
 const DEFAULT_SUGGESTIONS = ['What does this study cover?', 'How far is the factor review?', 'What are the main hotspots?']
 
-// “How this was found” 里每一步的说法
-function describeStep(s: AskAnswer['steps'][number]): string {
+// 最近几轮问答作为追问的上下文（和后端 MAX_HISTORY 一致；字数上限由后端管）
+const HISTORY = 10
+
+// “How this was found” 里每一步的说法；等回答时也用它显示“正在查什么”
+function describeStep(s: { tool: string; args: Record<string, unknown> }): string {
   const a = s.args
   const text: Record<string, string> = {
     overview: 'Overview of the study',
@@ -89,6 +94,8 @@ interface Turn {
   question: string
   answer?: AskAnswer
   error?: string
+  looking?: string // 等回答时：正在查什么（最后一步）
+  partial?: string // 等回答时：已经到达的回答文字
 }
 
 function Answer({ turn }: { turn: Turn }) {
@@ -110,14 +117,22 @@ function Answer({ turn }: { turn: Turn }) {
         {turn.question}
       </div>
       {turn.error && <Alert type="error" showIcon title={turn.error} />}
-      {!a && !turn.error && (
+      {!a && !turn.error && turn.partial && <div style={{ lineHeight: 1.6, whiteSpace: 'pre-wrap' }}>{turn.partial}</div>}
+      {!a && !turn.error && !turn.partial && (
         <span style={{ display: 'inline-flex', gap: 10, alignItems: 'center', color: C.muted, fontSize: 13.5 }}>
-          <Spin size="small" /> Looking it up…
+          <Spin size="small" /> {turn.looking ? `${turn.looking}…` : 'Looking it up…'}
         </span>
       )}
       {a && (
         <>
           <div style={{ lineHeight: 1.6, whiteSpace: 'pre-wrap' }}>{a.answer}</div>
+          {/* 12/14：回答里有数字核对不上（后端已让模型重答过一次）→ 小字提醒，不悄悄放过 */}
+          {a.unverified_numbers && a.unverified_numbers.length > 0 && (
+            <div role="note" style={{ marginTop: 8, fontSize: 12.5, color: C.amber }}>
+              Could not trace {a.unverified_numbers.length === 1 ? 'this number' : 'these numbers'} to the study data:{' '}
+              {a.unverified_numbers.map((n) => n.toLocaleString('en-US')).join(', ')}. Check before using.
+            </div>
+          )}
           {a.chart && a.chart.rows.length > 0 && <AnswerChart chart={a.chart} />}
           {a.activities.length > 0 && (
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center', marginTop: 10, fontSize: 12.5, color: C.muted }}>
@@ -186,13 +201,23 @@ export default function AskPanel({ datapoint, page }: { datapoint: Datapoint | n
     const q = question.trim()
     if (!q || busy) return
     setText('')
+    // 追问的上下文：前面答出来了的几轮（出错的不带）
+    const history: AskTurn[] = turns
+      .filter((t) => t.answer)
+      .slice(-HISTORY)
+      .map((t) => ({ question: t.question, answer: t.answer!.answer }))
     setTurns((ts) => [...ts, { question: q }])
-    const done = (patch: Partial<Turn>) =>
-      setTurns((ts) => ts.map((t, i) => (i === ts.length - 1 ? { ...t, ...patch } : t)))
+    const update = (patch: (t: Turn) => Partial<Turn>) =>
+      setTurns((ts) => ts.map((t, i) => (i === ts.length - 1 ? { ...t, ...patch(t) } : t)))
     try {
-      done({ answer: await askQuestion(dp.id, q, PAGE_CODE[page]) })
+      const answer = await askQuestionStream(dp.id, q, PAGE_CODE[page], history, {
+        onStep: (s) => update(() => ({ looking: describeStep(s) })),
+        onText: (piece) => update((t) => ({ partial: (t.partial ?? '') + piece })),
+        onReset: () => update(() => ({ partial: undefined })),
+      })
+      update(() => ({ answer, partial: undefined }))
     } catch (e) {
-      done({ error: e instanceof ApiError ? e.message : 'Could not get an answer.' })
+      update(() => ({ error: e instanceof ApiError ? e.message : 'Could not get an answer.', partial: undefined }))
     }
   }
 
@@ -206,7 +231,8 @@ export default function AskPanel({ datapoint, page }: { datapoint: Datapoint | n
           // 11/6 微调：说明字大一点、颜色深一点、行距松一点，更好读
           <Typography.Paragraph style={{ fontSize: 14, color: C.soft, lineHeight: 1.65, marginTop: 2 }}>
             Ask about the data, the factor review or the results of {dp.name}. Answers use only this study; every number
-            comes from the calculation, and the activities an answer is based on are listed under it.
+            comes from the calculation, and the activities an answer is based on are listed under it. You can ask
+            follow-up questions.
           </Typography.Paragraph>
         )}
         {turns.map((t, i) => (
@@ -216,7 +242,20 @@ export default function AskPanel({ datapoint, page }: { datapoint: Datapoint | n
       </div>
       {/* 11/6 用户：输入框太贴底 → 底部多留 12px，和上面的间距协调 */}
       <div style={{ borderTop: `1px solid ${C.lineSoft}`, paddingTop: 16, paddingBottom: 12 }}>
-        <div style={{ fontSize: 12.5, color: C.muted, marginBottom: 8 }}>Try asking</div>
+        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12.5, color: C.muted, marginBottom: 8 }}>
+          Try asking
+          {turns.length > 0 && (
+            <Button
+              type="link"
+              size="small"
+              disabled={busy}
+              style={{ padding: 0, height: 'auto', fontSize: 12.5 }}
+              onClick={() => setTurns([])}
+            >
+              Start over
+            </Button>
+          )}
+        </div>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 16 }}>
           {suggestions.map((s) => (
             <button key={s} type="button" className="ask-chip" disabled={busy} onClick={() => send(s)}>

@@ -20,6 +20,7 @@ const GUIDES: Record<Page, Section> = {
       'Follow the “Continue with …” card at the top: it always points to the next thing to do.',
       'Each step card opens that step.',
       'Switch to another study with the card at the top of the side bar.',
+      'Ask (the round button at the bottom right, on every page) answers questions about this study from its own data, shows what it is looking up, and lists the activities each answer is based on. You can ask follow-up questions; Start over begins a new conversation.',
     ],
   },
   goal: {
@@ -42,6 +43,8 @@ const GUIDES: Record<Page, Section> = {
       'Under each category is its GHG scope (Scope 1 direct, Scope 2 purchased electricity, Scope 3 value chain), set by rules from the category and name. “check” marks transport where the data does not say whose vehicle it is; click the scope to change it.',
       'Match factors: the agent suggests up to three emission factors per activity, with its reasons.',
       'Table or Process map: the same activities as a list, or as a diagram of processes and the flows between them.',
+      'Problems found in the file (a sign the wrong way round, a missing unit, a duplicate) show under the activity and in Data checks; fix them, or mark one as OK with a note.',
+      'ƒx next to a quantity shows how a calculation sheet worked it out; change a parameter with a reason and the quantities that use it are recalculated.',
     ],
     note: 'Only the activity names, units and candidate factor names are sent to the language model. Company-wide yearly totals in a professional-services file are shared out to the contract by man-days automatically.',
   },
@@ -53,6 +56,7 @@ const GUIDES: Record<Page, Section> = {
       'Tick rows and press “Accept suggested factor” to accept them together; “Select all ≥ 90%” ticks every open suggestion at 90% or more with no other issue.',
       'Open a row with “Other options” to compare the agent’s top three: “Use this” switches to another one, or search the library and pick a factor.',
       'Rows whose unit needs a conversion are skipped in bulk; open them to add the conversion.',
+      'No factor fits? In an open row, “Enter a factor” adds your own to the library (name, unit, region, GWP100 and source) and uses it.',
     ],
     note: 'Every decision is logged and can be undone.',
   },
@@ -79,7 +83,7 @@ const GUIDES: Record<Page, Section> = {
   },
   users: {
     title: 'Users',
-    what: 'Who can sign in and with which role. Only admins see this page (account menu › Manage users).',
+    what: 'Who can sign in and with which role. Only admins see this page (your name at the bottom of the side bar › Manage users).',
     how: [
       'Add user creates the account and shows a temporary password once; give it to the person, who changes it at the first sign-in.',
       'Researchers do every LCA step; reviewers read everything, review factors and export, but cannot import, run the agent or change the goal and scope; admins also manage users.',

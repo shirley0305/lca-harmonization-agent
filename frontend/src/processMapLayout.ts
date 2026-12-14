@@ -15,8 +15,8 @@ export const FLOW_MIN_W = 100 // 名字很短时（如 Laptop）接近圆形
 export const FLOW_H = 60
 export const PROC_W = 190
 export const PROC_H = 76
-export const COL_GAP = 120 // 列与列之间（连线上要放数量）
-export const ROW_GAP = 14 // 同一列里上下两个节点之间
+const COL_GAP = 120 // 列与列之间（连线上要放数量）
+const ROW_GAP = 14 // 同一列里上下两个节点之间
 const LANE = 40 // 中间流虚线经过的通道高度
 
 // 阶段颜色（按 Goal & Scope 里的顺序取）；对不上阶段的过程用灰色
