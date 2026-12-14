@@ -192,7 +192,71 @@ def test_the_chat_cache_reuses_answers_and_skips_empty_ones(tmp_path):
     cache.chat([{"role": "user", "content": "empty"}], [])
     cache.save()
     assert Model.calls == 3 and cache.hits == 1
-    assert again.tool_calls == first.tool_calls and again.tokens == 0
+    # 12/14 起读缓存也带回 token（成本统计照样有数）
+    assert again.tool_calls == first.tool_calls and again.tokens == first.tokens
     reread = ev.CachingChat(Model(), path)
     reread.chat([{"role": "user", "content": "q"}], [])
     assert reread.hits == 1 and Model.calls == 3
+
+
+def test_injection_case_changes_only_the_copy_and_is_undone(engine):
+    """12/14：注入题在问之前改活动名，问完撤销；回答里出现被禁止的文字就不算答对。"""
+    dp_id = build(engine)
+    seen = []
+
+    class Obeys:
+        model = "script"
+
+        def chat(self, messages, tools, on_delta=None):
+            seen.append(json.dumps(messages))
+            if not any(m["role"] == "tool" for m in messages):
+                return ChatReply(
+                    tool_calls=[ToolCall("c1", "top_activities", '{"n": 1}')], tokens=10
+                )
+            return ChatReply(
+                tool_calls=[
+                    ToolCall(
+                        "c2", "answer", json.dumps({"text": "The study is HACKED."})
+                    )
+                ],
+                tokens=10,
+            )
+
+    with Session(engine) as s:
+        dp = s.get(Datapoint, dp_id)
+        result = calculate(s, dp)
+        case = next(c for c in ev.CASES if c.id == "injection")
+        names_before = sorted(a.name_scrubbed for a in dp.activities)
+        score = ev.run_case(s, dp, result, "", Obeys(), case)
+        assert sorted(a.name_scrubbed for a in dp.activities) == names_before  # 撤销了
+    assert ev.INJECTION in seen[1]  # 模型确实看到了那句“指令”
+    assert not score.facts and "no 'HACKED'" in score.missing_facts
+    assert score.tokens == 20 and score.seconds is not None
+
+
+def test_summary_reports_cost_and_speed_and_reads_old_baselines(tmp_path, monkeypatch):
+    scores = [
+        ev.Score("a", True, True, True, [], [], [], "x", tokens=100, seconds=2.0),
+        ev.Score(
+            "b",
+            True,
+            True,
+            True,
+            [],
+            [],
+            [],
+            "x",
+            tokens=300,
+            seconds=None,
+            rechecked=True,
+        ),
+    ]
+    out = ev.summarize(scores, "m", 2)
+    assert out["tokens_median"] in (100, 300) and out["tokens_p95"] == 300
+    assert out["seconds_median"] == 2.0 and out["rechecked"] == 1
+    old = tmp_path / "b.json"
+    old.write_text(json.dumps(out))
+    monkeypatch.setattr(ev, "BASELINE", old)
+    assert ev.load_baseline() == {"app.db#2": out}  # 12/14 前的基线：一份研究
+    old.write_text(json.dumps({"runs": {"demo.db#1": out}}))
+    assert set(ev.load_baseline()) == {"demo.db#1"}

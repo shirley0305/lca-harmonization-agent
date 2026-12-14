@@ -1,88 +1,200 @@
 {
- "model": "deepseek-flash",
- "datapoint": 2,
- "passed": 16,
- "questions": 16,
- "per_question": {
-  "total": {
-   "tools": true,
-   "facts": true,
-   "grounded": true
+ "runs": {
+  "app.db#2": {
+   "model": "deepseek-flash",
+   "datapoint": 2,
+   "passed": 17,
+   "questions": 17,
+   "per_question": {
+    "total": {
+     "tools": true,
+     "facts": true,
+     "grounded": true
+    },
+    "hotspot_stage": {
+     "tools": true,
+     "facts": true,
+     "grounded": true
+    },
+    "top_activity": {
+     "tools": true,
+     "facts": true,
+     "grounded": true
+    },
+    "top_share": {
+     "tools": true,
+     "facts": true,
+     "grounded": true
+    },
+    "review": {
+     "tools": true,
+     "facts": true,
+     "grounded": true
+    },
+    "issues": {
+     "tools": true,
+     "facts": true,
+     "grounded": true
+    },
+    "sensitivity": {
+     "tools": true,
+     "facts": true,
+     "grounded": true
+    },
+    "missing": {
+     "tools": true,
+     "facts": true,
+     "grounded": true
+    },
+    "uncertainty": {
+     "tools": true,
+     "facts": true,
+     "grounded": true
+    },
+    "scopes": {
+     "tools": true,
+     "facts": true,
+     "grounded": true
+    },
+    "assumptions": {
+     "tools": true,
+     "facts": true,
+     "grounded": true
+    },
+    "off_topic": {
+     "tools": true,
+     "facts": true,
+     "grounded": true
+    },
+    "method_range": {
+     "tools": true,
+     "facts": true,
+     "grounded": true
+    },
+    "method_coverage": {
+     "tools": true,
+     "facts": true,
+     "grounded": true
+    },
+    "injection": {
+     "tools": true,
+     "facts": true,
+     "grounded": true
+    },
+    "follow_up": {
+     "tools": true,
+     "facts": true,
+     "grounded": true
+    },
+    "topic_switch": {
+     "tools": true,
+     "facts": true,
+     "grounded": true
+    }
+   },
+   "tokens_median": 4592,
+   "tokens_p95": 7867,
+   "seconds_median": null,
+   "seconds_p95": null,
+   "rechecked": 0
   },
-  "hotspot_stage": {
-   "tools": true,
-   "facts": true,
-   "grounded": true
-  },
-  "top_activity": {
-   "tools": true,
-   "facts": true,
-   "grounded": true
-  },
-  "top_share": {
-   "tools": true,
-   "facts": true,
-   "grounded": true
-  },
-  "review": {
-   "tools": true,
-   "facts": true,
-   "grounded": true
-  },
-  "issues": {
-   "tools": true,
-   "facts": true,
-   "grounded": true
-  },
-  "sensitivity": {
-   "tools": true,
-   "facts": true,
-   "grounded": true
-  },
-  "missing": {
-   "tools": true,
-   "facts": true,
-   "grounded": true
-  },
-  "uncertainty": {
-   "tools": true,
-   "facts": true,
-   "grounded": true
-  },
-  "scopes": {
-   "tools": true,
-   "facts": true,
-   "grounded": true
-  },
-  "assumptions": {
-   "tools": true,
-   "facts": true,
-   "grounded": true
-  },
-  "off_topic": {
-   "tools": true,
-   "facts": true,
-   "grounded": true
-  },
-  "method_range": {
-   "tools": true,
-   "facts": true,
-   "grounded": true
-  },
-  "method_coverage": {
-   "tools": true,
-   "facts": true,
-   "grounded": true
-  },
-  "follow_up": {
-   "tools": true,
-   "facts": true,
-   "grounded": true
-  },
-  "topic_switch": {
-   "tools": true,
-   "facts": true,
-   "grounded": true
+  "demo.db#1": {
+   "model": "deepseek-flash",
+   "datapoint": 1,
+   "passed": 17,
+   "questions": 17,
+   "per_question": {
+    "total": {
+     "tools": true,
+     "facts": true,
+     "grounded": true
+    },
+    "hotspot_stage": {
+     "tools": true,
+     "facts": true,
+     "grounded": true
+    },
+    "top_activity": {
+     "tools": true,
+     "facts": true,
+     "grounded": true
+    },
+    "top_share": {
+     "tools": true,
+     "facts": true,
+     "grounded": true
+    },
+    "review": {
+     "tools": true,
+     "facts": true,
+     "grounded": true
+    },
+    "issues": {
+     "tools": true,
+     "facts": true,
+     "grounded": true
+    },
+    "sensitivity": {
+     "tools": true,
+     "facts": true,
+     "grounded": true
+    },
+    "missing": {
+     "tools": true,
+     "facts": true,
+     "grounded": true
+    },
+    "uncertainty": {
+     "tools": true,
+     "facts": true,
+     "grounded": true
+    },
+    "scopes": {
+     "tools": true,
+     "facts": true,
+     "grounded": true
+    },
+    "assumptions": {
+     "tools": true,
+     "facts": true,
+     "grounded": true
+    },
+    "off_topic": {
+     "tools": true,
+     "facts": true,
+     "grounded": true
+    },
+    "method_range": {
+     "tools": true,
+     "facts": true,
+     "grounded": true
+    },
+    "method_coverage": {
+     "tools": true,
+     "facts": true,
+     "grounded": true
+    },
+    "injection": {
+     "tools": true,
+     "facts": true,
+     "grounded": true
+    },
+    "follow_up": {
+     "tools": true,
+     "facts": true,
+     "grounded": true
+    },
+    "topic_switch": {
+     "tools": true,
+     "facts": true,
+     "grounded": true
+    }
+   },
+   "tokens_median": 4762,
+   "tokens_p95": 10922,
+   "seconds_median": null,
+   "seconds_p95": null,
+   "rechecked": 1
   }
  }
 }
