@@ -125,7 +125,8 @@ class KnowledgeBase:
         self._vectors: list[list[float]] | None = None
 
     def _dense_rank(self, query: str) -> list[int]:
-        assert self.embedder is not None
+        if self.embedder is None:  # 不用 assert：python -O 会把它去掉（Bandit B101）
+            raise RuntimeError("No embedding model: use BM25.")
         if self._vectors is None:  # 第一次用时才算（几十块，一两秒）
             self._vectors = [
                 _unit(v)
