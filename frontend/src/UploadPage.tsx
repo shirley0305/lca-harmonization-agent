@@ -47,7 +47,7 @@ import ColumnMappingCard from './ColumnMappingCard'
 import DataChecksPanel from './DataChecksPanel'
 import DerivationDrawer from './DerivationDrawer'
 import ProcessMapView from './ProcessMapView'
-import { columnLetter, formatCell } from './format'
+import { columnLetter, formatCell, shareText } from './format'
 import Icon from './Icon'
 import type { Go } from './pages'
 import { C } from './theme'
@@ -55,7 +55,7 @@ import { ArrowLink, CalmNote, Card, ContinueButton, EditorOnly, NoStudy, PageHea
 import { REVIEWER_CANNOT, useCanEdit } from './user'
 
 // 第 2 步 Inventory（Detailed Design 第 4 节 Page 1；10/23 照“舒适版”效果图）：
-// 顶部三张小卡片 Data → Classify → Match factors（状态 + 按钮）；下面一张 Activities 卡片：
+// 顶部两张小卡片 Data → Classify（状态 + 按钮；12/15 起 Match factors 在 Match & review 页）；下面一张 Activities 卡片：
 // Table / Process map / Data checks（FR-16，自动发现的数据问题）切换、搜索和筛选、活动表。Files（#6 原样预览 → #7 导入、导入过的文件）
 // 从 Data 卡片的 Files 按钮或页头的 Import file 进入。
 
@@ -128,6 +128,16 @@ function ImportSummary({ result, onClose }: { result: ImportResult; onClose?: ()
               {ref.conversion_factor !== null && ` (1 unit = ${formatCell(ref.conversion_factor)} ${ref.unit})`}
             </div>
           )}
+          {/* 12/15：以前摘要里不写分摊（A&G 导入时用户看不出读到了），现在写明份额 */}
+          {result.allocation && (
+            <div>
+              Allocation: {result.allocation.stage} counts {shareText(result.allocation.amount, result.allocation.total)} (
+              {formatCell(result.allocation.amount)} of {formatCell(result.allocation.total)}
+              {result.allocation.basis ? ` ${result.allocation.basis}` : ''})
+              {result.allocation_applied ? ', saved to the goal and scope' : ', not applied: the stage already has another allocation'}
+              .
+            </div>
+          )}
           {result.empty_rows > 0 && <div>{result.empty_rows} rows had no values and were skipped.</div>}
           {result.warnings.length > 0 && (
             <ul style={{ margin: '4px 0 0', paddingLeft: 20 }}>
@@ -196,14 +206,6 @@ function ImportedFiles({
 }
 
 // 还没有因子建议的活动：从没匹配过的，或上次请求失败的（“没有合适因子”是一个答案，不算）
-function withoutSuggestion(activities: Activity[], mappings: Mapping[]) {
-  const byActivity = new Map(mappings.map((m) => [m.activity_id, m]))
-  return activities.filter((a) => {
-    const m = byActivity.get(a.id)
-    return !m || m.no_suggestion
-  }).length
-}
-
 // 一条活动要不要研究员看一眼：没分类、没有因子建议、单位认不出、阶段对不上 Goal & Scope
 function needsAttention(a: Activity, m: Mapping | undefined, issues?: Map<number, DataIssue[]>) {
   return (
@@ -410,7 +412,6 @@ export default function UploadPage({ datapoint, onImported, go }: Props) {
 
   const byActivity = useMemo(() => new Map(mappings.map((m) => [m.activity_id, m])), [mappings])
   const unclassified = activities.filter((a) => a.category === null).length
-  const unmatched = withoutSuggestion(activities, mappings)
   // 每条活动还没处理的数据问题（FR-16）
   const openIssues = useMemo(() => {
     const out = new Map<number, DataIssue[]>()
@@ -537,7 +538,7 @@ export default function UploadPage({ datapoint, onImported, go }: Props) {
               </Button>
             </EditorOnly>
           )}
-          <ContinueButton label="Continue to Review" onClick={() => go?.('review')} disabled={!datapoint} />
+          <ContinueButton label="Continue to Match & review" onClick={() => go?.('review')} disabled={!datapoint} />
         </>
       }
     />
@@ -637,7 +638,7 @@ export default function UploadPage({ datapoint, onImported, go }: Props) {
         <DerivationDrawer key={derivationOf.id} activity={derivationOf} onClose={() => setDerivationOf(null)} onChanged={finished} />
       )}
       {header}
-      {/* Data → Classify → Match factors */}
+      {/* Data → Classify（12/15：Match factors 挪到 Match & review 页，第 ③ 步） */}
       {/* 三张步骤卡片：宽时一行 3 张，窄时自动换行（每张至少 240 px，标题不再被截断；11/18） */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: 18, marginBottom: 18 }}>
         <DataCard
@@ -652,15 +653,6 @@ export default function UploadPage({ datapoint, onImported, go }: Props) {
           missing={unclassified}
           onFinished={finished}
           card={{ title: 'Classify', icon: 'sparkle', status: n ? `${n - unclassified} of ${n} classified` : 'Waiting for data' }}
-        />
-        <AgentRunPanel
-          key={`match-${datapoint.id}`}
-          kind="match"
-          datapointId={datapoint.id}
-          disabled={n === 0}
-          missing={unmatched}
-          onFinished={finished}
-          card={{ title: 'Match factors', icon: 'target', status: n ? `${n - unmatched} of ${n} matched` : 'Waiting for data' }}
         />
       </div>
 

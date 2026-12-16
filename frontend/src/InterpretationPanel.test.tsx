@@ -101,7 +101,7 @@ describe('InterpretationPanel', () => {
     // 悬停提示点了会去哪一页
     const laptop = screen.getByText('Laptop')
     fireEvent.mouseEnter(laptop)
-    expect(await screen.findByText('Open in Review →')).toBeInTheDocument()
+    expect(await screen.findByText('Open in Match & review →')).toBeInTheDocument()
     fireEvent.click(laptop)
     expect(onOpenFlow).toHaveBeenCalledWith(2, 'review')
     fireEvent.click(screen.getByText('Mystery flow'))

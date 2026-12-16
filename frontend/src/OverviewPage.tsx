@@ -55,21 +55,21 @@ function nextCard(row: DashboardRow, routine: number): { icon: IconName; title: 
       return {
         icon: 'sparkle',
         title: 'Match emission factors',
-        text: `${unmatched} ${unmatched === 1 ? 'activity has' : 'activities have'} no suggested factor yet. Run the matching in Inventory.`,
-        page: 'inventory',
-        button: 'Open Inventory',
+        text: `${unmatched} ${unmatched === 1 ? 'activity has' : 'activities have'} no suggested factor yet. Run the matching on the Match & review page.`,
+        page: 'review',
+        button: 'Open Match & review',
       }
     case 'review':
       return {
         icon: 'review',
-        title: 'Continue with Review',
+        title: 'Continue with Match & review',
         text:
           `${row.to_review} suggested ${row.to_review === 1 ? 'factor is' : 'factors are'} waiting.` +
           (routine > 0
             ? ` ${routine} of them ${routine === 1 ? 'has' : 'have'} high confidence and can be accepted together.`
             : ' Check each one and accept, change or mark it.'),
         page: 'review',
-        button: 'Open Review',
+        button: 'Open Match & review',
       }
     default:
       return {
@@ -243,7 +243,7 @@ export default function OverviewPage({ datapoint, row, refreshKey, go, onViewAct
         />
         <StepCard
           icon="review"
-          title="Review"
+          title="Match & review"
           tone={row.matched === 0 ? 'idle' : row.to_review === 0 ? 'done' : 'attention'}
           status={row.matched === 0 ? 'Not started' : row.to_review === 0 ? 'Done' : 'In progress'}
           value={`${row.reviewed} / ${row.activities}`}

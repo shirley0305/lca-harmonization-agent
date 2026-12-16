@@ -274,3 +274,25 @@ def test_export_states_the_allocation(client, engine):
     assert any("2.5000%" in t for t in data["summary"]["limitations"])
     electricity = next(r for r in data["lcia"] if r["flow"] == "Electricity")
     assert electricity["allocation_share"] == pytest.approx(0.025)
+
+
+# ---- 12/15：分摊在过程图图例里也要看得到 ----
+
+
+def test_process_map_says_which_stage_is_allocated(client, engine):
+    dp = imported(client, engine)
+    stages = {
+        s["name"]: s
+        for s in client.get(f"/api/v1/datapoints/{dp}/process-map").json()["stages"]
+    }
+    assert stages[ORG]["allocation_share"] == pytest.approx(0.025)
+    assert stages[CONTRACT]["allocation_share"] is None  # 不分摊 = 不写
+
+
+def test_the_95_percent_range_reads_as_a_range_with_matching_decimals():
+    from app.export import format_range
+
+    assert format_range(0.9345, 1.4) == "0.93 to 1.40"  # 不像减号，两头同样的小数位
+    assert format_range(34.6, 47.9) == "34.6 to 47.9"
+    assert format_range(780.2, 1290.6) == "780 to 1,291"
+    assert format_range(0.0, 0.0) == "0 to 0"

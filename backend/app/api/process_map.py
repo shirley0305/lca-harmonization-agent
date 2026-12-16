@@ -27,6 +27,8 @@ class StageOut(BaseModel):
     id: int
     name: str
     seq: int
+    # 12/15：这个阶段在结果里只算一部分（如合同人日 ÷ 全公司年人日）；图上仍是文件里的原始量
+    allocation_share: float | None = None
 
 
 class ProcessOut(BaseModel):
@@ -110,7 +112,19 @@ def get_process_map(datapoint_id: int, session: SessionDep):
     )
     return ProcessMap(
         datapoint_id=datapoint_id,
-        stages=[StageOut(id=s.id, name=s.name, seq=s.seq) for s in stages],
+        stages=[
+            StageOut(
+                id=s.id,
+                name=s.name,
+                seq=s.seq,
+                allocation_share=(
+                    s.allocation_share
+                    if s.allocation_amount is not None and s.allocation_total
+                    else None
+                ),
+            )
+            for s in stages
+        ],
         processes=[
             ProcessOut(id=p.id, name=p.name, stage_id=p.stage_id, seq=p.seq)
             for p in processes

@@ -20,6 +20,7 @@ import {
 } from './api'
 import { factorLine, formatAmount, formatCell, isRoutine, LOW_CONFIDENCE } from './format'
 import Icon from './Icon'
+import AgentRunPanel from './AgentRunPanel'
 import ManualFactorDrawer from './ManualFactorDrawer'
 import type { Go } from './pages'
 import Status, { type Tone } from './Status'
@@ -492,6 +493,35 @@ export default function ReviewPage({ datapoint, focusActivityId = null, onChange
     // eslint-disable-next-line react-hooks/exhaustive-deps -- 只在第一次展开时滚动
   }, [mappings === null])
 
+  // 12/15 用户：匹配因子属于第 ③ 步 → Match factors 卡片从 Inventory 挪到这页顶部
+  const n = activities.size
+  const unmatched = useMemo(() => {
+    const suggested = new Set((mappings ?? []).filter((m) => !m.no_suggestion).map((m) => m.activity_id))
+    return [...activities.keys()].filter((a) => !suggested.has(a)).length
+  }, [activities, mappings])
+  const matchCard =
+    id === undefined ? null : (
+      <div style={{ marginBottom: 18 }}>
+        <AgentRunPanel
+          key={`match-${id}`}
+          kind="match"
+          datapointId={id}
+          disabled={n === 0}
+          missing={unmatched}
+          onFinished={() => {
+            fetchAll(id)
+              .then((r) => {
+                setActivities(r.activities)
+                setMappings(r.rows)
+              })
+              .catch((e) => setError((e as Error).message))
+            onChanged?.()
+          }}
+          card={{ title: 'Match factors', icon: 'target', status: n ? `${n - unmatched} of ${n} matched` : 'Waiting for data' }}
+        />
+      </div>
+    )
+
   const counts = useMemo(() => {
     const rows = mappings ?? []
     return {
@@ -506,7 +536,7 @@ export default function ReviewPage({ datapoint, focusActivityId = null, onChange
   if (!datapoint) {
     return (
       <>
-        <PageHeader title="Review" subtitle="Check the factor the agent suggested for each activity." />
+        <PageHeader title="Match & review" subtitle="Let the agent suggest emission factors, then accept or change them." />
         <NoStudy />
       </>
     )
@@ -516,16 +546,21 @@ export default function ReviewPage({ datapoint, focusActivityId = null, onChange
   if (mappings.length === 0) {
     return (
       <>
-        <PageHeader title="Review" subtitle="Check the factor the agent suggested for each activity." />
+        <PageHeader title="Match & review" subtitle="Let the agent suggest emission factors, then accept or change them." />
+        {matchCard}
         <Card>
-          <Empty
-            style={{ margin: '24px 0' }}
-            description="No suggested factors yet. Import the activity data and run “Match emission factors” in Inventory first."
-          >
-            <Button type="primary" onClick={() => go?.('inventory')}>
-              Open Inventory
-            </Button>
-          </Empty>
+          {n === 0 ? (
+            <Empty style={{ margin: '24px 0' }} description="No activities yet. Import the activity data in Inventory first.">
+              <Button type="primary" onClick={() => go?.('inventory')}>
+                Open Inventory
+              </Button>
+            </Empty>
+          ) : (
+            <Empty
+              style={{ margin: '24px 0' }}
+              description="No suggested factors yet. Run “Match emission factors” above: the agent suggests up to three factors per activity, with its reasons."
+            />
+          )}
         </Card>
       </>
     )
@@ -760,8 +795,8 @@ export default function ReviewPage({ datapoint, focusActivityId = null, onChange
         />
       )}
       <PageHeader
-        title="Review"
-        subtitle="Accept the agent's first choice in bulk, or open a row to pick another suggestion or search the library."
+        title="Match & review"
+        subtitle="Let the agent suggest factors, then accept its first choice in bulk, or open a row to pick another suggestion or search the library."
         actions={
           <>
             <span style={{ color: C.muted, whiteSpace: 'nowrap' }}>
@@ -772,6 +807,7 @@ export default function ReviewPage({ datapoint, focusActivityId = null, onChange
         }
       />
 
+      {matchCard}
       <Card padding="16px 20px 8px">
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap', marginBottom: 12 }}>
           <Segmented<Filter>

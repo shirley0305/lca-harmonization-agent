@@ -150,7 +150,7 @@ describe('ReliabilityPanel', () => {
   it('sums up the range, the data quality and the factor choice', async () => {
     fakeBackend(ROUTES)
     show()
-    expect(await screen.findByTestId('uncertainty-range')).toHaveTextContent('34.6 – 47.9 kg CO2-eq')
+    expect(await screen.findByTestId('uncertainty-range')).toHaveTextContent('34.6 to 47.9 kg CO2-eq')
     expect(document.body.textContent).toMatch(/−14% \/ \+20% · Show distribution/) // 相对算出的 40
     expect(screen.getByText('2.2')).toBeInTheDocument() // 5 个维度加权分的平均：(3.125 + 1 + 2.75 + 2 + 2.25) / 5 = 2.225
     expect(screen.getByText(/4 of 4 rated/)).toBeInTheDocument()
@@ -161,7 +161,7 @@ describe('ReliabilityPanel', () => {
     fakeBackend(ROUTES)
     show()
     const note = await screen.findByRole('note')
-    expect(note).toHaveTextContent('Stationery causes most of the spread (51%)')
+    expect(note).toHaveTextContent('Stationery causes most of the range width (51%)')
     expect(note).toHaveTextContent('it is 25% of the result and its weakest score is technological 4')
   })
 

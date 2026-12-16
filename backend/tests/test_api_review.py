@@ -195,7 +195,9 @@ def test_factor_search(client):
     only_eco = client.get("/api/v1/factors?q=electricity&source=ecoinvent").json()
     assert [f["code"] for f in only_eco] == ["E00001"]
     assert client.get("/api/v1/factors?q=100%").json() == []  # % 不是通配符
-    assert client.get("/api/v1/factors?q=").status_code == 422
+    assert (
+        client.get("/api/v1/factors?q=").json() == []
+    )  # 12/15：空搜索词 = 空列表（可以只按来源筛选）
 
 
 def test_category_changes_are_in_the_audit_log(client):

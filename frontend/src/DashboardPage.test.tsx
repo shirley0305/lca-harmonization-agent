@@ -4,6 +4,7 @@ import App from './App'
 import DashboardPage from './DashboardPage'
 import type { DashboardRow } from './api'
 import { fakeBackend } from './testUtils'
+import { UserContext } from './user'
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -88,6 +89,39 @@ describe('DashboardPage', () => {
     fakeBackend({ 'GET /api/v1/dashboard': [] })
     render(<DashboardPage onOpen={vi.fn()} />)
     expect(await screen.findByText(/No datapoints yet/)).toBeInTheDocument()
+  })
+})
+
+describe('Deleting a study (12/15)', () => {
+  const admin = { id: 1, name: 'admin', email: 'a@x.sg', role: 'admin' as const, must_change_password: false, is_active: true, last_login_at: null }
+
+  it('lets an admin delete a study after typing its name', async () => {
+    const onDeleted = vi.fn()
+    const calls = fakeBackend({
+      'GET /api/v1/dashboard': ROWS,
+      'DELETE /api/v1/datapoints/3': { datapoint_id: 3, activities_deleted: 10 },
+    })
+    render(
+      <UserContext.Provider value={{ user: admin, signOut: () => {}, updated: () => {} }}>
+        <DashboardPage onOpen={() => {}} onDeleted={onDeleted} />
+      </UserContext.Provider>,
+    )
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete Contract A' }))
+    const ok = await screen.findByRole('button', { name: 'Delete study' })
+    expect(ok).toBeDisabled() // 名字没输对不能删
+    fireEvent.change(screen.getByLabelText('Study name'), { target: { value: 'Contract A' } })
+    expect(ok).toBeEnabled()
+    fireEvent.click(ok)
+    await waitFor(() => expect(onDeleted).toHaveBeenCalled())
+    expect(calls.find((c) => c.method === 'DELETE')?.body).toEqual({ confirm_name: 'Contract A' })
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Open Contract A' })).not.toBeInTheDocument())
+  })
+
+  it('shows no Delete to researchers', async () => {
+    fakeBackend({ 'GET /api/v1/dashboard': ROWS })
+    render(<DashboardPage onOpen={() => {}} />)
+    await screen.findByRole('button', { name: 'Open Contract A' })
+    expect(screen.queryByRole('button', { name: 'Delete Contract A' })).not.toBeInTheDocument()
   })
 })
 

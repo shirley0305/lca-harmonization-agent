@@ -11,7 +11,7 @@ import {
   type Results,
   type Uncertainty,
 } from './api'
-import { formatNumber, impactScale, LONG_NAMES, MISSING_TEXT, perUnit, SHORT_NAMES } from './format'
+import { formatNumber, formatRange, impactScale, LONG_NAMES, MISSING_TEXT, perUnit, shareText, SHORT_NAMES } from './format'
 import ExportButtons from './ExportButtons'
 import InterpretationPanel, { type FixStep, type View } from './InterpretationPanel'
 import type { Go } from './pages'
@@ -78,6 +78,8 @@ function Cell({ label, children }: { label: string; children: React.ReactNode })
   )
 }
 
+const DISMISS_KEY = 'cradle.dismissed-notes'
+
 export default function ResultsPage({ datapoint, onOpenFlow, go }: Props) {
   const [results, setResults] = useState<Results | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -87,6 +89,32 @@ export default function ResultsPage({ datapoint, onOpenFlow, go }: Props) {
   const [uncertainty, setUncertainty] = useState<Uncertainty | null>(null)
   const [uncertaintyError, setUncertaintyError] = useState<string | null>(null)
   const [version, setVersion] = useState(0) // 改了 DQR 分 → 重新算范围
+  // 12/15 关掉的提示：按研究记在浏览器里（看过、确认过的不再显示）；浏览器不让存时只在这次有效
+  const [dismissedAll, setDismissedAll] = useState<Record<string, string[]>>(() => {
+    try {
+      return JSON.parse(localStorage.getItem(DISMISS_KEY) ?? '{}') as Record<string, string[]>
+    } catch {
+      return {}
+    }
+  })
+  const dismissed = dismissedAll[String(datapoint?.id)] ?? []
+  function dismiss(w: string) {
+    const next = { ...dismissedAll, [String(datapoint?.id)]: [...dismissed, w] }
+    setDismissedAll(next)
+    try {
+      localStorage.setItem(DISMISS_KEY, JSON.stringify(next))
+    } catch {
+      // 存不了就算了：这次已经关掉
+    }
+  }
+  // 12/15 分摊的阶段（份额 < 1）：结果里只算一部分
+  const allocated = useMemo(() => {
+    const out = new Map<string, number>()
+    for (const st of results?.stages ?? [])
+      for (const p of st.processes)
+        for (const f of p.flows) if (f.allocation_share != null && f.allocation_share < 1) out.set(st.name, f.allocation_share)
+    return [...out.entries()]
+  }, [results])
 
   useEffect(() => {
     if (!datapoint) return
@@ -296,7 +324,7 @@ export default function ResultsPage({ datapoint, onOpenFlow, go }: Props) {
                 <div style={{ marginTop: 6, color: C.soft, fontSize: 13.5, whiteSpace: 'nowrap' }}>
                   95% range{' '}
                   <span data-testid="total-range" style={{ color: C.ink, fontWeight: 500, ...NUM }}>
-                    {formatNumber(range.low * k)} – {formatNumber(range.high * k)}
+                    {formatRange(range.low * k, range.high * k)}
                   </span>
                 </div>
               </Tooltip>
@@ -320,7 +348,7 @@ export default function ResultsPage({ datapoint, onOpenFlow, go }: Props) {
                     <span>flows</span>
                   </div>
                 </Tooltip>
-                <ArrowLink onClick={() => (go ? go('review') : (setTab('raw'), setRawView('missing')))}>Resolve in Review</ArrowLink>
+                <ArrowLink onClick={() => (go ? go('review') : (setTab('raw'), setRawView('missing')))}>Resolve in Match & review</ArrowLink>
               </>
             ) : (
               <div style={{ color: C.leaf, fontWeight: 500, marginTop: 8 }}>Every flow is counted</div>
@@ -330,11 +358,20 @@ export default function ResultsPage({ datapoint, onOpenFlow, go }: Props) {
         </div>
       </Card>
 
-      {results.warnings.map((w) => (
-        <CalmNote key={w} style={{ marginBottom: 14 }}>
-          {w}
-        </CalmNote>
-      ))}
+      {/* 12/15：提示可以关掉（按研究记在浏览器里）；分摊的阶段写明只算多少 */}
+      {results.warnings
+        .filter((w) => !dismissed.includes(w))
+        .map((w) => (
+          <CalmNote key={w} style={{ marginBottom: 14 }} onClose={() => dismiss(w)}>
+            {w}
+          </CalmNote>
+        ))}
+      {allocated.length > 0 && (
+        <Typography.Paragraph type="secondary" style={{ fontSize: 13, margin: '0 0 14px' }}>
+          {allocated.map(([stage, share]) => `${stage} is counted at ${shareText(share, 1)}`).join('; ')} (allocation
+          set in Goal &amp; Scope). The inventory and the process map show the full amounts from the file.
+        </Typography.Paragraph>
+      )}
 
       <Card
         title="Analysis"

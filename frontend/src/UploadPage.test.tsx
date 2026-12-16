@@ -612,7 +612,6 @@ describe('UploadPage import (#7)', () => {
     })
     render(<UploadPage datapoint={DP} />)
     await screen.findByText('Laptop')
-    expect(screen.getByText('1 of 2 matched')).toBeInTheDocument()
 
     // 搜索名字
     fireEvent.change(screen.getByRole('textbox', { name: 'Search activities' }), { target: { value: 'waste' } })
@@ -639,11 +638,10 @@ describe('UploadPage import (#7)', () => {
   it('asks for a file when the datapoint has no activities yet', async () => {
     fakeBackend({ 'GET /api/v1/datapoints/3/files': [], 'GET /api/v1/datapoints/3/activities': [] })
     render(<UploadPage datapoint={DP} />)
-    // 没有活动：默认打开 Files，分类和匹配按钮不能点
+    // 没有活动：默认打开 Files，分类按钮不能点（匹配在 Match & review 页）
     expect(await screen.findByText('No data yet')).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'Files (0)' })).toBeInTheDocument()
     expect(screen.getByText(/Drop an activity file here/)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Classify activities' })).toBeDisabled()
-    expect(screen.getByRole('button', { name: 'Match emission factors' })).toBeDisabled()
   })
 })

@@ -122,3 +122,37 @@ def test_fr19_an_accepted_factor_is_reused_for_the_same_activity_in_another_data
     assert (
         first["confidence"] == MEMORY_CONFIDENCE and "earlier review" in first["reason"]
     )
+
+
+# ---- 12/15：Emission factors 页加因子、按来源筛选 ----
+
+
+def test_a_factor_can_be_added_to_the_library_without_an_activity(client):
+    r = client.post("/api/v1/factors", json=ENTERED)
+    assert r.status_code == 201, r.text
+    added = r.json()
+    assert (added["code"], added["source"]) == ("M0001", "Researcher-entered")
+
+    # 按来源看：不输入搜索词也能列出研究员加的因子
+    mine = client.get("/api/v1/factors?source=Researcher-entered").json()
+    assert [f["code"] for f in mine] == ["M0001"]
+    sources = {
+        s["name"]: s["factors"] for s in client.get("/api/v1/factor-sources").json()
+    }
+    assert sources["Researcher-entered"] == 1
+    assert all(n > 0 for n in sources.values())  # 只列库里有因子的来源
+
+    # 搜索词和来源都没有 → 空列表（不把整个库倒出来）
+    assert client.get("/api/v1/factors").json() == []
+
+
+def test_adding_a_factor_checks_the_input(client):
+    bad = client.post(
+        "/api/v1/factors", json=ENTERED | {"values": {"not_a_category": 1}}
+    )
+    assert bad.status_code == 422 and bad.json()["code"] == "unknown_category"
+    assert (
+        client.post("/api/v1/factors", json=ENTERED | {"reference": " "}).status_code
+        == 422
+    )
+    assert client.get("/api/v1/factors?source=Researcher-entered").json() == []

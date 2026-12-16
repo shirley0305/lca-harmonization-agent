@@ -1,5 +1,7 @@
 """测试 Matrix 导入（#7 第二部分）：上传 → 存进 datapoint → 读活动清单。数字是虚构的。"""
 
+from datetime import UTC, datetime
+
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
@@ -218,7 +220,7 @@ def test_a_reviewed_import_is_not_replaced(client, engine):
     upload(client, dp)
     acts = client.get(f"/api/v1/datapoints/{dp}/activities").json()
     with Session(engine) as s:  # 模拟研究员已经审核过一条
-        s.add(EfMapping(activity_id=acts[0]["id"]))
+        s.add(EfMapping(activity_id=acts[0]["id"], reviewed_at=datetime.now(UTC)))
         s.commit()
     r = upload(client, dp)
     assert r.status_code == 409
@@ -433,12 +435,31 @@ def test_a_reviewed_import_cannot_be_deleted(client, engine):
     first = upload(client, dp).json()
     acts = client.get(f"/api/v1/datapoints/{dp}/activities").json()
     with Session(engine) as s:
-        s.add(EfMapping(activity_id=acts[0]["id"]))
+        s.add(EfMapping(activity_id=acts[0]["id"], reviewed_at=datetime.now(UTC)))
         s.commit()
     r = client.delete(f"/api/v1/datapoints/{dp}/files/{first['source_file_id']}")
     assert r.status_code == 409
     assert r.json()["code"] == "import_has_reviews"
+    assert (
+        "1 activities" in r.json()["message"]
+        and "have been reviewed" in r.json()["message"]
+    )
     assert len(client.get(f"/api/v1/datapoints/{dp}/activities").json()) == 4
+
+
+def test_an_import_with_only_agent_suggestions_can_be_deleted(client, engine):
+    """12/15：Agent 建议了、还没人审核的不挡删除（以前只要有建议就拒绝，提示的条数也不对）。"""
+    dp = new_datapoint(client)
+    first = upload(client, dp).json()
+    acts = client.get(f"/api/v1/datapoints/{dp}/activities").json()
+    with Session(engine) as s:
+        s.add(EfMapping(activity_id=acts[0]["id"]))  # 只有建议，没审核
+        s.commit()
+    r = client.delete(f"/api/v1/datapoints/{dp}/files/{first['source_file_id']}")
+    assert r.status_code == 200, r.text
+    assert client.get(f"/api/v1/datapoints/{dp}/activities").json() == []
+    with Session(engine) as s:
+        assert s.scalars(select(EfMapping)).all() == []
 
 
 def test_deleting_a_file_of_another_datapoint_is_404(client):

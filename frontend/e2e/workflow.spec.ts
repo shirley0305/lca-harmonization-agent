@@ -51,7 +51,7 @@ test('a study goes through all four steps in the browser', async ({ page }) => {
   await page.getByRole('button', { name: 'Save goal and scope' }).click()
   await expect(page.getByText(/Saved at/)).toBeVisible()
 
-  // ---- ② Inventory：导入演示文件 → 分类 → 匹配因子 ----
+  // ---- ② Inventory：导入演示文件 → 分类 ----
   await page.getByText('Inventory', { exact: true }).first().click()
   await page.getByRole('button', { name: /Import file/ }).click()
   await page.locator('input[type=file]').setInputFiles(DEMO)
@@ -62,11 +62,11 @@ test('a study goes through all four steps in the browser', async ({ page }) => {
   await expect(page.getByRole('button', { name: /Import activities/ })).toHaveCount(0)
   await page.getByRole('button', { name: 'Classify activities' }).click()
   await expect(page.getByText('73 of 73 classified')).toBeVisible()
+
+  // ---- ③ Match & review：匹配因子，勾选所有 ≥ 90% 的，一次接受 ----
+  await page.getByRole('button', { name: 'Continue to Match & review' }).click()
   await page.getByRole('button', { name: 'Match emission factors' }).click()
   await expect(page.getByText(/^[1-9]\d* of 73 matched$/)).toBeVisible()
-
-  // ---- ③ Review：勾选所有 ≥ 90% 的，一次接受 ----
-  await page.getByRole('button', { name: 'Continue to Review' }).click()
   await page.getByRole('button', { name: /Select all ≥ 90%/ }).click()
   await page.getByRole('button', { name: /Accept suggested factor/ }).click()
   await expect(page.getByText(/Accepted \d+ suggestions?/)).toBeVisible()

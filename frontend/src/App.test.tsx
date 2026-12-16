@@ -12,15 +12,15 @@ describe('App', () => {
     fakeBackend({ 'GET /api/v1/health': { status: 'ok' }, 'GET /api/v1/projects': [] })
     render(<App />)
     const nav = screen.getByRole('navigation', { name: 'LCA steps' })
-    for (const step of ['Goal & Scope', 'Inventory', 'Review', 'Results']) {
+    for (const step of ['Goal & Scope', 'Inventory', 'Match & review', 'Results']) {
       expect(within(nav).getByText(step)).toBeInTheDocument()
     }
     // 打开时是研究总览
     expect(screen.getByRole('heading', { name: 'Overview' })).toBeInTheDocument()
     fireEvent.click(within(nav).getByText('Goal & Scope'))
     expect(screen.getByRole('heading', { name: 'Goal & Scope' })).toBeInTheDocument()
-    fireEvent.click(within(nav).getByText('Review'))
-    expect(screen.getByRole('heading', { name: 'Review' })).toBeInTheDocument()
+    fireEvent.click(within(nav).getByText('Match & review'))
+    expect(screen.getByRole('heading', { name: 'Match & review' })).toBeInTheDocument()
   })
 
   it('opens the library pages and the guide', async () => {

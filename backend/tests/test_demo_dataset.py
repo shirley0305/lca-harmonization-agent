@@ -1,6 +1,7 @@
 """演示数据集（data/demo/）要一直能被系统导入：抽取代码改了也不能把演示文件弄坏。
 
-两个文件：ISO 技术矩阵（demo_security_services.xlsx）和脱敏的问卷式计算表（demo_calculation_sheet.xlsx，#10）。
+三个文件：ISO 技术矩阵（demo_security_services.xlsx）、脱敏的问卷式计算表（demo_calculation_sheet.xlsx，#10）
+和带人日分摊的活动清单（demo_contract.xlsx，12/15）。
 """
 
 from pathlib import Path
@@ -80,3 +81,34 @@ def test_calculation_sheet_demo_has_no_sources_remarks_or_expert_factors():
     text = " ".join(str(v) for r in sheet for v in r if v is not None).lower()
     assert "http" not in text
     assert "FICTITIOUS" in about and "DEMO DATASET" in about
+
+
+CONTRACT_DEMO = DEMO.parent / "demo_contract.xlsx"
+
+
+def test_contract_demo_is_an_activity_list_with_an_allocation():
+    # 12/15：第三个演示文件，演示“全公司的量按人日分摊”
+    m = extract_matrix(CONTRACT_DEMO.read_bytes())
+    assert (m.sheet, m.layout) == ("Contract demo ISO", "activity_list")
+    assert len(m.stages) == 2 and len(m.flows) == 26 and m.warnings == []
+    assert m.allocation is not None and m.allocation.basis == "man-days"
+    assert m.allocation.stage == m.stages[0]
+    assert 0 < m.allocation.amount < m.allocation.total
+
+
+def test_contract_demo_says_it_is_fictitious_and_has_only_the_inventory():
+    wb = load_workbook(CONTRACT_DEMO, read_only=True)
+    try:
+        note = " ".join(
+            str(v)
+            for r in wb["About this file"].iter_rows(values_only=True)
+            for v in r
+            if v
+        )
+        header = next(
+            r for r in wb["Contract demo ISO"].iter_rows(values_only=True) if any(r)
+        )
+    finally:
+        wb.close()
+    assert "FICTITIOUS" in note and "DEMO DATASET" in note
+    assert "Emission Factor Name" not in header  # 不带专家选的因子
