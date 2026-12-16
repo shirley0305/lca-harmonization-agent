@@ -220,9 +220,12 @@ def _reference_warnings(session: Session, dp: Datapoint) -> list[str]:
         ref = (f.profile or {}).get("reference_flow") or {}
         expected = ref.get("conversion_factor")
         if expected and abs(expected - dp.reference_amount) > 1e-9 * abs(expected):
+            # 12/15 用户：原来的英文太绕（“converts one … into 143.887 functional units, but …”）→ 直说两个数各是什么、
+            # 结果用的是哪一个、想换怎么做；页面上可以关掉
             warnings.append(
-                f"{f.filename}: the file converts one {ref.get('name') or 'reference flow'}"
-                f" into {expected:g} functional units, but the goal and scope uses a"
-                f" reference amount of {dp.reference_amount:g}."
+                f"{f.filename} says 1 {ref.get('name') or 'reference flow'} = {expected:g}"
+                f" functional units. Results here divide by the reference amount in the goal and"
+                f" scope ({dp.reference_amount:g}); change it there if the file's figure is the"
+                f" one you want."
             )
     return warnings

@@ -36,6 +36,7 @@ from app.models import (
     SourceKind,
 )
 from app.report_extract import REPORT_TABLES
+from app.study_delete import delete_mappings
 from app.units import standardize
 
 
@@ -70,20 +71,26 @@ class ImportSummary:
 def _delete_files(session: Session, file_ids, conflict_message: str) -> None:
     """删掉这些 source_file 和它们带进来的活动、质量标记、过程链（替换和删除共用）。
 
-    file_ids 是一个 select（选出要删的 source_file.id）。有活动已经审核过（有 ef_mapping）
-    就拒绝，免得审核结果丢失；conflict_message 里的 {n} 换成已审核的条数。
+    file_ids 是一个 select（选出要删的 source_file.id）。有活动已经被研究员审核过就拒绝，
+    免得审核结果丢失；conflict_message 里的 {n} 换成已审核的条数。
+    12/15 改：以前只要有 ef_mapping（包括 Agent 的建议、还没人审核）就拒绝，提示说 “26 条已有决定”，
+    实际只审核了 10 条 → 现在只挡已审核的（reviewed_at 不为空），没审核的建议跟着活动一起删。
     """
     old_activities = select(Activity.id).where(Activity.source_file_id.in_(file_ids))
     reviewed = session.scalar(
         select(func.count())
         .select_from(EfMapping)
-        .where(EfMapping.activity_id.in_(old_activities))
+        .where(
+            EfMapping.activity_id.in_(old_activities),
+            EfMapping.reviewed_at.is_not(None),
+        )
     )
     if reviewed:
         raise ImportConflictError(
             "import_has_reviews", conflict_message.format(n=reviewed)
         )
     # 先删引用别人的行，再删被引用的行（外键顺序）
+    delete_mappings(session, old_activities)
     session.execute(
         delete(QualityFlag).where(QualityFlag.activity_id.in_(old_activities))
     )
@@ -103,7 +110,7 @@ def _remove_previous_import(session: Session, dp: Datapoint, filename: str) -> b
         session,
         old_files,
         f"'{filename}' was imported before and {{n}} of its activities "
-        "already have factor decisions. Upload it under a new name instead.",
+        "have been reviewed. Upload it under a new name instead.",
     )
     return True
 
@@ -122,8 +129,8 @@ def delete_import(session: Session, dp: Datapoint, source: SourceFile) -> int:
     _delete_files(
         session,
         select(SourceFile.id).where(SourceFile.id == source.id),
-        f"{{n}} activities from '{source.filename}' already have factor decisions, "
-        "so this import cannot be deleted.",
+        f"{{n}} activities from '{source.filename}' have been reviewed, "
+        "so this import cannot be deleted. Undo those reviews on the Match & review page first.",
     )
     session.flush()
     _remove_unused_processes(session, dp)

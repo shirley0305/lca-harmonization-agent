@@ -79,7 +79,7 @@ A paired test on the same activities (exact McNemar) found no significant differ
 
 Demo data with fictitious quantities and the public factor library (SEFR and literature factors only).
 
-**Review:** the agent's suggested factor with its confidence and reason; the researcher accepts in bulk, picks another suggestion, searches the library or enters a factor.
+**Match & review:** the agent's suggested factor with its confidence and reason; the researcher accepts in bulk, picks another suggestion, searches the library or enters a factor.
 
 ![Review page](docs/images/review.png)
 
@@ -94,7 +94,7 @@ Demo data with fictitious quantities and the public factor library (SEFR and lit
 ## Features
 
 - **Inventory:** file preview; automatic layout detection for 3 Excel layouts and Word report tables; column mapping (rules first, LLM for unknown headers); unit standardisation; process map
-- **Impact assessment:** factor matching agent, review page with bulk accept, manual factor entry, correction memory, multi-indicator calculation (GWP100, CED, ReCiPe 2016)
+- **Impact assessment:** factor matching agent, match-and-review page with bulk accept, manual factor entry (from a review row or the factor library), correction memory, allocation of company-wide totals (e.g. by man-days), multi-indicator calculation (GWP100, CED, ReCiPe 2016)
 - **Interpretation:** hotspots by stage and category, top contributors, completeness checks, sensitivity analysis (swap in the agent's other candidates), Monte Carlo uncertainty (95% range), data quality scoring, GHG Protocol scopes
 - **Question answering:** an agent with native function calling picks from 12 analysis tools to answer questions about a study, streams its look-ups and answer over Server-Sent Events, and takes follow-up questions (up to 10 turns); every number in an answer is checked against the tool results, and numbers that cannot be traced are answered again or flagged
 - **Method notes (RAG):** questions about how CRADLE calculates or decides something are answered from [`docs/methodology/`](docs/methodology) (40 sections), retrieved with BM25 and optional local embeddings (bge-small via fastembed, merged with reciprocal rank fusion); the answer names the sections it used

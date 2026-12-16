@@ -1,26 +1,44 @@
-import { useState } from 'react'
-import { Alert, Input, Table } from 'antd'
-import { searchFactors, type Factor } from './api'
+import { useEffect, useState } from 'react'
+import { Alert, Button, Input, Segmented, Table, message } from 'antd'
+import { addFactor, listFactorSources, searchFactors, type Factor, type ManualFactorInput } from './api'
 import { geographyLabel, sourceLabel } from './format'
 import Icon from './Icon'
 import { C } from './theme'
+import ManualFactorDrawer from './ManualFactorDrawer'
 import { Badge, Card, Mono, PageHeader } from './ui'
 
-// Library → Emission factors：搜索因子库（ecoinvent、SEFR、文献因子；GET /factors?q=）。
-// 和审核页的“搜索因子库”同一个接口，只是这里只看不选。
+// Library → Emission factors：搜索因子库（ecoinvent、SEFR、文献、研究员加的；GET /factors?q=&source=）。
+// 和审核页的“搜索因子库”同一个接口，只是这里不选给活动。
+// 12/15 用户：右上角 Add a factor（同审核页的录入抽屉，存成 M 编号）+ 按来源筛选（只列库里有的来源）；不能修改因子。
 
 export default function FactorsPage() {
   const [q, setQ] = useState('')
   const [results, setResults] = useState<Factor[] | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [sources, setSources] = useState<{ name: string; factors: number }[]>([])
+  const [source, setSource] = useState('') // '' = 所有来源
+  const [adding, setAdding] = useState(false)
+  const [toast, toastHolder] = message.useMessage()
 
-  const search = async (text: string) => {
-    if (!text.trim()) return
+  const loadSources = () =>
+    listFactorSources()
+      .then(setSources)
+      .catch(() => {}) // 读不到来源只是少了筛选，搜索照常
+  useEffect(() => {
+    void loadSources()
+  }, [])
+
+  // 有搜索词：按词找（可限来源）；没有词但选了来源：列出这个来源的因子
+  const search = async (text: string, from = source) => {
+    if (!text.trim() && !from) {
+      setResults(null)
+      return
+    }
     setLoading(true)
     setError(null)
     try {
-      setResults(await searchFactors(text.trim()))
+      setResults(await searchFactors(text.trim(), from || undefined))
     } catch (e) {
       setError((e as Error).message)
     } finally {
@@ -28,11 +46,40 @@ export default function FactorsPage() {
     }
   }
 
+  const save = async (input: ManualFactorInput) => {
+    try {
+      const f = await addFactor(input)
+      toast.success(`Saved: ${f.name} (${f.code})`)
+      void loadSources()
+      setSource('Researcher-entered')
+      void search('', 'Researcher-entered')
+      return true
+    } catch (e) {
+      toast.error((e as Error).message)
+      return false
+    }
+  }
+
   return (
     <>
+      {toastHolder}
+      {adding && (
+        <ManualFactorDrawer
+          activity={undefined}
+          title="Add a factor"
+          saveLabel="Save"
+          onClose={() => setAdding(false)}
+          onSave={save}
+        />
+      )}
       <PageHeader
         title="Emission factors"
-        subtitle="The factor library: ecoinvent, the Singapore Emission Factors Registry (SEFR) and literature factors."
+        subtitle="The factor library: ecoinvent, the Singapore Emission Factors Registry (SEFR), literature and researcher-entered factors."
+        actions={
+          <Button icon={<Icon name="plus" size={16} />} onClick={() => setAdding(true)}>
+            Add a factor
+          </Button>
+        }
       />
       <Card padding="22px 24px 24px">
         <Input.Search
@@ -47,16 +94,33 @@ export default function FactorsPage() {
           }
           value={q}
           onChange={(e) => setQ(e.target.value)}
-          onSearch={search}
+          onSearch={(v) => void search(v)}
           enterButton="Search"
           loading={loading}
           style={{ maxWidth: 520 }} // 10/28 用户：搜索框小一点——和其他页的输入框同高（不再用 large），宽度 640 → 520
         />
+        {sources.length > 1 && (
+          <div style={{ marginTop: 14 }}>
+            <Segmented
+              aria-label="Source"
+              value={source}
+              onChange={(v) => {
+                setSource(v)
+                void search(q, v)
+              }}
+              options={[
+                { value: '', label: 'All sources' },
+                ...sources.map((s) => ({ value: s.name, label: `${sourceLabel(s.name)} ${s.factors.toLocaleString('en')}` })),
+              ]}
+            />
+          </div>
+        )}
         {error && <Alert style={{ marginTop: 16 }} type="error" showIcon title={error} />}
         <div style={{ marginTop: 20 }}>
           {results === null ? (
             <p style={{ color: C.muted, margin: 0, fontSize: 13.5 }}>
-              Every word must appear in the factor name. Up to 30 matches are shown, all regions of a dataset included.
+              Every word must appear in the factor name. Up to 30 matches are shown, all regions of a dataset included. Pick a
+              source to list its factors without searching.
             </p>
           ) : (
             <Table<Factor>

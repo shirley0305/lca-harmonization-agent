@@ -31,6 +31,17 @@ export function formatNumber(x: number): string {
   return x.toExponential(3)
 }
 
+// 12/15 用户：“0.93 – 1.4”像减号、小数位又不一样 → 写成“0.93 to 1.40”：
+// 两头用同样的小数位（按较大的那个取 3 位有效数字）；太大太小时退回 formatNumber
+export function formatRange(low: number, high: number): string {
+  const top = Math.max(Math.abs(low), Math.abs(high))
+  if (top === 0) return '0 to 0'
+  if (top < 1e-3 || top >= 1e7) return `${formatNumber(low)} to ${formatNumber(high)}`
+  const decimals = Math.min(6, Math.max(0, 2 - Math.floor(Math.log10(top))))
+  const f = (x: number) => x.toLocaleString('en', { minimumFractionDigits: decimals, maximumFractionDigits: decimals })
+  return `${f(low)} to ${f(high)}`
+}
+
 // 结果页：一条 flow 没算进总量的原因（和后端 app/lcia.py 的代码一一对应）
 export const MISSING_TEXT: Record<MissingReason, string> = {
   not_matched: 'not matched',
@@ -180,4 +191,14 @@ export function ghgShort(code: string): string {
   if (code === '2') return 'Scope 2 · Electricity'
   const n = code.split('.')[1]
   return `Scope 3 · ${n} ${SCOPE3_SHORT[n] ?? ''}`.trim()
+}
+
+// 12/15 阶段分摊（StageAllocationFields、Process map、结果页共用）
+export const COMPANY_WIDE = /organi[sz]ation|overhead|company|corporate|head office/i
+export const BASES = ['man-days', 'revenue (SGD)', 'floor area (m2)', 'headcount'].map((value) => ({ value }))
+
+export function shareText(amount?: number | null, total?: number | null): string | null {
+  if (amount == null || !total) return null
+  const pct = (amount / total) * 100
+  return `${pct >= 1 ? pct.toFixed(1) : Number(pct.toPrecision(2))}%`
 }

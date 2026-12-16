@@ -1,7 +1,7 @@
 # Factor sources and impact categories
 
 ## Factor sources
-The factor library combines several sources. ecoinvent: commercial life cycle inventory datasets with results for many impact categories. SEFR: the Singapore emission factors registry, with climate change values only. Literature: factors taken from published studies, with the reference product noted. Expert-derived: combined or weighted factors that an LCA expert already calculated as one named value, stored as an ordinary factor with a note on how it was derived. Researcher-entered: factors added on the Review page, each with a required source.
+The factor library combines several sources. ecoinvent: commercial life cycle inventory datasets with results for many impact categories. SEFR: the Singapore emission factors registry, with climate change values only. Literature: factors taken from published studies, with the reference product noted. Expert-derived: combined or weighted factors that an LCA expert already calculated as one named value, stored as an ordinary factor with a note on how it was derived. Researcher-entered: factors added on the Match & review page or the Emission factors page, each with a required source.
 
 ## Licensing of ecoinvent data
 ecoinvent is licensed data. It is used only on the researcher's own machine and for internal demonstrations. Public demonstrations, screenshots, reports and the cloud deployment load only the public sources (SEFR and literature factors). Because the factor library is split by source, the system runs the same way with either library.

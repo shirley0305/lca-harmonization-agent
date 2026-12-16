@@ -336,5 +336,18 @@ describe('ReviewPage', () => {
     })
     render(<ReviewPage datapoint={DP} />)
     expect(await screen.findByText(/No suggested factors yet/)).toBeInTheDocument()
+    // 12/15：匹配就在这页做
+    expect(screen.getByText('Match factors')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Match emission factors' })).toBeEnabled()
+  })
+
+  it('asks for activities first when the study has none', async () => {
+    fakeBackend({
+      'GET /api/v1/datapoints/3/activities': [],
+      'GET /api/v1/datapoints/3/mappings?sort=attention': [],
+    })
+    render(<ReviewPage datapoint={DP} />)
+    expect(await screen.findByText(/No activities yet/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Match emission factors' })).toBeDisabled()
   })
 })

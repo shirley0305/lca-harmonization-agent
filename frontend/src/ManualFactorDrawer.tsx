@@ -16,12 +16,17 @@ interface Values {
   reference: string
 }
 
+// 12/15：Emission factors 页的 Add a factor 也用它（没有活动；标题、按钮文字不同）
 export default function ManualFactorDrawer({
   activity,
   onClose,
   onSave,
+  title = 'Enter a factor',
+  saveLabel = 'Save and use',
 }: {
   activity: Activity | undefined
+  title?: string
+  saveLabel?: string
   onClose: () => void
   onSave: (input: ManualFactorInput) => Promise<boolean> // 成功返回 true（抽屉关闭）
 }) {
@@ -51,7 +56,7 @@ export default function ManualFactorDrawer({
       size={520}
       title={
         <div>
-          <div>Enter a factor</div>
+          <div>{title}</div>
           <div style={{ fontSize: 13, fontWeight: 400, color: C.muted, marginTop: 4 }}>
             {[activity?.name, activity?.stage, amount != null ? `${formatAmount(amount)} ${activityUnit}` : null]
               .filter(Boolean)
@@ -65,7 +70,7 @@ export default function ManualFactorDrawer({
             Cancel
           </Button>
           <Button type="primary" loading={saving} onClick={() => form.submit()}>
-            Save and use
+            {saveLabel}
           </Button>
         </div>
       }
@@ -117,7 +122,8 @@ export default function ManualFactorDrawer({
         </Form.Item>
       </Form>
       <div style={{ background: C.canvas, borderRadius: 10, padding: '10px 14px', color: C.soft, fontSize: 13.5, lineHeight: 1.5 }}>
-        Saved to the factor library as <b style={{ fontWeight: 500 }}>Researcher-entered</b>, so you can reuse it for other activities.
+        Saved to the factor library as <b style={{ fontWeight: 500 }}>Researcher-entered</b>, so you can use it for any activity.
+        It can't be edited afterwards, because results and exports refer to it.
         Only GWP100 is entered: other impact categories count this flow as not covered.
       </div>
     </Drawer>

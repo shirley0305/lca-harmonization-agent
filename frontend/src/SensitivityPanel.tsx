@@ -106,7 +106,7 @@ export function SensitivityDrawer({
           />
           <Typography.Paragraph type="secondary" style={{ fontSize: 12, marginTop: 12 }}>
             Each total keeps every other flow as it is and only swaps this flow’s factor. Nothing is saved — change the
-            factor on the Review page if you want to use another one.
+            factor on the Match & review page if you want to use another one.
           </Typography.Paragraph>
         </>
       )}

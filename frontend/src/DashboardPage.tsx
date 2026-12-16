@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react'
-import { Alert, Button, Empty, Progress, Space, Spin, Table, Tooltip, Typography } from 'antd'
+import { Alert, Button, Empty, Input, Modal, Progress, Space, Spin, Table, Tooltip, Typography } from 'antd'
 import type { TableColumnsType } from 'antd'
-import { ApiError, getDashboard, type DashboardRow } from './api'
+import { ApiError, deleteDatapoint, getDashboard, type DashboardRow } from './api'
 import { formatNumber, impactScale, NEXT_STEP, SHORT_NAMES } from './format'
 import Status from './Status'
 import { NUM } from './theme'
+import { useUser } from './user'
 
 // Dashboard（M7，FR-32）：每个 datapoint 一行——LCA 四步走到哪了、主要结果是多少。
 // 数字都来自各页面同一套计算（后端 app/api/dashboard.py），点 Open 跳到下一步要做的页面。
@@ -13,11 +14,34 @@ interface Props {
   onOpen: (row: DashboardRow, step: number) => void
   // 变了就重新读：在侧栏新建 / 切换 datapoint、保存或导入之后（10/26 修：以前新建后这页不更新）
   refreshKey?: string | number
+  // 12/15：删了一份研究之后通知 App（侧栏重新读列表；删的是当前研究时换到别的）
+  onDeleted?: () => void
 }
 
-export default function DashboardPage({ onOpen, refreshKey = 0 }: Props) {
+export default function DashboardPage({ onOpen, refreshKey = 0, onDeleted }: Props) {
   const [rows, setRows] = useState<DashboardRow[] | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const isAdmin = useUser().user.role === 'admin'
+  // 12/15 删除研究：要输入研究名称确认（像 GitHub 删仓库），只有管理员能删
+  const [deleting, setDeleting] = useState<DashboardRow | null>(null)
+  const [typed, setTyped] = useState('')
+  const [deleteError, setDeleteError] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+
+  async function confirmDelete() {
+    if (!deleting) return
+    setBusy(true)
+    try {
+      await deleteDatapoint(deleting.datapoint_id, typed.trim())
+      setRows((rs) => rs?.filter((r) => r.datapoint_id !== deleting.datapoint_id) ?? rs)
+      setDeleting(null)
+      onDeleted?.()
+    } catch (e) {
+      setDeleteError(e instanceof ApiError ? e.message : 'Could not delete the study.')
+    } finally {
+      setBusy(false)
+    }
+  }
 
   useEffect(() => {
     let active = true
@@ -153,9 +177,26 @@ export default function DashboardPage({ onOpen, refreshKey = 0 }: Props) {
       render: (_, r) => {
         const next = NEXT_STEP[r.next_step]
         return (
-          <Button size="small" onClick={() => onOpen(r, next.step)} aria-label={`Open ${r.datapoint_name}`}>
-            {next.text} →
-          </Button>
+          <Space size={4} wrap>
+            <Button size="small" onClick={() => onOpen(r, next.step)} aria-label={`Open ${r.datapoint_name}`}>
+              {next.text} →
+            </Button>
+            {isAdmin && (
+              <Button
+                size="small"
+                type="link"
+                danger
+                aria-label={`Delete ${r.datapoint_name}`}
+                onClick={() => {
+                  setTyped('')
+                  setDeleteError(null)
+                  setDeleting(r)
+                }}
+              >
+                Delete
+              </Button>
+            )}
+          </Space>
         )
       },
     },
@@ -176,6 +217,27 @@ export default function DashboardPage({ onOpen, refreshKey = 0 }: Props) {
         tableLayout="fixed"
         scroll={{ x: 880 }} // 10/30：1120 → 880，笔记本宽度下不用左右滚、按钮不被切（单元格边距保持默认，不挤）
       />
+      <Modal
+        open={deleting !== null}
+        title={`Delete ${deleting?.datapoint_name ?? ''}?`}
+        okText="Delete study"
+        okButtonProps={{ danger: true, disabled: typed.trim() !== deleting?.datapoint_name, loading: busy }}
+        onOk={confirmDelete}
+        onCancel={() => setDeleting(null)}
+        destroyOnHidden
+      >
+        <Space orientation="vertical" size={10} style={{ width: '100%' }}>
+          <Typography.Text>
+            This deletes the study with all its activities, factor reviews and results. It cannot be undone; the
+            deletion is kept in the audit log.
+          </Typography.Text>
+          <Typography.Text>
+            Type <Typography.Text strong>{deleting?.datapoint_name}</Typography.Text> to confirm.
+          </Typography.Text>
+          <Input aria-label="Study name" value={typed} onChange={(e) => setTyped(e.target.value)} autoFocus />
+          {deleteError && <Alert type="error" showIcon title={deleteError} />}
+        </Space>
+      </Modal>
     </Space>
   )
 }

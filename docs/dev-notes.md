@@ -294,7 +294,7 @@ uv run scripts/evaluate_matching.py --check --baseline outputs/xxx.json   # 换�
 - 文件里的换算系数（Matrix 的 Conversion 列）和 Goal & Scope 的参考流数量不一致时显示警告（不阻止计算）
 - Goal & Scope 没填参考流数量或没选指标：409 `goal_scope_incomplete`
 - 验证：`backend/tests/test_api_results.py` 用一个虚构的小数据集，注释里写出手算过程，系统结果和手算一致（要求 ≤ 0.1%，实际只有浮点误差）
-- **分摊（allocation）**：有的阶段记的是整个组织一段时间的总量（专业服务 Matrix 的 Organization Level = 全公司一年）。阶段可以设 分摊份额 = 这份研究的量 ÷ 整个组织的量（如 合同人日 ÷ 全公司年人日），这个阶段的 flow 计算时乘上份额，没设 = 1。导入专业服务 Matrix 时自动从 Further Analysis 读出并存到阶段上（`life_cycle_stage.allocation_amount / allocation_total / allocation_basis`）；阶段已经设过、数字又不同时不覆盖，给警告。`GET/PUT .../goal-scope` 的 `allocations` 可以查看和修改（PUT 不带 = 不改）。结果、敏感性、导出（LCIA 表的 Allocation share 列 + Summary 里写明份额）用同一个份额。测试：`backend/tests/test_allocation.py`（手算核对）
+- **分摊（allocation）**：有的阶段记的是整个组织一段时间的总量（专业服务 Matrix 的 Organization Level = 全公司一年）。阶段可以设 分摊份额 = 这份研究的量 ÷ 整个组织的量（如 合同人日 ÷ 全公司年人日），这个阶段的 flow 计算时乘上份额，没设 = 1。导入专业服务 Matrix 时自动从 Further Analysis 读出并存到阶段上（`life_cycle_stage.allocation_amount / allocation_total / allocation_basis`）；阶段已经设过、数字又不同时不覆盖，给警告。`GET/PUT .../goal-scope` 的 `allocations` 可以查看和修改（PUT 不带 = 不改）。结果、敏感性、导出（LCIA 表的 Allocation share 列 + Summary 里写明份额）用同一个份额。测试：`backend/tests/test_allocation.py`（手算核对）。12/15 起页面上也能设：Goal & Scope 每个阶段下填两个数（这份研究的量、整个组织的量）和依据，显示 “= X% counted”；阶段名像全公司（organisation / overhead / company / corporate / head office）又没设时提醒。导入摘要、Process map 图例（`process-map` 的 `stages[].allocation_share`）、结果页都写出份额；Inventory 和过程图仍是文件里的原始量
 - 和专家的差别（推断，待导师确认）：专家汇总表把“每人日的公司排放”又除以全公司一年的合同数（第 44 行），公司分摊部分几乎变成 0；系统只按人日分摊。3 个专业服务 Matrix 的公司部分、合同部分每人日都和专家一致，总量的差别全部来自这一步
 
 ### 结果解读（Issue #19，M6）
@@ -883,8 +883,21 @@ uv run scripts/import_factors.py --sources public     # 公开版：只有 SEFR 
 - **所有数量都是虚构的**（同上的随机系数；中间流的 1 是结构，不变）；说明列只保留带算好数量的行（系统靠它们认 Total、给多条 flow 起名），公司名换成 [company]，其余行写 “Conversion factor”；不带公司 / 合同信息、来源链接、备注和专家选的因子
 - 重新生成：`uv run scripts/make_demo_calculation_sheet.py "<计算表>.xlsx" --sheet <表名>`；脚本读回来核对结构和底稿一致、数量全部换掉、没有公司名
 
+`data/demo/demo_contract.xlsx`（12/15）：**脱敏的专业服务合同**（活动清单版式 + 按人日分摊），演示分摊用（26 条活动、2 个阶段）。演示 / 截图 / 视频 / 答辩只用演示库 `data/demo.db`，在里面新建研究 `Contract demo` 导入它。
+- 保留阶段、过程、活动名、单位和一组一组的结构；**所有数量和分摊用的两个人日数都是虚构的**（同上的随机系数）；不带公司 / 合同信息、专家因子、结果和来源；“About this file” 写明 DEMO / FICTITIOUS
+- 重新生成：`uv run scripts/make_demo_contract.py "<专业服务 Matrix>.xlsx"`；脚本读回来核对结构和分摊阶段一致、数量和人日都换掉
+
 ## 数据安全规则
 
 - `.env`（API key）和 `data/private/`（SIMTech 真实数据）都在 `.gitignore` 里，不会上传
 - 导师同意使用任意 AI 服务商；坚持数据最小化：只发脱敏后的活动名、单位、输入/输出方向和候选因子名 / 单位 / 地区，公司信息、数量、专家答案、因子数值都不外发
 - 仓库设为私有
+
+## 12/15 的改动（研究管理、匹配与审核、因子库）
+
+- **删除研究**：`DELETE /api/v1/datapoints/{id}`，body `{confirm_name}`；只有 Admin（403 `not_allowed`），名字不对 422 `name_mismatch`。按依赖顺序删（`app/study_delete.py`）：建议 / 映射 / 换算 → 数据问题 → 活动 → 过程链 / 过程 → 文件 → 运行记录 → 指标 → 阶段 → 研究；因子库、纠错记忆和其他研究不动；审计日志记一条 `datapoint / delete`（名字、项目、删了多少）
+- **删除某次导入**：只在有活动**已审核**时拒绝（409，提示条数和“先在 Match & review 撤销审核”）；只有 Agent 建议的一起删掉
+- **Match & review**：原来的 Review 页改名；Match factors（运行匹配、只补缺的）从 Inventory 挪到这页顶部，因为匹配和审核都属于第 ③ 步 LCIA。接口名（`/mappings`、`review` 页面键）不变
+- **因子库**：`GET /api/v1/factor-sources`（每个来源和因子数，页面只列库里有的来源）；`GET /factors` 的 `q` 可以不填（只按 `source` 列出，两个都没有 → 空列表）；`POST /api/v1/factors` 加一个 Researcher-entered 因子（和审核页 “Enter a factor” 同一套，编号 M0001…，写审计日志 `emission_factor / create`）。因子不能修改或删除：结果、导出、审计都引用它
+- **结果页文字**：95% 范围写成 “0.93 to 1.40”（两头同样小数位，`formatRange` / `export.format_range`）；Reliability 列名 “Share of the range width”；参考流不一致的提示改直白，可以关掉（按研究记在浏览器 localStorage，存不了就只在这次有效）
+

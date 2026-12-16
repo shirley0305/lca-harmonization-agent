@@ -13,6 +13,7 @@ import {
   type GoalScopeInput,
   type ImpactCategory,
 } from './api'
+import StageAllocationFields from './StageAllocationFields'
 
 // LCA 第 ① 步 Goal & Scope（M0，FR-25）：研究目的、功能单位和参考流、系统边界（阶段）、
 // 截断规则、时间 / 地域、要报告的影响指标。功能单位、参考流、指标必填——
@@ -24,8 +25,16 @@ import {
 const DEFAULT_CATEGORIES = ['gwp100', 'ced_total', 'recipe_h_water_use']
 
 // 表单里的值：阶段在表单里是 [{name}] 列表（方便增删），保存时再变回 string[]
-interface FormValues extends Omit<GoalScopeInput, 'stages'> {
-  stages: { name: string }[]
+interface FormValues extends Omit<GoalScopeInput, 'stages' | 'allocations'> {
+  // 12/15：每个阶段可带分摊（这份研究的量、整个组织的量、依据）
+  stages: StageRow[]
+}
+
+interface StageRow {
+  name: string
+  amount?: number | null
+  total?: number | null
+  basis?: string | null
 }
 
 interface Props {
@@ -58,7 +67,10 @@ export default function GoalScopePage({ datapointId, onSaved }: Props) {
           functional_unit: gs.functional_unit ?? '',
           reference_amount: gs.reference_amount ?? undefined,
           reference_unit: gs.reference_unit ?? '',
-          stages: gs.stages.map((name) => ({ name })),
+          stages: gs.stages.map((name) => {
+            const a = (gs.allocations ?? []).find((x) => x.stage === name)
+            return { name, amount: a?.amount ?? null, total: a?.total ?? null, basis: a?.basis ?? null }
+          }),
           cut_off_rule: gs.cut_off_rule,
           time_period: gs.time_period,
           geography: gs.geography,
@@ -83,6 +95,10 @@ export default function GoalScopePage({ datapointId, onSaved }: Props) {
       await saveGoalScope(datapointId, {
         ...values,
         stages: values.stages.map((s) => s.name),
+        // 12/15：填了两个数的阶段才分摊；每次保存都带上整张列表（删掉的分摊会被清除）
+        allocations: values.stages
+          .filter((s) => s.amount != null && s.total)
+          .map((s) => ({ stage: s.name, amount: s.amount!, total: s.total!, basis: s.basis ?? null })),
         goal: values.goal ?? null,
         cut_off_rule: values.cut_off_rule ?? null,
         time_period: values.time_period ?? null,
@@ -190,16 +206,8 @@ export default function GoalScopePage({ datapointId, onSaved }: Props) {
                 {fields.length > 0 && (
                   <div style={{ borderTop: `1px solid ${C.lineSoft}`, marginBottom: 12 }}>
                     {fields.map((field, index) => (
-                      <div
-                        key={field.key}
-                        style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: 12,
-                          padding: '8px 0',
-                          borderBottom: `1px solid ${C.lineSoft}`,
-                        }}
-                      >
+                      <div key={field.key} style={{ padding: '8px 0', borderBottom: `1px solid ${C.lineSoft}` }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
                         <span style={{ ...NUM, width: 18, color: C.muted, fontSize: 13 }}>{index + 1}</span>
                         <Form.Item name={[field.name, 'name']} rules={required('Stage name')} style={{ marginBottom: 0, flex: 1 }}>
                           <Input aria-label={`Stage ${index + 1}`} variant="borderless" placeholder="Stage name" style={{ paddingInline: 0 }} />
@@ -218,6 +226,8 @@ export default function GoalScopePage({ datapointId, onSaved }: Props) {
                         <Button size="small" type="text" onClick={() => remove(field.name)} style={{ color: C.muted }}>
                           Remove
                         </Button>
+                      </div>
+                      <StageAllocationFields fieldName={field.name} />
                       </div>
                     ))}
                   </div>

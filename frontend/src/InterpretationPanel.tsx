@@ -172,7 +172,7 @@ export default function InterpretationPanel({
         title={
           <div>
             {showName && <div>{f.name}</div>}
-            <div style={{ opacity: showName ? 0.75 : 1 }}>Open in {step === 'upload' ? 'Inventory' : 'Review'} →</div>
+            <div style={{ opacity: showName ? 0.75 : 1 }}>Open in {step === 'upload' ? 'Inventory' : 'Match & review'} →</div>
           </div>
         }
       >
@@ -185,7 +185,7 @@ export default function InterpretationPanel({
   const hotspots = () => {
     const { rows, stages } = hotspotRows(data[tier])
     if (rows.length === 0) {
-      return <p style={{ color: C.muted, margin: 0 }}>Nothing is counted yet: accept factors on the Review page first.</p>
+      return <p style={{ color: C.muted, margin: 0 }}>Nothing is counted yet: accept factors on the Match & review page first.</p>
     }
     return (
       // 10/26 修：热点表单独占整行（以前在左边 60% 宽，后面的阶段列和 Total 被裁掉），各类别占比放在表下面
@@ -323,7 +323,7 @@ export default function InterpretationPanel({
                   ? 'run the matching in Inventory'
                   : r === 'no_value'
                     ? 'the factor has no value for this category'
-                    : 'fix in Review'}
+                    : 'fix in Match & review'}
               </span>
             </div>
             {/* 10/30 整理：单栏，一条 flow 一行（名字太长显示省略号），右边一列对齐的阶段简写；点名字跳到能处理它的那一步 */}

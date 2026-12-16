@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
+import { shareText } from './format'
 import { Alert, Empty, Input, Segmented, Spin, Tooltip } from 'antd'
 import {
   BaseEdge,
@@ -434,7 +435,14 @@ function Legend({
     >
       <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '2px 4px' }}>
         <span style={{ ...label, marginRight: 4 }}>Stages</span>
-        {map.stages.map((s) => item(s.id, stageColour(s.seq), s.name))}
+        {/* 12/15：分摊的阶段写明结果里只算多少（图上的数量是文件里的原始量，如全公司一年） */}
+        {map.stages.map((s) =>
+          item(
+            s.id,
+            stageColour(s.seq),
+            s.allocation_share != null ? `${s.name} (${shareText(s.allocation_share, 1)} counted in results)` : s.name,
+          ),
+        )}
         {unmatched && item('none', NO_STAGE_COLOUR, 'Not in the goal and scope')}
         <span style={{ fontSize: 11, color: '#868e96', marginLeft: 6, whiteSpace: 'nowrap' }}>
           {map.stages.length} Stages • {map.processes.length} Processes • {map.flows.length} Flows

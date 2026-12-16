@@ -215,6 +215,16 @@ export interface GoalScopeInput {
   time_period: string | null
   geography: string | null
   impact_categories: string[]
+  // 12/15 阶段分摊：这份研究的量 ÷ 整个组织的量（如合同人日 ÷ 全公司年人日）。不带 = 不改；带了 = 按列表设置
+  allocations?: StageAllocation[]
+}
+
+export interface StageAllocation {
+  stage: string
+  amount: number
+  total: number
+  basis: string | null
+  share?: number // 读回来时有：amount ÷ total
 }
 
 // 读到的内容：没填过的字段是 null（和后端 GoalScopeOut 一致）
@@ -259,6 +269,9 @@ export interface ImportResult {
   replaced: boolean // true = 替换了同名文件的上一次导入
   unmatched_stages: string[]
   reference_flow: { name: string; unit: string; conversion_factor: number | null } | null
+  // 文件里读到的分摊（专业服务 Matrix：合同人日 ÷ 全公司年人日）；applied = 已存到 Goal & Scope 的阶段上
+  allocation?: { stage: string; amount: number; total: number; basis: string | null } | null
+  allocation_applied?: boolean
   empty_rows: number
   warnings: string[]
 }
@@ -361,6 +374,13 @@ export interface ImportedFile {
 export const listImportedFiles = (datapointId: number) =>
   requestJson<ImportedFile[]>(`/api/v1/datapoints/${datapointId}/files`)
 
+// 12/15 删除一份研究（只有管理员；要输入研究名称确认）
+export const deleteDatapoint = (datapointId: number, confirmName: string) =>
+  requestJson<{ datapoint_id: number; activities_deleted: number }>(`/api/v1/datapoints/${datapointId}`, {
+    method: 'DELETE',
+    body: JSON.stringify({ confirm_name: confirmName }),
+  })
+
 export const deleteImport = (datapointId: number, fileId: number) =>
   requestJson<{ source_file_id: number; activities_deleted: number }>(
     `/api/v1/datapoints/${datapointId}/files/${fileId}`,
@@ -373,6 +393,7 @@ export interface MapStage {
   id: number
   name: string
   seq: number
+  allocation_share?: number | null // 12/15：结果里只算这一部分；图上是原始量
 }
 
 export interface MapProcess {
@@ -550,8 +571,17 @@ export const confirmMappings = (datapointId: number, mappingIds: number[]) =>
     { method: 'POST', body: JSON.stringify({ mapping_ids: mappingIds }) },
   )
 
-export const searchFactors = (q: string) =>
-  requestJson<Factor[]>(`/api/v1/factors?q=${encodeURIComponent(q)}`)
+// q 和 source 可以只给一个（12/15：Emission factors 页按来源筛选）
+export const searchFactors = (q: string, source?: string) =>
+  requestJson<Factor[]>(
+    `/api/v1/factors?q=${encodeURIComponent(q)}${source ? `&source=${encodeURIComponent(source)}` : ''}`,
+  )
+
+export const listFactorSources = () => requestJson<{ name: string; factors: number }[]>('/api/v1/factor-sources')
+
+// 12/15：Emission factors 页加因子（不选给哪条活动）
+export const addFactor = (factor: ManualFactorInput) =>
+  requestJson<Factor>('/api/v1/factors', { method: 'POST', body: JSON.stringify(factor) })
 
 export interface AuditEntry {
   id: number
@@ -607,6 +637,7 @@ export interface ResultFlow {
   converted_quantity: number | null
   impacts: Record<string, number | null> // 指标代码 → 每功能单位
   missing: Record<string, MissingReason>
+  allocation_share?: number // 所在阶段的分摊份额；不分摊 = 1
 }
 
 export interface ResultProcess {

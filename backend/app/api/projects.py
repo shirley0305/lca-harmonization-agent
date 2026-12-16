@@ -9,9 +9,11 @@ from sqlalchemy import func, select
 
 from app.api.errors import api_error
 from app.api.types import UtcDatetime
-from app.auth import require_editor
+from app.audit import record
+from app.auth import CurrentUser, require_editor
 from app.db import SessionDep
-from app.models import Datapoint, Project
+from app.models import Datapoint, Project, UserRole
+from app.study_delete import delete_datapoint
 
 router = APIRouter(prefix="/api/v1", tags=["projects"])
 
@@ -128,3 +130,49 @@ def create_datapoint(project_id: int, body: NameIn, session: SessionDep):
     session.add(dp)
     session.commit()
     return datapoint_out(dp)
+
+
+class DeleteIn(BaseModel):
+    # 要输入研究名称确认（像 GitHub 删仓库）：防止点错
+    confirm_name: str = Field(max_length=200)
+
+
+class DeletedOut(BaseModel):
+    datapoint_id: int
+    activities_deleted: int
+
+
+@router.delete("/datapoints/{datapoint_id}", response_model=DeletedOut)
+def delete_datapoint_endpoint(
+    datapoint_id: int, body: DeleteIn, session: SessionDep, user: CurrentUser
+):
+    """删除一份研究和它的全部数据（12/15）。只有管理员能删；confirm_name 要和研究名称一样。"""
+    if user.role != UserRole.ADMIN:
+        return api_error(
+            403, "not_allowed", "Only an administrator can delete a study."
+        )
+    dp = session.get(Datapoint, datapoint_id)
+    if dp is None:
+        return api_error(
+            404, "datapoint_not_found", f"Datapoint {datapoint_id} not found."
+        )
+    if body.confirm_name.strip() != dp.name:
+        return api_error(
+            422,
+            "name_mismatch",
+            "Type the study's name exactly to confirm the deletion.",
+        )
+    name, project_id = dp.name, dp.project_id
+    counts = delete_datapoint(session, dp)
+    record(
+        session,
+        "datapoint",
+        datapoint_id,
+        "delete",
+        {"name": name, "project_id": project_id, **counts},
+        None,
+    )
+    session.commit()
+    return DeletedOut(
+        datapoint_id=datapoint_id, activities_deleted=counts["activities"]
+    )

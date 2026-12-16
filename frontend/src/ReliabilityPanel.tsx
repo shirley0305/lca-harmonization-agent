@@ -12,7 +12,7 @@ import {
   type Uncertainty,
 } from './api'
 import { QualityDrawer, ScoreCell } from './DataQualityPanel'
-import { DQR_NAMES, DQR_SHORT, formatNumber, signedPct } from './format'
+import { DQR_NAMES, DQR_SHORT, formatNumber, formatRange, signedPct } from './format'
 import { SensitivityDrawer } from './SensitivityPanel'
 import { C, FONT_DISPLAY, NUM } from './theme'
 import { ArrowLink, Bar, CalmNote, Mono } from './ui'
@@ -195,7 +195,7 @@ export default function ReliabilityPanel({
   if (!quality) return null
   if (!quality.summary) return <Typography.Paragraph type="secondary">{quality.note}</Typography.Paragraph>
   if (rows.length === 0) {
-    return <p style={{ color: C.muted, margin: 0 }}>Nothing is counted yet: accept factors on the Review page first.</p>
+    return <p style={{ color: C.muted, margin: 0 }}>Nothing is counted yet: accept factors on the Match & review page first.</p>
   }
 
   const dims = quality.dimensions
@@ -233,7 +233,7 @@ export default function ReliabilityPanel({
           value={
             u ? (
               <span data-testid="uncertainty-range">
-                {formatNumber(u.low * k)} – {formatNumber(u.high * k)} <span style={{ fontSize: 14, fontWeight: 400, color: C.soft }}>{scale.unit}</span>
+                {formatRange(u.low * k, u.high * k)} <span style={{ fontSize: 14, fontWeight: 400, color: C.soft }}>{scale.unit}</span>
               </span>
             ) : (
               '—'
@@ -283,7 +283,7 @@ export default function ReliabilityPanel({
           <span style={{ color: C.ink }}>
             {top.spread >= 0.5 ? (
               <>
-                <b>{top.flow.name}</b> causes most of the spread ({pct(top.spread)}): it is {pct(top.flow.share ?? 0)} of the
+                <b>{top.flow.name}</b> causes most of the range width ({pct(top.spread)}): it is {pct(top.flow.share ?? 0)} of the
                 result{reason ? ` and ${reason}` : ''}. Better data for this flow would narrow the range the most.
               </>
             ) : (
@@ -351,7 +351,12 @@ export default function ReliabilityPanel({
             ),
           },
           {
-            title: 'Share of the spread',
+            // 12/15 用户：“spread”看不懂 → 说清楚是 95% 范围的宽度，悬停解释
+            title: (
+              <Tooltip title="How much of the width of the 95% range comes from this flow's uncertainty. Better data for the top flows narrows the range the most.">
+                <span style={{ borderBottom: `1px dotted ${C.faint}`, cursor: 'help' }}>Share of the range width</span>
+              </Tooltip>
+            ),
             width: 190,
             render: (_, r) =>
               r.spread === null ? (

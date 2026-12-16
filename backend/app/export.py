@@ -14,6 +14,7 @@
 数值都来自 app/lcia.py 和 app/interpretation.py，这里不重新计算。
 """
 
+import math
 from datetime import UTC, datetime
 from io import BytesIO
 from typing import Any
@@ -52,6 +53,17 @@ MISSING_TEXT = {
     "unit_mismatch": "unit conversion missing",
     "no_value": "the factor has no value for this category",
 }
+
+
+def format_range(low: float, high: float) -> str:
+    """12/15：95% 范围写成 “0.93 to 1.40”（不用像减号的 –；两头同样的小数位，和页面一致）。"""
+    top = max(abs(low), abs(high))
+    if top == 0:
+        return "0 to 0"
+    if top < 1e-3 or top >= 1e7:
+        return f"{low:.4g} to {high:.4g}"
+    decimals = min(6, max(0, 2 - math.floor(math.log10(top))))
+    return f"{low:,.{decimals}f} to {high:,.{decimals}f}"
 
 
 def unreviewed_count(session: Session, dp: Datapoint) -> int:
@@ -636,7 +648,7 @@ def _summary_sheet(ws, data: dict[str, Any]) -> None:
     if un:
         pair(
             f"95% range ({SHORT.get(un['category'], un['category'])}, {un['unit']} per FU)",
-            f"{un['low_2_5']:.4g} – {un['high_97_5']:.4g} ({un['runs']:,} runs; {un['method']})",
+            f"{format_range(un['low_2_5'], un['high_97_5'])} ({un['runs']:,} runs; {un['method']})",
         )
 
     title("6. Limitations")

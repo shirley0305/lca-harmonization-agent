@@ -50,7 +50,7 @@ PAGES = {
     "overview": "the study overview",
     "goal_scope": "the Goal & Scope page",
     "inventory": "the Inventory page (imported activity data)",
-    "review": "the Review page (checking the suggested emission factors)",
+    "review": "the Match & review page (running the factor matching and checking the suggested emission factors)",
     "results": "the Results page",
 }
 
@@ -76,7 +76,7 @@ def load_results(session: Session, dp: Datapoint) -> tuple[LciaResult | None, st
             "the functional unit, reference amount or impact categories are not set (Goal & Scope page)"
         )
     if not any(c.coverage.with_value for c in result.categories):
-        return None, "no emission factor has been approved yet (Review page)"
+        return None, "no emission factor has been approved yet (Match & review page)"
     return result, ""
 
 

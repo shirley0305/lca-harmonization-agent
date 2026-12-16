@@ -140,4 +140,23 @@ describe('GoalScopePage', () => {
     fireEvent.click(await screen.findByRole('button', { name: /Save goal and scope/ }))
     expect(await screen.findByText('stages: stage names must be unique')).toBeInTheDocument()
   })
+
+  // 12/15：全公司的阶段（Organisation …）提示设分摊；填两个数自动算份额并保存
+  it('hints at an allocation for a company-wide stage and saves the two numbers', async () => {
+    const calls = backend({ ...SAVED, stages: ['Contract', 'Organisation (company-wide)'], allocations: [] })
+    render(<GoalScopePage datapointId={1} />)
+    await screen.findByRole('button', { name: /Save goal and scope/ })
+    expect(screen.getByText(/Looks like company-wide totals/)).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Set allocation' }))
+    type('Allocation amount for stage 2', '25')
+    type('Allocation total for stage 2', '1000')
+    expect(await screen.findByLabelText('Allocation share for stage 2')).toHaveTextContent('2.5% counted')
+    fireEvent.click(screen.getByRole('button', { name: /Save goal and scope/ }))
+
+    await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true))
+    expect(calls.find((c) => c.method === 'PUT')?.body).toMatchObject({
+      allocations: [{ stage: 'Organisation (company-wide)', amount: 25, total: 1000 }],
+    })
+  })
 })

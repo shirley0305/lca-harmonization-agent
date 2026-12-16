@@ -32,7 +32,7 @@ const TITLES: Record<Page, string> = {
   overview: 'Overview',
   goal: 'Goal & Scope',
   inventory: 'Inventory',
-  review: 'Review',
+  review: 'Match & review',
   results: 'Results',
   factors: 'Emission factors',
   studies: 'All studies',
@@ -406,7 +406,11 @@ function App() {
                 />
                 {/* 10/30：上下左右留白一致（原来顶部只有 8，说明文字贴着卡片上边） */}
                 <Card padding="20px 24px 12px">
-                  <DashboardPage onOpen={openFromDashboard} refreshKey={`${refreshKey}-${datapoint?.id ?? ''}`} />
+                  <DashboardPage
+                    onOpen={openFromDashboard}
+                    refreshKey={`${refreshKey}-${datapoint?.id ?? ''}`}
+                    onDeleted={changed}
+                  />
                 </Card>
               </>
             )}

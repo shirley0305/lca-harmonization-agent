@@ -105,12 +105,12 @@ describe('ResultsPage', () => {
     expect(screen.getByText('Not counted yet')).toBeInTheDocument()
     expect(screen.getByText(/converts one service into 2500/)).toBeInTheDocument()
     // 不确定性（FR-34）：总量下面的 95% 范围
-    expect(await screen.findByTestId('total-range')).toHaveTextContent('0.0031 – 0.0052')
+    expect(await screen.findByTestId('total-range')).toHaveTextContent('0.00310 to 0.00520')
     // Analysis 卡片三个标签
     expect(screen.getByText('Breakdown')).toBeInTheDocument()
     expect(screen.getByText('Raw data')).toBeInTheDocument()
-    // 没有 go（单独测这一页）时，Resolve in Review → Raw data 的 “Not counted”（原 Completeness）
-    fireEvent.click(screen.getByRole('button', { name: /Resolve in Review/ }))
+    // 没有 go（单独测这一页）时，Resolve in Match & review → Raw data 的 “Not counted”（原 Completeness）
+    fireEvent.click(screen.getByRole('button', { name: /Resolve in Match & review/ }))
     expect(await screen.findByText('Every flow has a GWP100 value.')).toBeInTheDocument()
     // Reliability 标签：数据质量 + 不确定性 + 换因子
     fireEvent.click(screen.getByText('Reliability'))
@@ -139,11 +139,11 @@ describe('ResultsPage', () => {
     expect(screen.getAllByText('Operations')).toHaveLength(1)
   })
 
-  it('goes to the review page from “Resolve in Review”', async () => {
+  it('goes to the review page from “Resolve in Match & review”', async () => {
     fakeBackend({ 'GET /api/v1/datapoints/3/results': RESULTS, ...INTERPRETATION })
     const go = vi.fn()
     render(<ResultsPage datapoint={DP} go={go} />)
-    fireEvent.click(await screen.findByRole('button', { name: /Resolve in Review/ }))
+    fireEvent.click(await screen.findByRole('button', { name: /Resolve in Match & review/ }))
     expect(go).toHaveBeenCalledWith('review')
   })
 
@@ -154,7 +154,7 @@ describe('ResultsPage', () => {
     fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Impact category' }))
     fireEvent.click(await screen.findByTitle('CED — total (MJ-eq)'))
     expect(screen.getByTestId('total-per-fu')).toHaveTextContent('0.098')
-    expect(await screen.findByTestId('total-range')).toHaveTextContent('0.081 – 0.12')
+    expect(await screen.findByTestId('total-range')).toHaveTextContent('0.081 to 0.120')
     expect(screen.getByText('MJ-eq / m2 secured for one man-day', { normalizer: plainHyphen })).toBeInTheDocument()
   })
 

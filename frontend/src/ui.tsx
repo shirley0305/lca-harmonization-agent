@@ -163,7 +163,16 @@ export function IconBox({ name, size = 44, tone = 'leaf' }: { name: IconName; si
 }
 
 // 浅灰底提示条，开头一个小琥珀图标（不用整条琥珀色，免得跳出来）
-export function CalmNote({ children, style }: { children: React.ReactNode; style?: React.CSSProperties }) {
+// 12/15：可选的 onClose = 右边一个 ×（看过、确认过的提示可以关掉）
+export function CalmNote({
+  children,
+  style,
+  onClose,
+}: {
+  children: React.ReactNode
+  style?: React.CSSProperties
+  onClose?: () => void
+}) {
   return (
     <div
       role="note"
@@ -181,7 +190,17 @@ export function CalmNote({ children, style }: { children: React.ReactNode; style
       <span style={{ color: C.amber, display: 'flex' }}>
         <Icon name="info" size={17} />
       </span>
-      <div style={{ minWidth: 0 }}>{children}</div>
+      <div style={{ minWidth: 0, flex: 1 }}>{children}</div>
+      {onClose && (
+        <Button
+          type="text"
+          size="small"
+          aria-label="Dismiss"
+          onClick={onClose}
+          icon={<Icon name="close" size={14} />}
+          style={{ color: C.muted }}
+        />
+      )}
     </div>
   )
 }
@@ -195,7 +214,7 @@ export function ContinueButton({ label, onClick, disabled }: { label: string; on
   )
 }
 
-// 文字链接 + 小箭头（“Edit →”、“Resolve in Review →”）
+// 文字链接 + 小箭头（“Edit →”、“Resolve in Match & review →”）
 export function ArrowLink({ children, onClick }: { children: React.ReactNode; onClick: () => void }) {
   return (
     <button

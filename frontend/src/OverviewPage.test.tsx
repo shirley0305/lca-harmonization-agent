@@ -100,18 +100,21 @@ describe('OverviewPage', () => {
     const go = vi.fn()
     render(<OverviewPage datapoint={DP} row={ROW} refreshKey={0} go={go} onViewActivity={() => {}} />)
     // 下一步：审核；两条是“常规”的（≥ 90%、没有别的问题）
-    expect(await screen.findByText('Continue with Review')).toBeInTheDocument()
+    // 标题里的 & 单独包了一层（Amp），按整段文字找
+    expect(
+      await screen.findByText((_, el) => el?.tagName === 'DIV' && el.textContent === 'Continue with Match & review'),
+    ).toBeInTheDocument()
     expect(
       await screen.findByText('3 suggested factors are waiting. 2 of them have high confidence and can be accepted together.'),
     ).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: /Open Review/ }))
+    fireEvent.click(screen.getByRole('button', { name: /Open Match & review/ }))
     expect(go).toHaveBeenCalledWith('review')
 
     const goal = screen.getByRole('region', { name: 'Goal & Scope' })
     // 大字是阶段数（功能单位在页面标题下面）
     expect(await within(goal).findByText('2 stages')).toBeInTheDocument()
     expect(within(goal).getByText('3 impact categories')).toBeInTheDocument()
-    const review = screen.getByRole('region', { name: 'Review' })
+    const review = screen.getByRole('region', { name: 'Match & review' })
     expect(within(review).getByText('1 / 4')).toBeInTheDocument()
     expect(within(review).getByText('In progress')).toBeInTheDocument()
     // 结果：kg 太大 → 改用 t
