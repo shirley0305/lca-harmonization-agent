@@ -161,10 +161,10 @@ describe('AskPanel chart', () => {
   })
 
   it('warns about numbers that could not be traced to the study data', async () => {
-    fakeBackend({ [URL]: stream({ ...ANSWER, unverified_numbers: [68100] }) })
+    fakeBackend({ [URL]: stream({ ...ANSWER, unverified_numbers: [41700] }) })
     render(<AskPanel datapoint={DP} page="inventory" />)
     fireEvent.click(screen.getByRole('button', { name: 'Which data problems are open?' }))
     await screen.findByText(ANSWER.answer)
-    expect(screen.getByRole('note')).toHaveTextContent('Could not trace this number to the study data: 68,100. Check before using.')
+    expect(screen.getByRole('note')).toHaveTextContent('Could not trace this number to the study data: 41,700. Check before using.')
   })
 })

@@ -105,7 +105,7 @@ describe('InterpretationPanel', () => {
     fireEvent.click(laptop)
     expect(onOpenFlow).toHaveBeenCalledWith(2, 'review')
     fireEvent.click(screen.getByText('Mystery flow'))
-    expect(onOpenFlow).toHaveBeenCalledWith(5, 'upload')
+    expect(onOpenFlow).toHaveBeenCalledWith(5, 'review') // 12/16：没匹配的也去 Match & review
     expect(screen.queryByText('Top contributors')).not.toBeInTheDocument()
   })
 })

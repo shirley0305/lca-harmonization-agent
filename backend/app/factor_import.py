@@ -5,7 +5,7 @@
   impact_categories.csv  其他影响指标的清单（CED、ReCiPe midpoint）
   factor_impacts.csv     ecoinvent 因子在其他指标下的值（长表）
   literature_reference_products.csv  （可选）文献因子的 reference_product：factor_id, reference_product。
-                         ecoinvent 每条都有 reference_product，文献因子的名称却常是论文标题（如 "ICE Car EF + Upstream"），
+                         ecoinvent 每条都有 reference_product，文献因子的名称却常是论文标题（如 "LCA study of a delivery van"），
                          补上它代表什么产品，检索才找得到（见 app/agent/retrieve.py）。只补 factors.csv 里空着的
 
 来源开关（--sources 或环境变量 FACTOR_SOURCES）：

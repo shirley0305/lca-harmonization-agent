@@ -4,7 +4,7 @@
 - 候选池：ecoinvent 同名的多个地区版本只留一个代表（SG > RoW > GLO），SEFR 和文献因子全留
 - BM25：经典的关键词相关度。一个词在这条因子名里出现、在所有因子名里又少见 → 得分高
   （类比统计里的 TF-IDF 加权）
-- 本地因子的检索文本 = 名称 + reference_product：文献因子的名称常是论文标题（如 "ICE Car EF + Upstream"），
+- 本地因子的检索文本 = 名称 + reference_product：文献因子的名称常是论文标题（如 "LCA study of a delivery van"），
   靠 reference_product 补上它代表什么产品（导入时从 literature_reference_products.csv 读）
 - 原活动名（加少量同义词）取 8 + 12 条；每个 LLM 检索关键词再各补 4 + 8 条；合并去重，最多 40 个。
   10/19 评估：LLM 关键词比原活动名更常带来专家的答案，所以给它们留出名额（以前原活动名先占 35 个，关键词只剩 5 个）

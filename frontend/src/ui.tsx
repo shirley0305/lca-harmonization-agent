@@ -232,12 +232,16 @@ export function ArrowLink({ children, onClick }: { children: React.ReactNode; on
         fontFamily: 'inherit',
         fontSize: 'inherit',
         fontWeight: 'inherit',
-        whiteSpace: 'nowrap',
+        // 12/16 修：Review 改名 Match & review 后链接变长，窗口不全屏时不换行就超出卡片 → 允许换行，箭头不单独掉到下一行
+        maxWidth: '100%',
+        textAlign: 'left',
         cursor: 'pointer',
       }}
     >
-      {children}
-      <Icon name="arrow" size={14} />
+      <span style={{ minWidth: 0 }}>{children}</span>
+      <span style={{ flex: 'none', display: 'flex' }}>
+        <Icon name="arrow" size={14} />
+      </span>
     </button>
   )
 }
@@ -306,7 +310,7 @@ export function StepCard({
             <IconBox name={icon} />
           </span>
           <div style={{ flex: 1, minWidth: 0 }}>
-            <div style={{ fontWeight: 600, ...ellipsis }}>{title}</div>
+            <div title={title} style={{ fontWeight: 600, ...ellipsis }}>{title}</div>
             <div title={typeof status === 'string' ? status : undefined} style={{ color: C.muted, fontSize: 13.5, ...ellipsis }}>
               {status}
             </div>

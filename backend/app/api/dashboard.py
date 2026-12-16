@@ -59,6 +59,9 @@ class DashboardRow(BaseModel):
     # ② 清单
     files: int
     activities: int
+    classified: int = (
+        0  # 有类别的活动（12/16：匹配挪到第 ③ 步后，Inventory 这一步做完 = 全部分好类）
+    )
     # ③ 因子（审核页的口径）
     matched: int  # 有映射（Agent 给过建议或研究员选过）
     reviewed: int  # approved + rejected
@@ -80,6 +83,13 @@ def dashboard(session: SessionDep):
     activities = dict(
         session.execute(
             select(Activity.datapoint_id, func.count()).group_by(Activity.datapoint_id)
+        ).all()
+    )
+    classified = dict(
+        session.execute(
+            select(Activity.datapoint_id, func.count())
+            .where(Activity.category.is_not(None))
+            .group_by(Activity.datapoint_id)
         ).all()
     )
     statuses: dict[int, dict[str, int]] = {}
@@ -122,6 +132,7 @@ def dashboard(session: SessionDep):
                 functional_unit=dp.functional_unit,
                 files=files.get(dp.id, 0),
                 activities=n_activities,
+                classified=classified.get(dp.id, 0),
                 matched=reviewed + to_review,
                 reviewed=reviewed,
                 to_review=to_review,

@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Alert, Dropdown, Form, Modal } from 'antd'
+import { Alert, Dropdown, Form, Modal, Typography } from 'antd'
 import { ApiError, changePassword, ROLE_LABELS } from './api'
 import { PasswordFields, type PasswordValues } from './AuthPages'
 import Icon, { type IconName } from './Icon'
@@ -89,17 +89,14 @@ export default function AccountMenu({ onManageUsers }: { onManageUsers: () => vo
             }}
           >
             {/* 姓名和角色已经在侧栏那一行上，这里只写邮箱 */}
-            <div
-              style={{
-                padding: '8px 10px 10px',
-                fontSize: 12.5,
-                color: C.muted,
-                overflow: 'hidden',
-                textOverflow: 'ellipsis',
-                whiteSpace: 'nowrap',
-              }}
-            >
-              {user.email}
+            {/* 12/16：太长被截断时悬停看全文（只在截断时出现，放右边不压住菜单） */}
+            <div style={{ padding: '8px 10px 10px', minWidth: 0 }}>
+              <Typography.Text
+                ellipsis={{ tooltip: { title: user.email, placement: 'right' } }}
+                style={{ display: 'block', fontSize: 12.5, color: C.muted }}
+              >
+                {user.email}
+              </Typography.Text>
             </div>
             <div style={{ height: 1, background: C.lineSoft, margin: '0 4px 4px' }} />
             {user.role === 'admin' && (
@@ -138,19 +135,13 @@ export default function AccountMenu({ onManageUsers }: { onManageUsers: () => vo
         >
           <Avatar name={user.name} size={32} />
           <span style={{ flex: 1, minWidth: 0, lineHeight: 1.3 }}>
-            <span
-              style={{
-                display: 'block',
-                fontSize: 14,
-                fontWeight: 600,
-                color: C.ink,
-                overflow: 'hidden',
-                textOverflow: 'ellipsis',
-                whiteSpace: 'nowrap',
-              }}
+            {/* 12/16：名字被截断时悬停看全名；菜单打开时不出提示，免得压在菜单上 */}
+            <Typography.Text
+              ellipsis={{ tooltip: { title: user.name, placement: 'right', ...(open ? { open: false } : {}) } }}
+              style={{ display: 'block', fontSize: 14, fontWeight: 600, color: C.ink }}
             >
               {user.name}
-            </span>
+            </Typography.Text>
             <span style={{ display: 'block', fontSize: 12, color: C.muted }}>{ROLE_LABELS[user.role]}</span>
           </span>
           {/* 向上的小箭头：菜单往上弹出 */}

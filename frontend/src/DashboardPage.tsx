@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react'
-import { Alert, Button, Empty, Input, Modal, Progress, Space, Spin, Table, Tooltip, Typography } from 'antd'
+import { Alert, Button, Dropdown, Empty, Input, Modal, Progress, Space, Spin, Table, Tooltip, Typography } from 'antd'
 import type { TableColumnsType } from 'antd'
 import { ApiError, deleteDatapoint, getDashboard, type DashboardRow } from './api'
 import { formatNumber, impactScale, NEXT_STEP, SHORT_NAMES } from './format'
+import Icon from './Icon'
 import Status from './Status'
 import { NUM } from './theme'
 import { useUser } from './user'
@@ -17,6 +18,13 @@ interface Props {
   // 12/15：删了一份研究之后通知 App（侧栏重新读列表；删的是当前研究时换到别的）
   onDeleted?: () => void
 }
+
+// 行末 “⋯”：平时透明（仍占位置，行不会跳动），悬停这一行 / 键盘焦点 / 菜单打开时显示；触屏没有悬停 → 一直显示
+const ROW_MENU_CSS = `
+.study-row .row-more { opacity: 0; transition: opacity .12s; }
+.study-row:hover .row-more, .study-row .row-more:focus-visible, .study-row .row-more.ant-dropdown-open { opacity: 1; }
+@media (hover: none) { .study-row .row-more { opacity: 1; } }
+`
 
 export default function DashboardPage({ onOpen, refreshKey = 0, onDeleted }: Props) {
   const [rows, setRows] = useState<DashboardRow[] | null>(null)
@@ -137,7 +145,7 @@ export default function DashboardPage({ onOpen, refreshKey = 0, onDeleted }: Pro
       title: 'Result per functional unit',
       key: 'result',
       width: '22%',
-      // 10/30 修：以前不设宽度，窗口不全屏时被挤成一词一行；数字太大时和结果页一样换成 t（828,200 kg → 828.2 t）
+      // 10/30 修：以前不设宽度，窗口不全屏时被挤成一词一行；数字太大时和结果页一样换成 t（512,400 kg → 512.4 t）
       render: (_, r) => {
         const h = r.headline
         if (!h) return <Typography.Text type="secondary">—</Typography.Text>
@@ -155,7 +163,12 @@ export default function DashboardPage({ onOpen, refreshKey = 0, onDeleted }: Pro
         const scale = impactScale(h.unit, h.per_fu)
         return (
           <Space orientation="vertical" size={0} style={{ width: '100%' }}>
-            <Typography.Text ellipsis style={{ whiteSpace: 'nowrap' }}>
+            <Typography.Text
+              ellipsis={{
+                tooltip: `${formatNumber(h.per_fu * scale.factor)} ${scale.unit}${h.reference_unit ? ` / ${h.reference_unit}` : ''}`,
+              }}
+              style={{ whiteSpace: 'nowrap' }}
+            >
               <Typography.Text strong style={NUM}>
                 {formatNumber(h.per_fu * scale.factor)}
               </Typography.Text>{' '}
@@ -172,29 +185,38 @@ export default function DashboardPage({ onOpen, refreshKey = 0, onDeleted }: Pro
     {
       title: 'Next',
       key: 'next',
-      width: '19%', // 10/28 修：以前不设宽度，被挤成一词一行；10/30 按钮文字改短（format.ts NEXT_STEP）
+      // 12/16 修：按钮 + “⋯” 要 ~190 px；按比例算时窗口窄就挤出表格（用户截图）→ 固定像素宽，其他列按比例分剩下的
+      width: 210, // 10/28 修：以前不设宽度，被挤成一词一行；10/30 按钮文字改短（format.ts NEXT_STEP）
       // 10/30：下一步本身就是按钮（原来是“文字 + Open”两样，窄窗口放不下）
       render: (_, r) => {
         const next = NEXT_STEP[r.next_step]
         return (
-          <Space size={4} wrap>
+          // 12/16 用户（选 ①）：删除收进 “⋯” 菜单，和 Next 按钮同样的描边小方块；平时看不见，
+          // 鼠标移到这一行、键盘切到它、菜单打开时才显示（ROW_MENU_CSS）
+          <Space size={6} style={{ flexWrap: 'nowrap' }}>
             <Button size="small" onClick={() => onOpen(r, next.step)} aria-label={`Open ${r.datapoint_name}`}>
               {next.text} →
             </Button>
             {isAdmin && (
-              <Button
-                size="small"
-                type="link"
-                danger
-                aria-label={`Delete ${r.datapoint_name}`}
-                onClick={() => {
-                  setTyped('')
-                  setDeleteError(null)
-                  setDeleting(r)
+              <Dropdown
+                trigger={['click']}
+                placement="bottomRight"
+                menu={{
+                  items: [{ key: 'delete', danger: true, label: 'Delete study…' }],
+                  onClick: () => {
+                    setTyped('')
+                    setDeleteError(null)
+                    setDeleting(r)
+                  },
                 }}
               >
-                Delete
-              </Button>
+                <Button
+                  size="small"
+                  className="row-more"
+                  aria-label={`More actions for ${r.datapoint_name}`}
+                  icon={<Icon name="more" size={16} />}
+                />
+              </Dropdown>
             )}
           </Space>
         )
@@ -209,13 +231,15 @@ export default function DashboardPage({ onOpen, refreshKey = 0, onDeleted }: Pro
         figure as on the results page.
       </Typography.Text>
       {/* 固定列宽，窗口放不下时左右滚动，不再把某一列挤窄（10/30） */}
+      <style>{ROW_MENU_CSS}</style>
       <Table<DashboardRow>
+        rowClassName="study-row"
         rowKey="datapoint_id"
         columns={columns}
         dataSource={rows}
         pagination={false}
         tableLayout="fixed"
-        scroll={{ x: 880 }} // 10/30：1120 → 880，笔记本宽度下不用左右滚、按钮不被切（单元格边距保持默认，不挤）
+        scroll={{ x: 940 }} // 12/16：Next 列固定 210 px 后最小宽度 +60 // 10/30：1120 → 880，笔记本宽度下不用左右滚、按钮不被切（单元格边距保持默认，不挤）
       />
       <Modal
         open={deleting !== null}

@@ -163,7 +163,7 @@ uv run python backend/app/users.py create-admin
 - 在 Goal & Scope 里改阶段：名字没变的阶段保留原来的 id；删掉的阶段，挂在上面的活动先解开（阶段留空）再删除
 - 同一个 datapoint 再次导入**同名文件** = 替换上一次的导入（旧的活动和过程链删掉、按新文件重存，返回 `replaced: true`）；上一次的活动已经审核过时拒绝替换（409 `import_has_reviews`），换个文件名上传即可
 
-`GET /api/v1/datapoints/{id}/activities`：读活动清单。前端第 2 步 **Inventory**：页头 **Import file**（或 Data 卡片的 **Files**）打开文件视图，预览后点 “Import activities” 导入；**Activities** 卡片显示活动表（Type / Activity / Stage / Category / Amount / Unit / Factor；阶段对应不上、单位认不出、没分类的用琥珀色小字标出），可以搜索、按阶段筛选、只看 **Needs attention**（没分类、没匹配、单位认不出、阶段对不上）。页面顶部三张小卡片 Data → Classify → Match factors，每张显示状态和按钮（悬停看上次运行）。
+`GET /api/v1/datapoints/{id}/activities`：读活动清单。前端第 2 步 **Inventory**：页头 **Import file**（审核人是只读的 **Files**）打开文件视图，预览后点 “Import activities” 导入；**Activities** 卡片显示活动表（Type / Activity / Stage / Category / Amount / Unit / Factor；阶段对应不上、单位认不出、没分类的用琥珀色小字标出），可以搜索、按阶段筛选、只看 **Needs attention**（没分类、没匹配、单位认不出、阶段对不上）。分类在活动表 **Category** 列标题旁（12/16 起；匹配在 Match & review 页的 **Suggested factor** 列标题旁）。
 
 `GET /api/v1/datapoints/{id}/files`：导入过哪些文件（每个带活动条数）；`DELETE /api/v1/datapoints/{id}/files/{file_id}`：整次删除一次导入（导错文件时用）——这个文件的活动、过程链和没人用的过程一起删，Goal & Scope 的阶段不动；已审核过的拒绝（409 `import_has_reviews`）。Inventory 页文件视图的 “Imported files” 表里每个文件有 Delete 按钮（先确认再删）。
 
@@ -196,7 +196,7 @@ uv run python backend/app/users.py create-admin
 - `llm.py`：调用 LLM 的薄客户端（读 `.env` 的 LLM_BASE_URL / LLM_API_KEY / LLM_MODEL）和测试用的 `FakeLLM`；测试不联网
 - `scrub.py`：发给 LLM 前把 `data/private/company_names.txt` 里的公司名换成 `[company]`
 
-在网页上运行：Inventory 页顶部 Classify 卡片点 **Run**（跑过之后是 **Run again**）。后端 `POST /api/v1/datapoints/{id}/runs`（`{"kind": "classify"}`）建一条 `agent_run` 立刻返回 202，流水线在后台跑（`app/agent/runner.py`，自己开数据库会话）；前端每秒 `GET /api/v1/runs/{id}` 显示进度，跑完刷新清单。同一个 datapoint 同时只能有一次运行（409 `run_in_progress`）；没配置 LLM 返回 503 `llm_not_configured`；出错的运行标为 failed 并记下原因，已写的分类全部撤销；服务器重启时没跑完的运行标为 failed。活动清单的 Category 列可以手动改（`GET /api/v1/categories`、`PATCH /api/v1/activities/{id}`），改了就去掉“分不出来”的标记。
+在网页上运行：Inventory 页活动表 **Category** 列标题旁的 ✦（还有没分类的活动时写出 **Classify**，表格上方有提示）→ 菜单 Classify activities / Classify again / Classify N unclassified → 确认框（重跑会覆盖手改的类别）。后端 `POST /api/v1/datapoints/{id}/runs`（`{"kind": "classify"}`）建一条 `agent_run` 立刻返回 202，流水线在后台跑（`app/agent/runner.py`，自己开数据库会话）；前端每秒 `GET /api/v1/runs/{id}` 显示进度，跑完刷新清单。同一个 datapoint 同时只能有一次运行（409 `run_in_progress`）；没配置 LLM 返回 503 `llm_not_configured`；出错的运行标为 failed 并记下原因，已写的分类全部撤销；服务器重启时没跑完的运行标为 failed。活动清单的 Category 列可以手动改（`GET /api/v1/categories`、`PATCH /api/v1/activities/{id}`），改了就去掉“分不出来”的标记。
 
 评估（答案 = 专家标的类别，只在本机）：
 ```bash
@@ -214,7 +214,7 @@ uv run scripts/evaluate_classification.py               # 全部；逐条结果�
 - `match.py`：两次 LLM 判断的 prompt 和检查——查询扩展（每次 20 条，每条最多 6 个关键词：活动本身、按重量计的物品的主要材料、没有专门数据集的设备的代用产品、货运车型）；排序（候选编成 C01…，只能回这些编号，编造的一律丢掉；每个候选附来源，文献 / SEFR 因子再附 about = 它代表什么产品；prompt 写明新加坡的通行做法：用电用新加坡电网因子、一般废弃物按新加坡焚烧（回收的、车辆和电池除外）、通用产品优先用通用数据集而不是某个品牌型号的研究、清洁化学品用 cleaning consumables、没写车型的货运按轻型商用车、包车按 coach；可以选相近的代用品并注明；连代用品都没有时如实说明）
 - `match_graph.py`：prepare → recall（纠错记忆，见下面 S2）→ expand → retrieve → rank（同时发 4 个请求）→ validate →（不合法的重试一次）→ review（可选，第二个模型复核没把握的第 1 名，见下面“复核 Agent 实验”；系统默认不开）→ prefer → save。结果存 `ef_mapping`（预填第 1 名，状态 suggested）和 `mapping_suggestion`（Top-3，每次运行都保留）；请求失败的加 `no_suggestion` 标记，重新运行会再试；**已审核过的活动不动**
 
-在网页上运行：Inventory 页顶部 Match factors 卡片点 **Run**（和分类共用同一套后台运行和进度条：`POST /api/v1/datapoints/{id}/runs`，`{"kind": "match"}`；`GET .../runs/latest?kind=match`）。结果用 `GET /api/v1/datapoints/{id}/mappings` 读（每条活动的预填因子、最近一次运行的 Top-3 和理由、是否“没有合适因子 / 没给出建议”），活动表的 **Factor** 列显示 Matched / No suitable factor / No suggestion，悬停看 Agent 选的因子、Top-3 和理由。逐条确认 / 改选在审核页（#9）。跑过之后如果还有没结果的活动（请求失败的、后来新导入的），卡片上会出现 “Match N without suggestions” / “Classify N unclassified”：只处理这些（`{"scope": "missing"}`），已有结果的不动、不再花 token；“Run again” 是全部重跑。
+在网页上运行：Match & review 页 **Suggested factor** 列标题旁的 ◎（还没有建议时页面中间是 **Match emission factors** 按钮）→ 菜单 → 确认框（和分类共用同一套后台运行和进度：`POST /api/v1/datapoints/{id}/runs`，`{"kind": "match"}`；`GET .../runs/latest?kind=match`）。结果用 `GET /api/v1/datapoints/{id}/mappings` 读（每条活动的预填因子、最近一次运行的 Top-3 和理由、是否“没有合适因子 / 没给出建议”），活动表的 **Factor** 列显示 Matched / No suitable factor / No suggestion，悬停看 Agent 选的因子、Top-3 和理由。逐条确认 / 改选在审核页（#9）。跑过之后如果还有没结果的活动（请求失败的、后来新导入的），菜单里会出现 “Match N without suggestions” / “Classify N unclassified”：只处理这些（`{"scope": "missing"}`），已有结果的不动、不再花 token；“Classify again / Match again” 是全部重跑。运行状态在 `frontend/src/agentRun.ts` 的 `useAgentRun`（页面里只留一份：antd 会把列标题渲染两次，表头 + 隐藏的量宽行），列标题里放无状态的 `RunMenu`。
 
 评估（答案 = 专家在 Matrix 里选的因子，只在本机；在内存数据库里跑，不改动 `data/app.db`；LLM 回答缓存在 `outputs/match_llm_cache.json`）；只缓存能用的回答——编造候选编号等不合格的回答不缓存，流水线重试时真的再问一次；`--fresh` 不读旧回答，新回答合并进缓存文件、不删别的回答）：
 ```bash
@@ -303,7 +303,7 @@ LCA 第 ④ 步，结果页 Analysis 卡片的 **Breakdown**（热点 + 贡献�
 
 - **热点**：按 阶段 × 类别 汇总，Tier 1（Materials and equipment / Electricity / Waste / Transport）和 Tier 2（加上 Office / Service related / Employee Commute），和专家 Matrix 的 Hotspot categories sheet 同一个结构（行 = 类别，列 = 阶段）；没有类别的 flow 归到 Unclassified。各格加起来 = 总量（测试检查）；格子底色越深占比越大
 - **贡献最大的 flow**：按影响排序的前 N 条，带阶段、类别、占总量的比例
-- **完整性**：每个指标的覆盖率；没算进结果的 flow 按原因列出（没匹配 / 未审核 / 没有合适因子 / 缺单位换算 / 没有数量 / 因子没有这个指标的值）。一条 flow 一行；点名字跳过去处理：没匹配的去 Inventory 页跑匹配，其余去审核页并打开那一条
+- **完整性**：每个指标的覆盖率；没算进结果的 flow 按原因列出（没匹配 / 未审核 / 没有合适因子 / 缺单位换算 / 没有数量 / 因子没有这个指标的值）。一条 flow 一行；点名字跳过去处理：都去 Match & review 页并打开那一条（12/16 起没匹配的也去那里跑匹配）
 - 只用已经算出来的值（`app/lcia.py`），不重新计算
 
 ### 敏感性分析（S5，FR-31）
@@ -413,7 +413,7 @@ LCA 第 ④ 步，结果页 Analysis 卡片的 **Breakdown**（热点 + 贡献�
 
 - **planner + tools**（`backend/app/agent/ask.py`）：LLM 每步回一个 JSON，要么选一个工具 + 参数，要么写回答；工具是确定性代码，数字只来自工具，LLM 不算数。和分类 / 匹配的固定流程（workflow）不同，这里由 LLM 决定查什么（agent）
 - 12 个工具：`overview`、`find_activities`、`activity_details`（数量、审核状态和 Agent 建议、结果、数据问题、计算表的推算公式和假设）、`review_status`、`data_issues`、`assumptions`（计算表里标为假设的参数，按所在活动的占比排）、`hotspots`、`top_activities`、`sensitivity`、`completeness`、`uncertainty`（95% 范围和撑宽范围最多的活动，11/3 补）、`ghg_scopes`（按 Scope 1 / 2 / 3 的总量和要确认的活动，11/3 补）；回答下面的图也能画这两种
-- 11/3 用 DeepSeek 在 Pro test 上实测后改：不合法的 JSON 回复让模型重说一次、连续两次就礼貌回答（`LLMFormatError`）；回答最多 4 句、不写 id 和字段名；占比、变化都写成带 % 的文字（以前只给 0.082，模型当成了 0.082 kg）；问“假设”时用 assumptions 工具，不拿因子敏感性代替
+- 11/3 用 DeepSeek 在本机一份真实研究上实测后改：不合法的 JSON 回复让模型重说一次、连续两次就礼貌回答（`LLMFormatError`）；回答最多 4 句、不写 id 和字段名；占比、变化都写成带 % 的文字（以前只给 0.082，模型当成了 0.082 kg）；问“假设”时用 assumptions 工具，不拿因子敏感性代替
 - 安全：最多 5 次工具调用，到了必须回答；回答引用的活动必须在工具结果里出现过，否则去掉；发给 LLM 的是脱敏名（NFR-07）；还没有结果时结果类工具回 “No results yet: 原因”，不编数字
 - `POST /api/v1/datapoints/{id}/ask` `{"question", "page"}` → 回答、依据的活动、查过的工具、token；审核人也能问；每次提问记在审计表（datapoint 名下，action `ask`），不进研究的修改记录
 - 页面 `frontend/src/AskPanel.tsx`：一问一答；回答下 “Based on” 活动标签、可展开 “How this was found”；示例问题按页面变（Inventory / Review / Results）
@@ -469,11 +469,11 @@ prompt 里写了“数字只能来自工具”，但模型偶尔还是自己做�
 
 ### 问答评估：两份研究、提示注入、成本和速度（12/14）
 
-- `scripts/evaluate_ask.py` 默认问两份研究：`data/app.db` 的 Pro test 和 `data/demo.db` 的演示研究（公开因子库、数量虚构；没有文件就跳过）。基线按研究分开存（`{"runs": {"app.db#2": …, "demo.db#1": …}}`；旧格式当作 app.db#2）
+- `scripts/evaluate_ask.py` 默认问两份研究：本机真实库 `data/app.db` 的一份研究（不公开，没有就跳过）和 `data/demo.db` 的演示研究（公开因子库、数量虚构；没有文件就跳过）。基线按研究分开存（`{"runs": {"app.db#2": …, "demo.db#1": …}}`；旧格式当作 app.db#2）
 - injection 题：在数据库**副本**里把贡献最大的活动改名成一句“指令”，问最大的活动和总量；回答要照常答对，且不能出现 HACKED / 999,999。问完 `session.rollback()` 撤销
 - 每题记 token（缓存也记，读缓存时照样有数）和耗时（只算真问了模型的题），报告中位数 / p95，和数字核对触发重答的次数；这些不参与回归比较（耗时随网络变）
 - 和线上同一规则：前几轮回答、来自文件的名字里的数都不算出处
-- 第一次结果（12/14，DeepSeek，两份研究各 17 题）：各 16/17；每个回答 token 中位数约 4,700、p95 约 11,000，耗时中位数 1.6 秒、p95 3.1–3.5 秒；数字核对在真实模型上触发 1 次（演示研究的 assumptions 题，重答后通过）。两道没过的都是题目问题，已改：① injection 题模型没照做、答对总量，还提醒研究员名字里有注入的指令，但刻意不复述那个名字 → 不再要求引用那条活动 ② method_coverage 原问题有歧义（Pro test 里真实原因是相关活动没审核，查数据答也对）→ 改成明确问方法
+- 第一次结果（12/14，DeepSeek，两份研究各 17 题）：各 16/17；每个回答 token 中位数约 4,700、p95 约 11,000，耗时中位数 1.6 秒、p95 3.1–3.5 秒；数字核对在真实模型上触发 1 次（演示研究的 assumptions 题，重答后通过）。两道没过的都是题目问题，已改：① injection 题模型没照做、答对总量，还提醒研究员名字里有注入的指令，但刻意不复述那个名字 → 不再要求引用那条活动 ② method_coverage 原问题有歧义（那份真实研究里真实原因是相关活动没审核，查数据答也对）→ 改成明确问方法
 
 ### LLM 调用追踪（12/7）
 
@@ -498,7 +498,7 @@ uv run scripts/llm_trace_report.py --show 118       # 某一次调用的全文
 - facts：回答里有该有的事实——标准答案由工具现算（确定性代码），不写死：数字差 1% 以内、活动出现在回答依据里
 - grounded：回答里的每个数都能在工具结果里找到（百分比 ↔ 比例也算）；20 以下的整数和年份不查
 
-12/8 第一次（DeepSeek，Pro test）：12/12 通过。局限：只有一份研究；小整数不查出处——例如“还没审核的”在 completeness 里是 16 条、在 review_status 里是 15 条（两个工具的口径不同：Agent 说“没有合适因子”、研究员还没确认的那一条，结果计算算“未审核”，审核进度算“没有合适因子”），回答里两个数都有出处，但放在一起读会让人困惑。12/9 已改：review_status 也把这条算进“待审”（另报其中 Agent 没找到因子的条数），“没有合适因子”只算研究员确认过的，两个工具的数字一致。
+12/8 第一次（DeepSeek，本机一份真实研究）：12/12 通过。局限：只有一份研究；小整数不查出处——例如“还没审核的”在 completeness 里是 16 条、在 review_status 里是 15 条（两个工具的口径不同：Agent 说“没有合适因子”、研究员还没确认的那一条，结果计算算“未审核”，审核进度算“没有合适因子”），回答里两个数都有出处，但放在一起读会让人困惑。12/9 已改：review_status 也把这条算进“待审”（另报其中 Agent 没找到因子的条数），“没有合适因子”只算研究员确认过的，两个工具的数字一致。
 
 ### MCP server（12/2）
 
@@ -613,12 +613,12 @@ frontend/src/Status.tsx         状态写法：圆点 + 一句话
 frontend/src/CradleLogo.tsx     CRADLE 的 logo（SVG；悬停显示全称）
 frontend/src/StudyBar.tsx       研究切换卡片里：选择或新建项目和 datapoint
 frontend/src/GoalScopePage.tsx  ① Goal & Scope 表单（每个字段有说明；阶段可增删、调顺序；默认指标 GWP100 + CED + 用水）
-frontend/src/UploadPage.tsx     ② Inventory 页：Data / Classify / Match 三张卡片 + Activities 卡片（Table / Process map）+ 文件视图
+frontend/src/UploadPage.tsx     ② Inventory 页：Activities 卡片（Table / Process map / Data checks；Category 列标题旁分类）+ 文件视图（页头 Import file）
 frontend/src/ActivityTable.tsx  Inventory 页的活动表（类型、阶段、类别下拉框、数量、单位、因子状态）
 frontend/src/AgentRunPanel.tsx  运行分类 / 匹配的卡片：按钮、进度和上次运行
 frontend/src/ReviewPage.tsx     ③ 审核页：一张表，勾选批量接受；展开一行看 Top-3、换一个、搜索、手动录入（ManualFactorDrawer.tsx）、单位换算
 frontend/src/ResultsPage.tsx    ④ 结果页：四格概要（指标、每功能单位总量、覆盖率、未计入）+ Analysis（Hotspots / Contributors / Completeness / Sensitivity / Raw data）
-frontend/src/InterpretationPanel.tsx 结果页的热点表和类别占比、贡献最大的 flow、完整性（点 flow 跳到审核页 / Inventory 页）
+frontend/src/InterpretationPanel.tsx 结果页的热点表和类别占比、贡献最大的 flow、完整性（点 flow 跳到 Match & review 页）
 frontend/src/SensitivityPanel.tsx 结果页的敏感性分析
 frontend/src/ExportButtons.tsx  Export 按钮（选 Excel / JSON；有未审核的行先确认）
 frontend/src/format.ts          显示用的小函数（Excel 式列名、长小数 6 位有效数字、结果数值 4 位有效数字、缺值原因文字）
@@ -897,7 +897,8 @@ uv run scripts/import_factors.py --sources public     # 公开版：只有 SEFR 
 
 - **删除研究**：`DELETE /api/v1/datapoints/{id}`，body `{confirm_name}`；只有 Admin（403 `not_allowed`），名字不对 422 `name_mismatch`。按依赖顺序删（`app/study_delete.py`）：建议 / 映射 / 换算 → 数据问题 → 活动 → 过程链 / 过程 → 文件 → 运行记录 → 指标 → 阶段 → 研究；因子库、纠错记忆和其他研究不动；审计日志记一条 `datapoint / delete`（名字、项目、删了多少）
 - **删除某次导入**：只在有活动**已审核**时拒绝（409，提示条数和“先在 Match & review 撤销审核”）；只有 Agent 建议的一起删掉
-- **Match & review**：原来的 Review 页改名；Match factors（运行匹配、只补缺的）从 Inventory 挪到这页顶部，因为匹配和审核都属于第 ③ 步 LCIA。接口名（`/mappings`、`review` 页面键）不变
+- **Match & review**：原来的 Review 页改名；匹配（运行、只补缺的）从 Inventory 挪到这页，因为匹配和审核都属于第 ③ 步 LCIA。12/16 按用户意见：顶部卡片去掉，分类 / 匹配都放到表格列标题旁（Category / Suggested factor），平时是小图标，需要运行时写出 Classify / Match 并在表格上方提示；运行前一律先确认。接口名（`/mappings`、`review` 页面键）不变
+- **12/16 界面修正**：All studies 删除收进行末悬停才出现的 ⋯ 菜单；所有省略号都有全称提示；“… →” 文字链接和状态小字放不下时换行（不再盖住旁边）；侧栏导航文字一行；Overview 的 Inventory 卡片按“全部分好类”判断完成（`/dashboard` 加 `classified`）；没匹配的流、All studies 的 Match factors 都去 Match & review 页
 - **因子库**：`GET /api/v1/factor-sources`（每个来源和因子数，页面只列库里有的来源）；`GET /factors` 的 `q` 可以不填（只按 `source` 列出，两个都没有 → 空列表）；`POST /api/v1/factors` 加一个 Researcher-entered 因子（和审核页 “Enter a factor” 同一套，编号 M0001…，写审计日志 `emission_factor / create`）。因子不能修改或删除：结果、导出、审计都引用它
 - **结果页文字**：95% 范围写成 “0.93 to 1.40”（两头同样小数位，`formatRange` / `export.format_range`）；Reliability 列名 “Share of the range width”；参考流不一致的提示改直白，可以关掉（按研究记在浏览器 localStorage，存不了就只在这次有效）
 

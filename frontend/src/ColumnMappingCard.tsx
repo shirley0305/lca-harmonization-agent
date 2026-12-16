@@ -64,7 +64,12 @@ export default function ColumnMappingCard({
       title: 'First value',
       key: 'sample',
       ellipsis: true,
-      render: (_, c) => <Typography.Text type="secondary">{sample[c.index] ?? ''}</Typography.Text>,
+      // 12/16：返回的是元素，antd 不会自动加悬停全文 → 自己加
+      render: (_, c) => (
+        <Typography.Text type="secondary" title={String(sample[c.index] ?? '')}>
+          {sample[c.index] ?? ''}
+        </Typography.Text>
+      ),
     },
     {
       title: 'Meaning',

@@ -182,7 +182,7 @@ def main():
         if v is not None
     ).lower()
     wb.close()
-    # 按整词查（“iss” 不能误报 “tissue”）
+    # 按整词查，避免短名字误报到更长的单词里（比如 “cat” 和 “category”）
     leaked = [n for n in names if re.search(rf"\b{re.escape(n.lower())}\b", text)]
     assert not leaked, f"company names left in the demo file: {leaked}"
     print(

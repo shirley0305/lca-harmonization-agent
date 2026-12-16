@@ -336,9 +336,10 @@ describe('ReviewPage', () => {
     })
     render(<ReviewPage datapoint={DP} />)
     expect(await screen.findByText(/No suggested factors yet/)).toBeInTheDocument()
-    // 12/15：匹配就在这页做
-    expect(screen.getByText('Match factors')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Match emission factors' })).toBeEnabled()
+    // 12/16：还没有建议时，空白处就是匹配按钮；点了先确认，取消不运行
+    fireEvent.click(screen.getByRole('button', { name: /Match emission factors/ }))
+    expect(await screen.findByRole('dialog')).toHaveTextContent('Match factors for')
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
   })
 
   it('asks for activities first when the study has none', async () => {
@@ -348,6 +349,6 @@ describe('ReviewPage', () => {
     })
     render(<ReviewPage datapoint={DP} />)
     expect(await screen.findByText(/No activities yet/)).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Match emission factors' })).toBeDisabled()
+    expect(screen.queryByRole('button', { name: /Match emission factors/ })).not.toBeInTheDocument()
   })
 })

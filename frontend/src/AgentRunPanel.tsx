@@ -1,16 +1,7 @@
-import { useEffect, useRef, useState } from 'react'
-import { Alert, Button, Progress, Space, Tooltip, Typography } from 'antd'
-import {
-  ApiError,
-  getLatestRun,
-  getRun,
-  isActive,
-  startRun,
-  type AgentRun,
-  type RunKind,
-  type RunScope,
-} from './api'
-import type { IconName } from './Icon'
+import { Alert, Button, Dropdown, Progress, Space, Tooltip, Typography } from 'antd'
+import type { RunKind, RunScope } from './api'
+import { MISSING, TEXT, useAgentRun, type AgentRunState } from './agentRun'
+import Icon, { type IconName } from './Icon'
 import { C } from './theme'
 import { EditorOnly, StepCard } from './ui'
 
@@ -18,31 +9,6 @@ import { EditorOnly, StepCard } from './ui'
 // 这里每隔 pollMs 问一次进度，跑完通知上层重新读活动清单。
 // 刷新页面时，如果上一次还在跑，接着显示进度。
 
-// 两种运行各自的文字
-// missing(n)：“只补缺的”按钮上的文字
-const MISSING: Record<RunKind, (n: number) => string> = {
-  classify: (n) => `Classify ${n} unclassified`,
-  match: (n) => `Match ${n} without suggestions`,
-}
-
-const TEXT: Record<RunKind, Record<string, string>> = {
-  classify: {
-    start: 'Classify activities',
-    again: 'Classify again',
-    hint: 'The agent assigns each activity a hotspot category; you can change any of them in the table.',
-    progress: 'Classifying…',
-    done: 'Classified with',
-    failed: 'The classification failed.',
-  },
-  match: {
-    start: 'Match emission factors',
-    again: 'Match again',
-    hint: 'The agent suggests up to three emission factors per activity, with its reasons. Reviewed activities are kept.',
-    progress: 'Matching…',
-    done: 'Matched with',
-    failed: 'The factor matching failed.',
-  },
-}
 
 interface Props {
   kind: RunKind
@@ -55,6 +21,62 @@ interface Props {
   card?: { title: string; icon: IconName; status: string }
 }
 
+// 12/16 用户（方案 C）：活动表 Category 列标题上的 Classify 按钮 + 菜单 + 短状态。无状态：状态来自 useAgentRun，
+// 选了菜单项交给上层 onPick（上层先弹确认框再 start）
+export function RunMenu({
+  kind,
+  state,
+  missing,
+  disabled,
+  status,
+  onPick,
+}: {
+  kind: RunKind
+  state: AgentRunState
+  missing: number
+  disabled?: boolean
+  status: string
+  onPick: (scope: RunScope) => void
+}) {
+  const text = TEXT[kind]
+  const { run, running, error } = state
+  const items = [
+    ...(run && missing > 0 ? [{ key: 'missing', label: MISSING[kind](missing) }] : []),
+    { key: 'all', label: run ? text.again : text.start },
+  ]
+  const failed = run?.status === 'failed' ? text.failed : error
+  // 还没分过、或有没分类的活动：图标用琥珀色，提醒这里要点
+  const needed = !running && (run === null || missing > 0)
+  return (
+    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontWeight: 400 }}>
+      <EditorOnly>
+        <Dropdown
+          trigger={['click']}
+          disabled={disabled || running}
+          menu={{ items, onClick: ({ key }) => onPick(key === 'missing' ? 'missing' : 'all') }}
+        >
+          <Tooltip title={failed ?? (running ? undefined : text.start)}> {/* 12/16 用户：提示只说是什么，不写长说明 */}
+            {/* 12/16 用户：平时只要没有框的小 ✦ 图标；还没分类（或有没分类的）时才写出 “Classify”，告诉用户这里能点 */}
+            <Button
+              size="small"
+              type={needed ? 'link' : 'text'}
+              aria-label={text.start}
+              loading={running}
+              icon={<Icon name={kind === 'match' ? 'target' : 'sparkle'} size={needed ? 14 : 15} />}
+              style={{ color: failed ? C.red : needed ? C.amber : C.leaf, ...(needed ? { paddingInline: 4, fontWeight: 500 } : {}) }}
+            >
+              {needed ? (kind === 'match' ? 'Match' : 'Classify') : null}
+            </Button>
+          </Tooltip>
+        </Dropdown>
+      </EditorOnly>
+      <span aria-label={running ? `${text.start} progress` : undefined} style={{ color: missing > 0 && !running ? C.amber : C.muted, fontSize: 12.5 }}>
+        {running && run ? (run.total > 0 ? `${run.processed} / ${run.total}` : '…') : status}
+      </span>
+    </span>
+  )
+}
+
 export default function AgentRunPanel({
   kind,
   datapointId,
@@ -65,59 +87,8 @@ export default function AgentRunPanel({
   card,
 }: Props) {
   const text = TEXT[kind]
-  const [run, setRun] = useState<AgentRun | null>(null)
-  const [error, setError] = useState<string | null>(null)
-  // 用 ref 记住最新的 onFinished：轮询的定时器不必因为它变了就重建
-  const onFinishedRef = useRef(onFinished)
-  useEffect(() => {
-    onFinishedRef.current = onFinished
-  }, [onFinished])
-  // 已经通知过的运行：两次轮询可能同时看到“结束”，每次运行只通知上层一次
-  const notifiedRef = useRef<number | null>(null)
+  const { run, error, running, start, percent, lastRun } = useAgentRun(kind, datapointId, onFinished, pollMs)
 
-  // 打开页面：看看有没有上一次的运行（换 datapoint 时上层用 key 让这个组件重新挂载，状态自然清空）
-  useEffect(() => {
-    let active = true
-    getLatestRun(datapointId, kind)
-      .then((r) => active && setRun(r))
-      .catch(() => {}) // 读不到历史运行不影响使用
-    return () => {
-      active = false
-    }
-  }, [datapointId, kind])
-
-  // 运行中：定时问进度；结束后停下并通知上层
-  const runId = run?.id
-  const running = isActive(run)
-  useEffect(() => {
-    if (!running || runId === undefined) return
-    const timer = setInterval(async () => {
-      try {
-        const r = await getRun(runId)
-        setRun(r)
-        if (!isActive(r) && notifiedRef.current !== r.id) {
-          notifiedRef.current = r.id
-          onFinishedRef.current()
-        }
-      } catch (e) {
-        setError(e instanceof ApiError ? e.message : 'Lost contact with the backend.')
-      }
-    }, pollMs)
-    return () => clearInterval(timer) // 组件卸载或运行结束时停止轮询
-  }, [running, runId, pollMs])
-
-  async function start(scope: RunScope = 'all') {
-    setError(null)
-    try {
-      setRun(await startRun(datapointId, kind, scope))
-    } catch (e) {
-      setError(e instanceof ApiError ? e.message : 'Could not start the agent.')
-    }
-  }
-
-  const percent = run && run.total > 0 ? Math.round((100 * run.processed) / run.total) : 0
-  const lastRun =
-    run?.status === 'succeeded' ? `${text.done} ${run.model} (${run.tokens} tokens).` + (run.error ? ` Some requests failed: ${run.error}` : '') : null
   if (card) {
     return (
       <StepCard

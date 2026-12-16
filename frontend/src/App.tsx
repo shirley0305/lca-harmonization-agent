@@ -87,7 +87,7 @@ function NavItem({
       style={{
         display: 'flex',
         alignItems: 'center',
-        gap: 12,
+        gap: 10, // 12/16：12 → 10，侧栏最窄（240 px）时 “Match & review” 加待审数也放得下一行
         width: '100%',
         textAlign: 'left',
         border: 0,
@@ -103,14 +103,17 @@ function NavItem({
       }}
     >
       <Icon name={icon} size={19} />
-      <span style={{ flex: 1, minWidth: 0 }}>{title}</span>
+      {/* 12/16 用户：Match & review 要一行；侧栏太窄放不下时省略，悬停看全名 */}
+      <span title={title} style={{ flex: 1, minWidth: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+        {title}
+      </span>
       {count ? (
         <span
           aria-label={`${count} to review`}
           style={{
             minWidth: 24,
             height: 22,
-            padding: '0 7px',
+            padding: '0 6px',
             borderRadius: 11,
             background: C.lineSoft,
             color: C.soft,

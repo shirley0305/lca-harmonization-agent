@@ -28,7 +28,7 @@ function ScopeTotals({ rows, total, k, unit }: { rows: HotspotRow[]; total: numb
     <div role="group" aria-label="Totals by GHG scope" style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', margin: '14px 0 18px' }}>
       {sums.map((v, i) => (
         <div key={i} style={{ padding: '2px 22px', paddingLeft: i === 0 ? 0 : 22, borderLeft: i === 0 ? 0 : `1px solid ${C.lineSoft}`, minWidth: 0 }}>
-          <div style={{ fontSize: 13, color: C.muted, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{names[i]}</div>
+          <div title={names[i]} style={{ fontSize: 13, color: C.muted, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{names[i]}</div>
           <div style={{ fontSize: 22, fontWeight: 600, margin: '2px 0' }}>{total ? pct(v / total) : '—'}</div>
           <div style={{ fontSize: 12.5, color: C.muted }}>
             {formatImpact(v * k)} {unit}
@@ -50,7 +50,8 @@ const REASONS: MissingReason[] = [
   'no_value',
 ]
 export type FixStep = 'upload' | 'review'
-const fixStep = (r: MissingReason): FixStep => (r === 'not_matched' ? 'upload' : 'review')
+// 12/16 修：匹配也在 Match & review 页做了，没匹配的也去那里
+const fixStep = (_r: MissingReason): FixStep => 'review'
 
 // 阶段简写：“Organization Level (Overhead)” → “Organization”、“Contract Level” → “Contract”（完整名字在悬停提示里）
 const stageShort = (stage: string) => stage.split(/\s+Level\b/)[0] || stage
@@ -334,7 +335,7 @@ export default function InterpretationPanel({
                   key={f.activity_id}
                   style={{ display: 'flex', alignItems: 'baseline', gap: 16, padding: '5px 0', borderBottom: `1px solid ${C.lineSoft}`, breakInside: 'avoid' }}
                 >
-                  <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  <span title={f.name} style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                     {link(f, fixStep(r), true)}
                   </span>
                   {f.stage && (

@@ -24,18 +24,21 @@ export default function Status({
     <span
       style={{
         display: 'inline-flex',
-        alignItems: 'center',
+        // 12/16 修：以前不换行，审核页 “Low confidence · Unit differs” 盖住了右边的 Other options →
+        // 放不下就换行；圆点对齐第一行
+        alignItems: 'flex-start',
+        maxWidth: '100%',
         gap: 6,
         fontSize: size,
         fontWeight: weight,
         color,
         lineHeight: 1.4,
-        whiteSpace: 'nowrap',
       }}
     >
       <span
         aria-hidden
         style={{
+          marginTop: Math.round((size * 1.4 - 7) / 2),
           width: 7,
           height: 7,
           borderRadius: '50%',

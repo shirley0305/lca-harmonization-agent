@@ -5,6 +5,7 @@ import {
   Empty,
   Input,
   message,
+  Modal,
   Popconfirm,
   Segmented,
   Select,
@@ -42,7 +43,8 @@ import {
   type PreviewRow,
 } from './api'
 import ActivityTable from './ActivityTable'
-import AgentRunPanel from './AgentRunPanel'
+import { RunMenu } from './AgentRunPanel'
+import { runConfirmText, useAgentRun } from './agentRun'
 import ColumnMappingCard from './ColumnMappingCard'
 import DataChecksPanel from './DataChecksPanel'
 import DerivationDrawer from './DerivationDrawer'
@@ -51,13 +53,13 @@ import { columnLetter, formatCell, shareText } from './format'
 import Icon from './Icon'
 import type { Go } from './pages'
 import { C } from './theme'
-import { ArrowLink, CalmNote, Card, ContinueButton, EditorOnly, NoStudy, PageHeader, StepCard } from './ui'
+import { ArrowLink, CalmNote, Card, ContinueButton, NoStudy, PageHeader } from './ui'
 import { REVIEWER_CANNOT, useCanEdit } from './user'
 
 // 第 2 步 Inventory（Detailed Design 第 4 节 Page 1；10/23 照“舒适版”效果图）：
-// 顶部两张小卡片 Data → Classify（状态 + 按钮；12/15 起 Match factors 在 Match & review 页）；下面一张 Activities 卡片：
+// 分类在活动表 Category 列标题上（12/16 方案 C；Match factors 在 Match & review 页）；页头下面一张 Activities 卡片：
 // Table / Process map / Data checks（FR-16，自动发现的数据问题）切换、搜索和筛选、活动表。Files（#6 原样预览 → #7 导入、导入过的文件）
-// 从 Data 卡片的 Files 按钮或页头的 Import file 进入。
+// 从页头的 Import file（审核人是 Files）进入。
 
 function buildColumns(nCols: number): TableColumnsType<PreviewRow> {
   const rowNumber = {
@@ -128,7 +130,7 @@ function ImportSummary({ result, onClose }: { result: ImportResult; onClose?: ()
               {ref.conversion_factor !== null && ` (1 unit = ${formatCell(ref.conversion_factor)} ${ref.unit})`}
             </div>
           )}
-          {/* 12/15：以前摘要里不写分摊（A&G 导入时用户看不出读到了），现在写明份额 */}
+          {/* 12/15：以前摘要里不写分摊（导入专业服务文件时用户看不出读到了），现在写明份额 */}
           {result.allocation && (
             <div>
               Allocation: {result.allocation.stage} counts {shareText(result.allocation.amount, result.allocation.total)} (
@@ -219,10 +221,6 @@ function needsAttention(a: Activity, m: Mapping | undefined, issues?: Map<number
 }
 
 // 顶部的一张小卡片（Data）：图标 + 名字 + 状态，右边一个按钮
-function DataCard({ status, onFiles }: { status: string; onFiles: () => void }) {
-  return <StepCard icon="upload" title="Data" status={status} actions={<Button onClick={onFiles}>Files</Button>} />
-}
-
 export default function UploadPage({ datapoint, onImported, go }: Props) {
   // 页面上会变的东西都放在 state 里：选中的文件、预览结果、是否在加载、错误信息
   const canEdit = useCanEdit() // 审核人不能导入（10/31 登录）
@@ -278,6 +276,13 @@ export default function UploadPage({ datapoint, onImported, go }: Props) {
 
   // 页面顶部的轻提示（几秒后自己消失），用来告诉研究员改动已经保存
   const [toast, toastHolder] = message.useMessage()
+  // 12/16（方案 C）：分类的运行状态只在这里保留一份，列标题里放无状态的 RunMenu；选了菜单项先确认再运行
+  const classifyRun = useAgentRun('classify', datapoint?.id ?? null, () => {
+    if (!datapoint) return
+    reload(datapoint.id)
+    onImported?.()
+  })
+  const [modal, modalHolder] = Modal.useModal()
 
   // 研究员手动改类别：先改界面，保存成功给提示；失败给错误提示并重新读一次，回到真实状态
   async function changeCategory(a: Activity, category: string | null) {
@@ -528,16 +533,18 @@ export default function UploadPage({ datapoint, onImported, go }: Props) {
   const header = (
     <PageHeader
       title="Inventory"
-      subtitle="The activity data of this study, classified and matched to emission factors."
+      subtitle="The activity data of this study, classified by hotspot category."
       actions={
         <>
-          {datapoint && (
-            <EditorOnly>
+          {/* 12/16 用户：Import file 打开的就是文件列表，下面不用再放 Files 按钮；审核人不能导入，给他一个只看文件的 Files */}
+          {datapoint &&
+            (canEdit ? (
               <Button icon={<Icon name="upload" size={17} />} onClick={() => setTab('files')}>
                 Import file
               </Button>
-            </EditorOnly>
-          )}
+            ) : (
+              <Button onClick={() => setTab('files')}>Files</Button>
+            ))}
           <ContinueButton label="Continue to Match & review" onClick={() => go?.('review')} disabled={!datapoint} />
         </>
       }
@@ -576,6 +583,14 @@ export default function UploadPage({ datapoint, onImported, go }: Props) {
               </span>
               <ArrowLink onClick={() => setTab('checks')}>Review data checks</ArrowLink>
             </Space>
+          </CalmNote>
+        )}
+        {/* 12/16 用户：要告诉用户分类按钮在哪——还有没分类的活动时提示一句（审核人不能运行，不提示） */}
+        {canEdit && unclassified > 0 && (
+          <CalmNote>
+            {unclassified === n
+              ? `The activities have no hotspot category yet. Press Classify next to the Category heading in the table to let the agent assign them.`
+              : `${unclassified} ${unclassified === 1 ? 'activity has' : 'activities have'} no hotspot category yet. Press Classify next to the Category heading in the table, or choose a category in the row.`}
           </CalmNote>
         )}
         <Space wrap>
@@ -627,6 +642,20 @@ export default function UploadPage({ datapoint, onImported, go }: Props) {
           onCategoryChange={changeCategory}
           ghgScopes={ghgScopes.length > 0 ? ghgScopes : undefined}
           onGhgScopeChange={changeGhgScope}
+          categoryAction={
+            // 12/16 用户（方案 C）：分类放在 Category 列标题上（页头下面不再单独放）
+            <RunMenu
+              kind="classify"
+              state={classifyRun}
+              missing={unclassified}
+              disabled={n === 0}
+              status={`${n - unclassified}/${n}`}
+              onPick={(scope) => {
+                const t = runConfirmText('classify', scope, classifyRun.run !== null, n, unclassified)
+                void modal.confirm({ ...t, cancelText: 'Cancel', onOk: () => classifyRun.start(scope) })
+              }}
+            />
+          }
         />
       </Space>
     )
@@ -634,27 +663,11 @@ export default function UploadPage({ datapoint, onImported, go }: Props) {
   return (
     <div>
       {toastHolder}
+      {modalHolder}
       {derivationOf && (
         <DerivationDrawer key={derivationOf.id} activity={derivationOf} onClose={() => setDerivationOf(null)} onChanged={finished} />
       )}
       {header}
-      {/* Data → Classify（12/15：Match factors 挪到 Match & review 页，第 ③ 步） */}
-      {/* 三张步骤卡片：宽时一行 3 张，窄时自动换行（每张至少 240 px，标题不再被截断；11/18） */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: 18, marginBottom: 18 }}>
-        <DataCard
-          status={n ? `${files.length} file${files.length === 1 ? '' : 's'} · ${n} activities` : 'No data yet'}
-          onFiles={() => setTab('files')}
-        />
-        <AgentRunPanel
-          key={`classify-${datapoint.id}`}
-          kind="classify"
-          datapointId={datapoint.id}
-          disabled={n === 0}
-          missing={unclassified}
-          onFinished={finished}
-          card={{ title: 'Classify', icon: 'sparkle', status: n ? `${n - unclassified} of ${n} classified` : 'Waiting for data' }}
-        />
-      </div>
 
       {tab === 'files' ? (
         <Card

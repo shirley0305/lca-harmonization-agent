@@ -56,17 +56,22 @@ test('a study goes through all four steps in the browser', async ({ page }) => {
   await page.getByRole('button', { name: /Import file/ }).click()
   await page.locator('input[type=file]').setInputFiles(DEMO)
   await page.getByRole('button', { name: /Import activities/ }).click()
-  await expect(page.getByText('0 of 73 classified')).toBeVisible()
+  await expect(page.getByText('0/73').first()).toBeVisible()
   // 导入后直接看活动表：预览和导入按钮收起，不会重复导入
   await expect(page.getByRole('heading', { name: 'Activities' })).toBeVisible()
   await expect(page.getByRole('button', { name: /Import activities/ })).toHaveCount(0)
-  await page.getByRole('button', { name: 'Classify activities' }).click()
-  await expect(page.getByText('73 of 73 classified')).toBeVisible()
+  // 12/16：分类在 Category 列标题上的小菜单里
+  await page.locator('thead').getByRole('button', { name: 'Classify activities' }).click()
+  await page.getByRole('menuitem', { name: 'Classify activities' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Classify', exact: true }).click() // 确认框
+  await expect(page.getByText('73/73').first()).toBeVisible()
 
   // ---- ③ Match & review：匹配因子，勾选所有 ≥ 90% 的，一次接受 ----
   await page.getByRole('button', { name: 'Continue to Match & review' }).click()
-  await page.getByRole('button', { name: 'Match emission factors' }).click()
-  await expect(page.getByText(/^[1-9]\d* of 73 matched$/)).toBeVisible()
+  // 12/16：还没有建议时空白处有匹配按钮；先确认再运行；匹配完列标题旁显示 N/73
+  await page.getByRole('button', { name: /Match emission factors/ }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Match', exact: true }).click()
+  await expect(page.getByText(/^[1-9]\d*\/73$/).first()).toBeVisible()
   await page.getByRole('button', { name: /Select all ≥ 90%/ }).click()
   await page.getByRole('button', { name: /Accept suggested factor/ }).click()
   await expect(page.getByText(/Accepted \d+ suggestions?/)).toBeVisible()

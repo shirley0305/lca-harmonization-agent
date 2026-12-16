@@ -162,7 +162,7 @@ describe('UploadPage import (#7)', () => {
     expect(await screen.findByText(/Imported 2 activities and 1 stage links/)).toBeInTheDocument()
     expect(screen.getByText(/1 unit = 500 m2\*man-day/)).toBeInTheDocument()
     expect(screen.getByText(/not in the goal and scope: Demobilisation/)).toBeInTheDocument()
-    expect(await screen.findByText('1 file · 2 activities')).toBeInTheDocument()
+    expect((await screen.findAllByText(/^\d\/2$/)).length).toBeGreaterThan(0) // Category 列标题上的分类状态
     // 导入后直接看活动清单，摘要在上方；预览和导入按钮收起，不会重复导入
     expect(await screen.findByText('Waste (laptop)')).toBeInTheDocument()
     expect(screen.queryByText('Electricity')).not.toBeInTheDocument()
@@ -326,14 +326,30 @@ describe('UploadPage import (#7)', () => {
     )
   })
 
+  // 12/16：分类按钮在 Category 列标题旁，有文字；选了以后先确认，取消就不运行；有没分类的活动时有一句提示
+  it('asks before classifying and points to the Classify button', async () => {
+    const calls = fakeBackend({
+      'GET /api/v1/datapoints/3/files': FILES,
+      'GET /api/v1/datapoints/3/activities': ACTIVITIES,
+      'POST /api/v1/datapoints/3/runs': { status: 202, body: { id: 9, kind: 'classify', status: 'queued', processed: 0, total: 2, model: null, tokens: 0, error: null } },
+    })
+    render(<UploadPage datapoint={DP} />)
+    expect(await screen.findByText(/next to the Category heading/)).toBeInTheDocument()
+    fireEvent.click(screen.getAllByRole('button', { name: 'Classify activities' })[0])
+    fireEvent.click(await screen.findByText('Classify activities'))
+    expect(await screen.findByRole('dialog')).toHaveTextContent('Classify 2 activities?')
+    expect(screen.getAllByRole('dialog')).toHaveLength(1) // 只有一个确认框
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(calls.some((c) => c.method === 'POST')).toBe(false)
+  })
+
   it('shows activities imported earlier when the page opens', async () => {
     fakeBackend({ 'GET /api/v1/datapoints/3/files': FILES, 'GET /api/v1/datapoints/3/activities': ACTIVITIES })
     render(<UploadPage datapoint={DP} />)
-    // 有活动时默认打开活动表，顶部三张卡片显示三步的状态
+    // 有活动时默认打开活动表，页头下面显示分类状态
     expect(await screen.findByText('Laptop')).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'Activities' })).toBeInTheDocument()
-    expect(screen.getByText('1 file · 2 activities')).toBeInTheDocument()
-    expect(screen.getByText('1 of 2 classified')).toBeInTheDocument()
+    expect(screen.getAllByText('1/2').length).toBeGreaterThan(0)
     expect(screen.getByText('1.2')).toBeInTheDocument() // Amount 列（标准化后）
     expect(screen.getByText('Output')).toBeInTheDocument() // Type 列
   })
@@ -460,7 +476,7 @@ describe('UploadPage import (#7)', () => {
     })
     const onImported = vi.fn()
     render(<UploadPage datapoint={DP} onImported={onImported} />)
-    fireEvent.click(await screen.findByRole('button', { name: 'Files' }))
+    fireEvent.click(await screen.findByRole('button', { name: /Import file/ }))
     expect(await screen.findByText('Imported files (1)')).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: 'Delete matrix.xlsx' }))
@@ -471,7 +487,7 @@ describe('UploadPage import (#7)', () => {
 
     expect(await screen.findByText('Deleted the import of matrix.xlsx (2 activities).')).toBeInTheDocument()
     await waitFor(() => expect(screen.queryByText('Imported files (1)')).not.toBeInTheDocument())
-    expect(screen.getByText('No data yet')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Files (0)' })).toBeInTheDocument()
     expect(onImported).toHaveBeenCalledOnce()
   })
 
@@ -485,11 +501,11 @@ describe('UploadPage import (#7)', () => {
       }),
     })
     render(<UploadPage datapoint={DP} />)
-    fireEvent.click(await screen.findByRole('button', { name: 'Files' }))
+    fireEvent.click(await screen.findByRole('button', { name: /Import file/ }))
     fireEvent.click(await screen.findByRole('button', { name: 'Delete matrix.xlsx' }))
     fireEvent.click(await screen.findByRole('button', { name: 'Yes, delete' }))
     expect(await screen.findByText(/already have factor decisions/)).toBeInTheDocument()
-    expect(screen.getByText('1 file · 2 activities')).toBeInTheDocument() // 什么都没删
+    expect(screen.getByText('Imported files (1)')).toBeInTheDocument() // 什么都没删
   })
 
   it('shows each category and saves a change made by hand', async () => {
@@ -638,10 +654,10 @@ describe('UploadPage import (#7)', () => {
   it('asks for a file when the datapoint has no activities yet', async () => {
     fakeBackend({ 'GET /api/v1/datapoints/3/files': [], 'GET /api/v1/datapoints/3/activities': [] })
     render(<UploadPage datapoint={DP} />)
-    // 没有活动：默认打开 Files，分类按钮不能点（匹配在 Match & review 页）
-    expect(await screen.findByText('No data yet')).toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: 'Files (0)' })).toBeInTheDocument()
+    // 没有活动：默认打开 Files
+    expect(await screen.findByRole('heading', { name: 'Files (0)' })).toBeInTheDocument()
     expect(screen.getByText(/Drop an activity file here/)).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Classify activities' })).toBeDisabled()
+    // 没有活动就没有活动表，也就没有分类菜单（12/16 方案 C）
+    expect(screen.queryByRole('button', { name: 'Classify activities…' })).not.toBeInTheDocument()
   })
 })

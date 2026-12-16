@@ -81,7 +81,7 @@ flowchart LR
 
 **Match & review（匹配与审核）页：** Agent 建议的因子、置信度和理由；研究员可以批量接受、改选其他建议、搜索因子库或手动录入因子。
 
-![审核页](docs/images/review.png)
+![匹配与审核页](docs/images/review.png)
 
 **结果页：** 按生命周期阶段 × 类别的影响（颜色越深越是热点），以及贡献最大的活动。
 

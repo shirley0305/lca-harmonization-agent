@@ -192,6 +192,7 @@ export default function OverviewPage({ datapoint, row, refreshKey, go, onViewAct
   const stageCount = gs?.stages.length ?? 0
   const catCount = gs?.impact_categories.length ?? 0
   const notMatched = row.activities - row.matched
+  const unclassified = row.activities - (row.classified ?? row.activities)
 
   const contributors = interp && interp.category === headCode ? interp.top_contributors.slice(0, 4) : []
   const contribScale = interp ? impactScale(interp.unit, interp.total) : scale
@@ -230,13 +231,14 @@ export default function OverviewPage({ datapoint, row, refreshKey, go, onViewAct
         <StepCard
           icon="inventory"
           title="Inventory"
-          tone={row.activities === 0 ? 'idle' : notMatched === 0 ? 'done' : 'attention'}
-          status={row.activities === 0 ? 'Not started' : notMatched === 0 ? 'Done' : 'In progress'}
+          // 12/16 修：Inventory 这一步做完 = 全部分好类（匹配已挪到 Match & review）
+          tone={row.activities === 0 ? 'idle' : unclassified === 0 ? 'done' : 'attention'}
+          status={row.activities === 0 ? 'Not started' : unclassified === 0 ? 'Done' : 'In progress'}
           value={String(row.activities)}
           text={
             row.activities === 0
               ? 'no activities yet'
-              : `activities from ${row.files} ${row.files === 1 ? 'file' : 'files'}` + (notMatched ? ` · ${notMatched} not matched` : '')
+              : `activities from ${row.files} ${row.files === 1 ? 'file' : 'files'}` + (unclassified ? ` · ${unclassified} not classified` : '')
           }
           link={row.activities === 0 ? 'Import data' : 'Open inventory'}
           onOpen={() => go('inventory')}
@@ -247,7 +249,7 @@ export default function OverviewPage({ datapoint, row, refreshKey, go, onViewAct
           tone={row.matched === 0 ? 'idle' : row.to_review === 0 ? 'done' : 'attention'}
           status={row.matched === 0 ? 'Not started' : row.to_review === 0 ? 'Done' : 'In progress'}
           value={`${row.reviewed} / ${row.activities}`}
-          text={`factors reviewed` + (row.to_review ? ` · ${row.to_review} waiting` : '')}
+          text={`factors reviewed` + (row.to_review ? ` · ${row.to_review} waiting` : '') + (notMatched ? ` · ${notMatched} not matched` : '')}
           progress={row.activities ? row.reviewed / row.activities : 0}
           link={row.to_review ? 'Continue reviewing' : 'Open review'}
           onOpen={() => go('review')}

@@ -106,7 +106,8 @@ describe('Deleting a study (12/15)', () => {
         <DashboardPage onOpen={() => {}} onDeleted={onDeleted} />
       </UserContext.Provider>,
     )
-    fireEvent.click(await screen.findByRole('button', { name: 'Delete Contract A' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'More actions for Contract A' }))
+    fireEvent.click(await screen.findByText('Delete study…'))
     const ok = await screen.findByRole('button', { name: 'Delete study' })
     expect(ok).toBeDisabled() // 名字没输对不能删
     fireEvent.change(screen.getByLabelText('Study name'), { target: { value: 'Contract A' } })
@@ -121,7 +122,7 @@ describe('Deleting a study (12/15)', () => {
     fakeBackend({ 'GET /api/v1/dashboard': ROWS })
     render(<DashboardPage onOpen={() => {}} />)
     await screen.findByRole('button', { name: 'Open Contract A' })
-    expect(screen.queryByRole('button', { name: 'Delete Contract A' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'More actions for Contract A' })).not.toBeInTheDocument()
   })
 })
 
