@@ -74,7 +74,7 @@ function Summary({ label, value, detail }: { label: string; value: React.ReactNo
       <div style={{ fontFamily: FONT_DISPLAY, fontSize: 22, fontWeight: 600, margin: '2px 0 3px', whiteSpace: 'nowrap', ...NUM }}>
         {value}
       </div>
-      <div style={{ fontSize: 12.5, color: C.muted, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{detail}</div>
+      <div title={typeof detail === 'string' ? detail : undefined} style={{ fontSize: 12.5, color: C.muted, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{detail}</div>
     </div>
   )
 }
@@ -308,12 +308,22 @@ export default function ReliabilityPanel({
             title: 'Flow',
             render: (_, r) => (
               <div style={{ minWidth: 0 }}>
-                <Tooltip title="Change the data quality scores" mouseEnterDelay={0.3}>
+                {/* 12/16：名字被截断时提示里也有全名 */}
+                <Tooltip
+                  title={
+                    <>
+                      {r.flow.name}
+                      <br />
+                      Click to change the data quality scores
+                    </>
+                  }
+                  mouseEnterDelay={0.3}
+                >
                   <Typography.Link onClick={() => setEditing(r.flow.activity_id)} ellipsis>
                     {r.flow.name}
                   </Typography.Link>
                 </Tooltip>
-                <Typography.Text type="secondary" ellipsis style={{ display: 'block', fontSize: 12.5 }}>
+                <Typography.Text type="secondary" ellipsis={{ tooltip: r.flow.stage }} style={{ display: 'block', fontSize: 12.5 }}>
                   {r.flow.stage}
                 </Typography.Text>
               </div>

@@ -38,6 +38,8 @@ def test_figures_equal_those_on_the_datapoints_own_pages(client, engine):
     # ③ 审核页：待审 / 已审核的条数
     mappings = client.get(f"/api/v1/datapoints/{dp}/mappings").json()
     to_review = sum(m["status"] == "suggested" for m in mappings)
+    # 12/16：Overview 的 Inventory 卡片用它
+    assert 0 <= row["classified"] <= row["activities"]
     assert (row["to_review"], row["reviewed"], row["matched"]) == (
         to_review,
         len(mappings) - to_review,

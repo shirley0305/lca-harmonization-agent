@@ -33,7 +33,7 @@ const GUIDES: Record<Page, Section> = {
       'Reference flow amount: how many functional units the imported data covers. Results per functional unit are the total divided by it.',
       'System boundary: the life cycle stages, in order. If you import a Matrix next, its stages are used.',
       'Impact categories: GWP100 is the usual one; SEFR and literature factors only give GWP100.',
-      'Allocation: when a stage holds company-wide yearly totals (overhead, organisation level), enter this study’s share, e.g. contract man-days of company man-days per year. The page shows the share counted, e.g. “= 0.072% counted”, and only that share goes into the results. Stage names that look company-wide get a reminder.',
+      'Allocation: when a stage holds company-wide yearly totals (overhead, organisation level), enter this study’s share, e.g. contract man-days of company man-days per year. The page shows the share counted, e.g. “= 0.083% counted”, and only that share goes into the results. Stage names that look company-wide get a reminder.',
     ],
     note: 'You can come back and change any of it later. A professional-services Matrix fills in the allocation from its Further Analysis table when you import it.',
   },
@@ -41,20 +41,20 @@ const GUIDES: Record<Page, Section> = {
     title: 'Inventory',
     what: 'Step 2 turns the activity files into one inventory: every flow with its quantity, stage and category.',
     how: [
-      'Import a file (Matrix, activity list, calculation sheet or a Word LCA report). Unknown layouts ask you to confirm the columns.',
-      'Classify: the agent gives each activity a hotspot category; you can change any of them in the table.',
+      'Import file (top right) opens the files: add a Matrix, activity list, calculation sheet or Word LCA report, and see or delete earlier imports. Unknown layouts ask you to confirm the columns.',
+      'Classify (next to the Category heading in the table): the agent gives each activity a hotspot category; you confirm before it runs, and can change any category in the table.',
       'Under each category is its GHG scope (Scope 1 direct, Scope 2 purchased electricity, Scope 3 value chain), set by rules from the category and name. “check” marks transport where the data does not say whose vehicle it is; click the scope to change it.',
       'Table or Process map: the same activities as a list, or as a diagram of processes and the flows between them.',
       'Problems found in the file (a sign the wrong way round, a missing unit, a duplicate) show under the activity and in Data checks; fix them, or mark one as OK with a note.',
       'ƒx next to a quantity shows how a calculation sheet worked it out; change a parameter with a reason and the quantities that use it are recalculated.',
     ],
-    note: 'Only the activity names, units and candidate factor names are sent to the language model. The quantities here are the file’s own; an allocated stage (set in Goal & Scope) is shown in full here and in the process map, and only its share counts in the results. To remove an import, delete it under Files: this is refused only when some of its activities have been reviewed.',
+    note: 'Only the activity names, units and candidate factor names are sent to the language model. The quantities here are the file’s own; an allocated stage (set in Goal & Scope) is shown in full here and in the process map, and only its share counts in the results. To remove an import, delete it in the files list (Import file): this is refused only when some of its activities have been reviewed.',
   },
   review: {
     title: 'Match & review',
     what: 'Step 3: the agent suggests emission factors, and nothing counts in the results until you accept a factor for it.',
     how: [
-      'Match factors (the card at the top): the agent suggests up to three emission factors per activity, with its reasons and confidence. Run it again later to fill in only the activities without a suggestion.',
+      'Match (next to the Suggested factor heading; before any suggestion, the button in the middle of the page): the agent suggests up to three emission factors per activity, with its reasons and confidence. You confirm before it runs; later you can match only the activities without a suggestion.',
       'Each row shows the agent’s first choice. Rows that need a look come first: low confidence, a different unit, or no suitable factor.',
       'Tick rows and press “Accept suggested factor” to accept them together; “Select all ≥ 90%” ticks every open suggestion at 90% or more with no other issue.',
       'Open a row with “Other options” to compare the agent’s top three: “Use this” switches to another one, or search the library and pick a factor.',
@@ -91,7 +91,7 @@ const GUIDES: Record<Page, Section> = {
     what: 'Every datapoint of every project and how far it is through the four steps.',
     how: [
       'Open one to continue where it stopped.',
-      'Admins can delete a study (Delete, then type its name to confirm). This removes its files, activities, decisions and results, keeps the factor library and other studies, and is recorded in the audit log. It cannot be undone.',
+      'Admins can delete a study: the ⋯ button at the end of its row › Delete study…, then type its name to confirm. This removes its files, activities, decisions and results, keeps the factor library and other studies, and is recorded in the audit log. It cannot be undone.',
     ],
   },
   users: {

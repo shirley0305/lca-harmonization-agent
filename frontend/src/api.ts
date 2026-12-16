@@ -748,6 +748,7 @@ export interface DashboardRow {
   functional_unit: string | null
   files: number
   activities: number
+  classified?: number // 有类别的活动（12/16）
   matched: number // 有映射
   reviewed: number // approved + rejected
   to_review: number // suggested

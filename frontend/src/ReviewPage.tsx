@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Alert, AutoComplete, Button, Empty, Input, InputNumber, Popover, Segmented, Space, Table, Tooltip, Typography, message } from 'antd'
+import { Alert, AutoComplete, Button, Empty, Input, InputNumber, Modal, Popover, Segmented, Space, Table, Tooltip, Typography, message } from 'antd'
 import type { TableColumnsType } from 'antd'
 import {
   confirmMappings,
@@ -16,16 +16,19 @@ import {
   type Factor,
   type ManualFactorInput,
   type Mapping,
+  type RunScope,
   type ReviewAction,
 } from './api'
 import { factorLine, formatAmount, formatCell, isRoutine, LOW_CONFIDENCE } from './format'
 import Icon from './Icon'
-import AgentRunPanel from './AgentRunPanel'
+import { RunMenu } from './AgentRunPanel'
+import { runConfirmText, useAgentRun } from './agentRun'
 import ManualFactorDrawer from './ManualFactorDrawer'
 import type { Go } from './pages'
 import Status, { type Tone } from './Status'
 import { C } from './theme'
 import { Badge, CalmNote, Card, ContinueButton, Mono, NoStudy, PageHeader, SectionLabel } from './ui'
+import { useCanEdit } from './user'
 
 // ③ 审核页（#9）。10/30 按用户的审核流程改成一张表，不用逐条点开：
 // - 每行直接看到活动和 Agent 的第 1 个建议（因子、来源、单位、置信度、状态）
@@ -493,34 +496,33 @@ export default function ReviewPage({ datapoint, focusActivityId = null, onChange
     // eslint-disable-next-line react-hooks/exhaustive-deps -- 只在第一次展开时滚动
   }, [mappings === null])
 
-  // 12/15 用户：匹配因子属于第 ③ 步 → Match factors 卡片从 Inventory 挪到这页顶部
+  // 12/15 用户：匹配因子属于第 ③ 步 → 从 Inventory 挪到这页（12/16 起放在 Suggested factor 列标题旁，见下）
   const n = activities.size
   const unmatched = useMemo(() => {
     const suggested = new Set((mappings ?? []).filter((m) => !m.no_suggestion).map((m) => m.activity_id))
     return [...activities.keys()].filter((a) => !suggested.has(a)).length
   }, [activities, mappings])
-  const matchCard =
-    id === undefined ? null : (
-      <div style={{ marginBottom: 18 }}>
-        <AgentRunPanel
-          key={`match-${id}`}
-          kind="match"
-          datapointId={id}
-          disabled={n === 0}
-          missing={unmatched}
-          onFinished={() => {
-            fetchAll(id)
-              .then((r) => {
-                setActivities(r.activities)
-                setMappings(r.rows)
-              })
-              .catch((e) => setError((e as Error).message))
-            onChanged?.()
-          }}
-          card={{ title: 'Match factors', icon: 'target', status: n ? `${n - unmatched} of ${n} matched` : 'Waiting for data' }}
-        />
-      </div>
-    )
+  // 12/16 用户：Match factors 按钮和 Inventory 的 Classify 一样——放在 “Suggested factor” 列标题上，平时只是小图标，
+  // 还有没匹配的活动时写出 “Match” 并在表格上方提示；选了菜单项先确认再运行。运行状态只留一份（列标题会渲染两次）
+  const matchRun = useAgentRun('match', id ?? null, () => {
+    if (id === undefined) return
+    fetchAll(id)
+      .then((r) => {
+        setActivities(r.activities)
+        setMappings(r.rows)
+      })
+      .catch((e) => setError((e as Error).message))
+    onChanged?.()
+  })
+  const [modal, modalHolder] = Modal.useModal()
+  const canEdit = useCanEdit()
+  const askMatch = (scope: RunScope) => {
+    const t = runConfirmText('match', scope, matchRun.run !== null, n, unmatched)
+    void modal.confirm({ ...t, cancelText: 'Cancel', onOk: () => matchRun.start(scope) })
+  }
+  const matchMenu = (
+    <RunMenu kind="match" state={matchRun} missing={unmatched} disabled={n === 0} status={`${n - unmatched}/${n}`} onPick={askMatch} />
+  )
 
   const counts = useMemo(() => {
     const rows = mappings ?? []
@@ -547,7 +549,7 @@ export default function ReviewPage({ datapoint, focusActivityId = null, onChange
     return (
       <>
         <PageHeader title="Match & review" subtitle="Let the agent suggest emission factors, then accept or change them." />
-        {matchCard}
+        {modalHolder}
         <Card>
           {n === 0 ? (
             <Empty style={{ margin: '24px 0' }} description="No activities yet. Import the activity data in Inventory first.">
@@ -558,8 +560,21 @@ export default function ReviewPage({ datapoint, focusActivityId = null, onChange
           ) : (
             <Empty
               style={{ margin: '24px 0' }}
-              description="No suggested factors yet. Run “Match emission factors” above: the agent suggests up to three factors per activity, with its reasons."
-            />
+              description="No suggested factors yet. The agent suggests up to three emission factors per activity, with its reasons."
+            >
+              {canEdit && (
+                <Button
+                  type="primary"
+                  icon={<Icon name="target" size={16} />}
+                  loading={matchRun.running}
+                  onClick={() => askMatch('all')}
+                >
+                  {matchRun.running && matchRun.run && matchRun.run.total > 0
+                    ? `Matching… ${matchRun.run.processed} / ${matchRun.run.total}`
+                    : 'Match emission factors'}
+                </Button>
+              )}
+            </Empty>
           )}
         </Card>
       </>
@@ -723,7 +738,11 @@ export default function ReviewPage({ datapoint, focusActivityId = null, onChange
       },
     },
     {
-      title: 'Suggested factor',
+      title: (
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+          Suggested factor {matchMenu}
+        </span>
+      ),
       key: 'factor',
       render: (_, m) =>
         m.chosen ? (
@@ -807,7 +826,14 @@ export default function ReviewPage({ datapoint, focusActivityId = null, onChange
         }
       />
 
-      {matchCard}
+      {modalHolder}
+      {/* 12/16：还有没匹配的活动时告诉用户在哪点（审核人不能运行，不提示） */}
+      {canEdit && unmatched > 0 && !matchRun.running && (
+        <CalmNote style={{ marginBottom: 14 }}>
+          {unmatched} {unmatched === 1 ? 'activity has' : 'activities have'} no suggested factor yet. Press Match next to the
+          Suggested factor heading in the table.
+        </CalmNote>
+      )}
       <Card padding="16px 20px 8px">
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap', marginBottom: 12 }}>
           <Segmented<Filter>

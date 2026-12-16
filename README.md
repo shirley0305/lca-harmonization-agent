@@ -81,7 +81,7 @@ Demo data with fictitious quantities and the public factor library (SEFR and lit
 
 **Match & review:** the agent's suggested factor with its confidence and reason; the researcher accepts in bulk, picks another suggestion, searches the library or enters a factor.
 
-![Review page](docs/images/review.png)
+![Match & review page](docs/images/review.png)
 
 **Results:** impact by life cycle stage and category (darker cells are hotspots) and the top contributing activities.
 

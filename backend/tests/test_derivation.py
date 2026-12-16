@@ -100,7 +100,7 @@ ROWS = [
     ["Duration of full contract in days*", None, 300],  # 第 2 行：C2
     HEADER[:13],  # 第 3 行
     row("Laptop", "Input", None, "Provided by company", 2, "unit", stage=(1, "Pre-engagement", "Bidding")),  # 4
-    row(label="Lifespan of the equipment", source="Lenovo PCF", given=5, unit="years"),  # 5
+    row(label="Lifespan of the equipment", source="Manufacturer PCF", given=5, unit="years"),  # 5
     row(given="=H5*(8*5*52)", unit="hours"),  # 6：接着上一行换算，没有名字
     row(label="Operating hours for this stage", source="A*STAR assumption", given=40, unit="hours"),  # 7
     row(label="Lifespan factor", source="Calculated", given="=H7/H6", unit="%", qty="=H4*H8", qunit="unit"),  # 8
@@ -175,7 +175,10 @@ def test_each_quantity_is_traced_back_to_its_parameters():
     assert evaluate(cells, "L12", SHEET) == pytest.approx(3.12)
     # 没有名字的换算行：用上面参数的名字 + 单位，来源也沿用
     assert cells["H6"]["label"] == "Lifespan of the equipment (hours)"
-    assert cells["H6"]["source"] == "Lenovo PCF" and cells["H6"]["kind"] == "calculated"
+    assert (
+        cells["H6"]["source"] == "Manufacturer PCF"
+        and cells["H6"]["kind"] == "calculated"
+    )
     # 表头上方的合同信息
     assert cells["C2"]["label"] == "Duration of full contract in days"
     kinds = {k: cells[k]["kind"] for k in ("H4", "H5", "H7", "H11", "C2")}

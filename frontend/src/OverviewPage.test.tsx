@@ -6,13 +6,13 @@ import RecentActivity from './RecentActivity'
 import type { DashboardRow, Mapping } from './api'
 import { fakeBackend } from './testUtils'
 
-const DP = { id: 3, project_id: 1, name: 'Pro test', goal_scope_complete: true }
+const DP = { id: 3, project_id: 1, name: 'Contract A', goal_scope_complete: true }
 
 const ROW: DashboardRow = {
   project_id: 1,
   project_name: 'Security services',
   datapoint_id: 3,
-  datapoint_name: 'Pro test',
+  datapoint_name: 'Contract A',
   goal_scope_complete: true,
   functional_unit: '1 contract',
   files: 1,
@@ -20,7 +20,7 @@ const ROW: DashboardRow = {
   matched: 4,
   reviewed: 1,
   to_review: 3,
-  headline: { code: 'gwp100', name: 'GWP100', unit: 'kg CO2-eq', per_fu: 828_200, reference_unit: 'contract', flows: 4, counted: 1 },
+  headline: { code: 'gwp100', name: 'GWP100', unit: 'kg CO2-eq', per_fu: 512_400, reference_unit: 'contract', flows: 4, counted: 1 },
   next_step: 'review',
 }
 
@@ -66,11 +66,11 @@ function backend() {
       datapoint_id: 3,
       category: 'gwp100',
       unit: 'kg CO2-eq',
-      total: 828_200,
+      total: 512_400,
       tier1: { stages: [], categories: [], cells: [] },
       tier2: { stages: [], categories: [], cells: [] },
       top_contributors: [
-        { activity_id: 1, name: 'Office supplies', stage: 'Organisation', category: null, value: 771_300, share: 0.931 },
+        { activity_id: 1, name: 'Office supplies', stage: 'Organisation', category: null, value: 771_300, share: 0.613 },
       ],
       missing: {},
       coverage: [],
@@ -119,7 +119,7 @@ describe('OverviewPage', () => {
     expect(within(review).getByText('In progress')).toBeInTheDocument()
     // 结果：kg 太大 → 改用 t
     const results = screen.getByRole('region', { name: 'Results' })
-    expect(within(results).getByText('828.2 t')).toBeInTheDocument()
+    expect(within(results).getByText('512.4 t')).toBeInTheDocument()
     expect(within(results).getByText('CO2-eq per contract (partial)')).toBeInTheDocument()
 
     expect(await screen.findByText('Office supplies')).toBeInTheDocument()

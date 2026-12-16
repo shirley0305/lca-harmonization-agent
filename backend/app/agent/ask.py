@@ -591,7 +591,7 @@ def sensitivity(ctx: Context, args: dict) -> dict:
                             o.results[code].total
                         ),
                         "change_in_total": _pct(o.results[code].change, sign=True),
-                        # 12/14：也给变化量本身（同单位）——否则模型会自己做减法（评估抓到 68,100）
+                        # 12/14：也给变化量本身（同单位）——否则模型会自己做减法（评估抓到 41,700）
                         "change_in_total_amount": (
                             None
                             if o.results[code].total is None
@@ -872,7 +872,7 @@ CHART_ROWS = 5
 
 
 def _num(pct: str | None) -> float | None:
-    """“93.1%” / “+8.2%” → 0.931 / 0.082（工具给 LLM 的是文字，图要数）。"""
+    """“61.3%” / “+8.2%” → 0.613 / 0.082（工具给 LLM 的是文字，图要数）。"""
     if not pct:
         return None
     try:
@@ -943,7 +943,7 @@ def chart_from(tool: str, out: dict) -> dict | None:
         rows = _share_rows(out.get("by_stage", []), lambda r: r["stage"])
         title = f"Share{of} by life cycle stage"
         # 一个阶段占了九成以上（如专业服务全在 Organization Level）：按阶段画只有一根满格的条，
-        # 改按 Tier 1 类别画（11/3 用户截图：Pro test 100% / 0%，回答讲的却是类别）
+        # 改按 Tier 1 类别画（11/3 用户截图：本机一份研究 100% / 0%，回答讲的却是类别）
         if not rows or rows[0]["value"] >= 0.9:
             by_cat: dict[str, float] = {}
             for c in out.get("tier1_hotspots", []):

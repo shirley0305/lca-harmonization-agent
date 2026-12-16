@@ -167,6 +167,8 @@ interface Props {
   // 第 6 项：哪些文件是计算表（数量能看推算过程）；点 ƒx 时调用
   derivedFiles?: Set<number>
   onShowDerivation?: (activity: Activity) => void
+  // 12/16（方案 C）：Category 列标题旁的分类菜单（Inventory 页传 AgentRunPanel）
+  categoryAction?: React.ReactNode
 }
 
 // 类别下面一行小字：GHG scope（FR-35）。浅灰、无边框，点开是下拉框；规则拿不准的标琥珀色 “check”，
@@ -229,8 +231,7 @@ export default function ActivityTable({
   mappings,
   issues,
   derivedFiles,
-  onShowDerivation,
-}: Props) {
+  onShowDerivation, categoryAction }: Props) {
   const canEdit = useCanEdit()
   const byActivity = new Map((mappings ?? []).map((m) => [m.activity_id, m]))
   const columns: TableColumnsType<Activity> = [
@@ -274,7 +275,13 @@ export default function ActivityTable({
       ),
     },
     {
-      title: 'Category',
+      title: categoryAction ? (
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+          Category {categoryAction}
+        </span>
+      ) : (
+        'Category'
+      ),
       key: 'category',
       width: 232,
       render: (_: unknown, a: Activity) => (

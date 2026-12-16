@@ -228,7 +228,7 @@ def test_ranges_in_a_word_report_are_flagged_as_estimated(client):
 
 
 def test_activities_imported_before_units_were_standardised_are_not_flagged(client):
-    # 10/16 前导入的活动 std_unit 是空的（用户本机 “Pro test” 26 条全被误报为单位认不出）
+    # 10/16 前导入的活动 std_unit 是空的（用户本机一份旧研究 26 条全被误报为单位认不出）
     dp = import_matrix(client)
     with app.dependency_overrides[get_session_factory]()() as session:
         for a in session.scalars(select(Activity).where(Activity.datapoint_id == dp)):

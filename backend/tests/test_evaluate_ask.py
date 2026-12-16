@@ -24,22 +24,22 @@ from app.models import Datapoint
 
 def test_numbers_skip_ones_inside_words():
     text = (
-        "Total 828,200 kg CO2-eq (GWP100), 93.3% from C04 in Scope 3; range -1.5 to +2"
+        "Total 512,400 kg CO2-eq (GWP100), 61.5% from C04 in Scope 3; range -1.5 to +2"
     )
-    assert ev.numbers(text) == [828200.0, 93.3, 3.0, -1.5, 2.0]
+    assert ev.numbers(text) == [512400.0, 61.5, 3.0, -1.5, 2.0]
 
 
 def test_grounding_accepts_the_same_number_or_percent_and_fraction():
-    sources = [828200.0, 0.933, 12.5]
-    assert ev.grounded_in(828000, sources)  # 四舍五入（差 1% 以内）
-    assert ev.grounded_in(93.3, sources)  # 0.933 → 93.3%
+    sources = [512400.0, 0.615, 12.5]
+    assert ev.grounded_in(512000, sources)  # 四舍五入（差 1% 以内）
+    assert ev.grounded_in(61.5, sources)  # 0.615 → 61.5%
     assert ev.grounded_in(0.125, sources)  # 12.5% → 0.125
     assert not ev.grounded_in(5000, sources)
 
 
 def test_small_integers_and_years_are_not_checked():
     assert not ev.checked(3) and not ev.checked(2026)
-    assert ev.checked(21) and ev.checked(0.5) and ev.checked(828200)
+    assert ev.checked(21) and ev.checked(0.5) and ev.checked(512400)
 
 
 def answer(text, tools=("hotspots",), cited=()):

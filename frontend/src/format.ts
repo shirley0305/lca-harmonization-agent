@@ -64,7 +64,7 @@ export const NEXT_STEP: Record<NextStep, { text: string; step: number }> = {
   // 10/30：All studies 表里的按钮文字，改短（窗口不宽时最后一列放得下，不被切掉）
   goal_scope: { text: 'Set goal & scope', step: 0 },
   upload: { text: 'Import data', step: 1 },
-  match: { text: 'Match factors', step: 1 },
+  match: { text: 'Match factors', step: 2 }, // 12/16 修：匹配已挪到 Match & review 页
   review: { text: 'Review factors', step: 2 },
   results: { text: 'See results', step: 3 },
 }
@@ -105,7 +105,7 @@ export function formatAmount(x: number | null): string {
   return String(Number(x.toPrecision(4)))
 }
 
-// 结果的单位换算：kg 级的数字太大（828,200 kg）时改用 t（828.2 t），整页用同一个倍数
+// 结果的单位换算：kg 级的数字太大（512,400 kg）时改用 t（512.4 t），整页用同一个倍数
 export function impactScale(unit: string, magnitude: number): { factor: number; unit: string } {
   if (unit.startsWith('kg ') && Math.abs(magnitude) >= 1000) return { factor: 1 / 1000, unit: `t ${unit.slice(3)}` }
   return { factor: 1, unit }

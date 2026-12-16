@@ -316,7 +316,10 @@ export default function ResultsPage({ datapoint, onOpenFlow, go }: Props) {
                 {/* 一条都没算进去时不显示 0（不是“排放为 0”，而是还没有结果） */}
                 {coverage.with_value === 0 ? '—' : formatNumber(category.per_fu * k)}
               </span>
-              <span style={{ color: C.soft, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}>{/* 连字符换成不断行的连字符：man-day、CO2-eq 不会拆到两行 */}
+              <span
+                title={coverage.with_value === 0 ? undefined : `${scale.unit} / ${fu}`}
+                style={{ color: C.soft, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}
+              >{/* 连字符换成不断行的连字符：man-day、CO2-eq 不会拆到两行 */}
                 {coverage.with_value === 0 ? 'No flows counted yet' : `${scale.unit} / ${fu}`.replace(/-/g, '\u2011')}</span>
             </div>
             {coverage.with_value > 0 && range && (

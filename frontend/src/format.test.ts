@@ -15,7 +15,7 @@ describe('formatRange', () => {
 
 describe('shareText', () => {
   it('shows small shares with enough digits', () => {
-    expect(shareText(143.8875, 198792)).toBe('0.072%')
+    expect(shareText(216, 259000)).toBe('0.083%') // 演示文件 demo_contract.xlsx 的虚构人日
     expect(shareText(25, 1000)).toBe('2.5%')
   })
 })
