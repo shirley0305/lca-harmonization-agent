@@ -42,6 +42,8 @@ services:
       LLM_API_KEY: ${LLM_API_KEY:-}
       LLM_MODEL: ${LLM_MODEL:-}
       LLM_EXTRA_BODY: ${LLM_EXTRA_BODY:-}
+      RATE_LIMIT_ASK_PER_HOUR: ${RATE_LIMIT_ASK_PER_HOUR:-60}      # 每个用户每小时最多问几次（0 = 不限）
+      RATE_LIMIT_AGENT_PER_HOUR: ${RATE_LIMIT_AGENT_PER_HOUR:-20}  # 每个用户每小时最多跑几次分类 / 匹配
       SMTP_HOST: ${SMTP_HOST:-}
       SMTP_PORT: ${SMTP_PORT:-587}
       SMTP_USER: ${SMTP_USER:-}

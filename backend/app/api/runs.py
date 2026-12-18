@@ -27,6 +27,7 @@ from app.auth import require_editor
 from app.db import SessionDep, SessionLocal
 from app.ghg_scope import ghg_scope
 from app.models import Activity, AgentRun, Datapoint, QualityFlag, RunStatus
+from app.rate_limit import rate_limit
 
 router = APIRouter(prefix="/api/v1", tags=["agent"])
 
@@ -87,7 +88,8 @@ def run_out(run: AgentRun) -> RunOut:
     "/datapoints/{datapoint_id}/runs",
     response_model=RunOut,
     status_code=202,
-    dependencies=[Depends(require_editor)],
+    # 先查角色再计数：审核人被拒时不占用次数
+    dependencies=[Depends(require_editor), rate_limit("agent")],
 )
 def start_run(
     datapoint_id: int,
