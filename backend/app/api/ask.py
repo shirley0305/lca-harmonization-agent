@@ -34,6 +34,7 @@ from app.api.runs import LLMFactoryDep
 from app.audit import record
 from app.db import SessionDep
 from app.models import Activity, Datapoint, ImpactCategory
+from app.rate_limit import rate_limit
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1", tags=["ask"])
@@ -153,7 +154,11 @@ def _answer(session, dp, question, body: AskIn, llm_factory, on_event=None) -> A
     )
 
 
-@router.post("/datapoints/{datapoint_id}/ask", response_model=AskOut)
+@router.post(
+    "/datapoints/{datapoint_id}/ask",
+    response_model=AskOut,
+    dependencies=[rate_limit("ask")],
+)
 def ask_question(
     datapoint_id: int, body: AskIn, session: SessionDep, llm_factory: LLMFactoryDep
 ):
@@ -174,7 +179,7 @@ def _sse(event: str, data) -> str:
     return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
 
 
-@router.post("/datapoints/{datapoint_id}/ask/stream")
+@router.post("/datapoints/{datapoint_id}/ask/stream", dependencies=[rate_limit("ask")])
 def ask_question_stream(
     datapoint_id: int, body: AskIn, session: SessionDep, llm_factory: LLMFactoryDep
 ):

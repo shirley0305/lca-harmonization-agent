@@ -36,6 +36,7 @@ from app.api import (
 from app.api.errors import api_error, validation_error_handler
 from app.auth import AuthError, current_user
 from app.db import SessionLocal
+from app.rate_limit import RateLimited
 
 
 @asynccontextmanager
@@ -81,6 +82,14 @@ for module in (
 
 # 请求格式不对（缺字段、类型错）时也返回统一的 {code, message}
 app.add_exception_handler(RequestValidationError, validation_error_handler)
+
+
+@app.exception_handler(RateLimited)
+async def rate_limited_handler(_request: Request, exc: RateLimited):
+    """调用模型的次数超出每小时上限（app/rate_limit.py）：429 + 还要等几秒。"""
+    response = api_error(429, "rate_limited", exc.message)
+    response.headers["Retry-After"] = str(exc.retry_after)
+    return response
 
 
 @app.exception_handler(AuthError)

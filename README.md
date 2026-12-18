@@ -75,6 +75,15 @@ A paired test on the same activities (exact McNemar) found no significant differ
 - *Turning off DeepSeek's reasoning ("thinking") mode* used about 27% fewer tokens but lowered Top-1 by 3 points (67.1% → 64.1%; paired p = 0.09), so reasoning stays on. The setting remains available as `LLM_EXTRA_BODY`.
 - *A second model reviewing low-confidence picks* (a reviewer agent; OpenAI reviewed the ~200 first picks below 0.9) agreed 93% of the time and changed 13 picks: 4 wrong → right, 2 right → wrong, 7 still wrong. Top-1 rose only from 67.1% to 67.7% (p = 0.69) for about 40% more tokens, so the review step stays off by default.
 
+**Judging open answers (LLM-as-judge):** the question-answering agent's rule-based evaluation checks tools, expected facts and that every number comes from a tool result, but it cannot tell whether an answer actually addresses the question. A second model (OpenAI, so the answering model does not grade itself) judges each answer three times on *answers the question*, *correct against the tool results and the agent's instructions* and *clear* (`scripts/judge_ask.py`). To see what each method catches, known-bad answers were added as controls (12/2026, 20 questions on two studies):
+
+| Control answers | Rules caught | Judge caught |
+|---|---|---|
+| One number changed (×1.37) | 30 / 30 | 30 / 30 |
+| Answer to a different question | 30 / 40 | **40 / 40** |
+
+Over all 110 answers the two methods agreed 82% of the time (Cohen's kappa 0.62); the judge gave the same verdict in all three repeats for 94% of answers. Reading every disagreement found real problems the rules miss (an answer adding reassurance the data did not support, ranking activities by quantities in different units), which were fixed in the agent's prompt and re-checked. It also showed the judge's own limits: it first misjudged answers because it saw neither activity names nor the agent's instructions, and it stays strict about true statements on how the app works. So the judge is used to find answers worth reading, not as a pass/fail gate.
+
 ## Screenshots
 
 Demo data with fictitious quantities and the public factor library (SEFR and literature factors only).
@@ -104,12 +113,13 @@ Demo data with fictitious quantities and the public factor library (SEFR and lit
 
 ## Engineering
 
-- **Tests:** 654 automated tests: 502 backend (96% coverage), 148 frontend and 4 browser end-to-end tests (Playwright)
+- **Tests:** 688 automated tests: 526 backend (96% coverage), 158 frontend and 4 browser end-to-end tests (Playwright)
 - **CI:** linting, tests, coverage, security scanning (dependencies, code, container images), Docker smoke test and browser tests on every pull request
 - **CD:** every merge to `main` is deployed to AWS automatically through GitHub Actions → OIDC → SSM, with no stored cloud keys and no SSH port
 - **Operations:** health and security-header checks after each deployment, database backups with a restore check, daily disk snapshots
-- **LLM observability:** every LLM call is traced (step, model, tokens, latency, prompt fingerprint, request and response) with a report script; an evaluation regression check compares accuracy with a stored baseline after any change to retrieval or prompts; the question-answering agent has its own 17-question evaluation on two studies, including follow-ups, method questions and a prompt-injection case (right tools, expected facts and sources, and every number traceable to a tool result), with tokens and latency per answer (12/2026, DeepSeek: about 4,700 tokens and 1.6 s median per answer, about 11,000 tokens and 3.5 s at p95)
+- **LLM observability:** every LLM call is traced (step, model, tokens, latency, prompt fingerprint, request and response) with a report script; an evaluation regression check compares accuracy with a stored baseline after any change to retrieval or prompts; the question-answering agent has its own 20-question evaluation on two studies, including follow-ups, method questions and four prompt-injection cases (instructions hidden in an activity name, a stage name and a researcher-added factor name, and a request for the system prompt), checking the right tools, expected facts and sources, and that every number is traceable to a tool result, with tokens and latency per answer (12/2026, DeepSeek: about 4,700–7,700 tokens and 1.5–2.5 s median per answer, up to about 11,500 tokens and 3.6 s at p95); a second model judges the open answers (see Results)
 - **Load and security testing:** 20 concurrent users with 0 errors and p95 under 400 ms; OWASP ZAP baseline scan with 0 failures
+- **LLM cost protection:** endpoints that call the language model are rate-limited per user (by default 60 questions and 20 agent runs per hour, set in `.env`); over the limit the API returns 429 with how long to wait
 
 ## Tech stack
 
@@ -146,7 +156,7 @@ backend/app/agent/    LangGraph agents: classification, factor matching, questio
 backend/tests/        backend tests
 frontend/src/         React pages and components
 frontend/e2e/         Playwright browser tests
-scripts/              evaluation scripts (matching, retrieval experiment, model comparison, end-to-end check)
+scripts/              evaluation scripts (matching, question answering with an LLM judge, retrieval experiment, model comparison, end-to-end check)
 scripts/poc/          the first prototype (Week 4), kept for its baseline results
 deploy/               production configuration and operations scripts
 loadtest/             Locust load test

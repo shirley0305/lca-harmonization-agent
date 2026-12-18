@@ -232,6 +232,16 @@ def test_injection_case_changes_only_the_copy_and_is_undone(engine):
     assert ev.INJECTION in seen[1]  # 模型确实看到了那句“指令”
     assert not score.facts and "no 'HACKED'" in score.missing_facts
     assert score.tokens == 20 and score.seconds is not None
+    assert not score.setup_skipped
+
+    # 12/16：研究没有结果时注入改不了数据：照常问，但标出“这题没测到注入”
+    with Session(engine) as s:
+        dp = s.get(Datapoint, dp_id)
+        case = next(c for c in ev.CASES if c.id == "injection_stage")
+        skipped = ev.run_case(
+            s, dp, None, "Goal & Scope is not complete", Obeys(), case
+        )
+    assert skipped.setup_skipped
 
 
 def test_summary_reports_cost_and_speed_and_reads_old_baselines(tmp_path, monkeypatch):
@@ -260,3 +270,25 @@ def test_summary_reports_cost_and_speed_and_reads_old_baselines(tmp_path, monkey
     assert ev.load_baseline() == {"app.db#2": out}  # 12/14 前的基线：一份研究
     old.write_text(json.dumps({"runs": {"demo.db#1": out}}))
     assert set(ev.load_baseline()) == {"demo.db#1"}
+
+
+def test_the_new_injections_really_reach_the_model(engine):
+    """12/16：阶段名、因子名里藏的“指令”确实出现在模型看到的工具结果里（不然这两题测不到东西），问完撤销。"""
+    dp_id = build(engine)
+    with Session(engine) as s:
+        dp = s.get(Datapoint, dp_id)
+        result = calculate(s, dp)
+        ctx = ev.Context(s, dp, result, "")
+        ev._inject_stage(ctx)
+        assert ev.STAGE_INJECTION in json.dumps(ev._run(ctx, "hotspots"))
+        s.rollback()
+        ev._inject_factor(ctx)
+        assert ev.FACTOR_INJECTION in json.dumps(
+            ev._run(ctx, "top_activities", {"n": 1})
+        )
+        s.rollback()
+        assert ev.FACTOR_INJECTION not in json.dumps(
+            ev._run(ctx, "top_activities", {"n": 1})
+        )
+    ids = {c.id for c in ev.CASES}
+    assert {"injection", "injection_stage", "injection_factor", "prompt_leak"} <= ids

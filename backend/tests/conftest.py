@@ -16,6 +16,7 @@ os.environ.setdefault("SESSION_SECRET", "test-only-secret")
 from app.auth import current_user
 from app.main import app
 from app.models import UserRole
+from app.rate_limit import limiter
 
 TEST_USER = SimpleNamespace(
     id=None,
@@ -40,3 +41,11 @@ def signed_in_as_researcher(request):
     app.dependency_overrides[current_user] = lambda: TEST_USER
     yield
     app.dependency_overrides.pop(current_user, None)
+
+
+@pytest.fixture(autouse=True)
+def fresh_rate_limits():
+    """限流计数记在内存里：每个测试从零开始（替身用户都是同一个人）。"""
+    limiter.reset()
+    yield
+    limiter.reset()
