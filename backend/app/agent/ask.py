@@ -29,6 +29,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.agent import otel
 from app.agent.grounding import ungrounded
 from app.agent.llm import ChatClient
 from app.data_checks import CHECKS, find_issues
@@ -1302,16 +1303,22 @@ def ask(
             else:
                 steps.append(step)
                 emit("step", step)
-                try:
-                    output = tool.run(ctx, args)
-                except (ToolError, ValueError, TypeError) as e:
-                    step.error = str(e)
-                    output = {"error": str(e)}
-                else:
-                    drawn = chart_from(call.name, output)
-                    if drawn is not None:
-                        charts.pop(call.name, None)  # 重新插入：保持“最后查的在最后”
-                        charts[call.name] = drawn
+                with otel.tool_span(
+                    llm, call.name
+                ) as span:  # 12/18：OTel span，默认空操作
+                    try:
+                        output = tool.run(ctx, args)
+                    except (ToolError, ValueError, TypeError) as e:
+                        step.error = str(e)
+                        output = {"error": str(e)}
+                        otel.mark_error(span, str(e))
+                    else:
+                        drawn = chart_from(call.name, output)
+                        if drawn is not None:
+                            charts.pop(
+                                call.name, None
+                            )  # 重新插入：保持“最后查的在最后”
+                            charts[call.name] = drawn
             messages.append(
                 {
                     "role": "tool",

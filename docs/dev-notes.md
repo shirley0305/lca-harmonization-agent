@@ -520,6 +520,24 @@ uv run scripts/llm_trace_report.py --show 118       # 某一次调用的全文
 - 12/7 第一次实测（问答，一个问题 5 次调用）就看到一次 bad_format：DeepSeek 的 JSON 模式回了一串空白，问答 Agent 的重试兜住了，页面上看不出来
 - `llm.py` 的 token 用量（`last_usage`）按线程分开存：排序同时有 4 个线程在调用
 
+**标准追踪 OpenTelemetry（12/18，`backend/app/agent/otel.py`，默认关）**：`llm_call` 表是自己建的流水账（本系统里汇总、回归检查用）；OpenTelemetry 是业界标准，同一份数据能发给 Jaeger、Langfuse、Grafana Tempo、Arize Phoenix 等，换平台只改环境变量，还能看到一次运行 / 一次问答里每一步的先后和耗时（瀑布图）。
+
+- 一棵 trace = 一次 Agent 运行（根 span `cradle.agent_run`）或一次问答（`cradle.ask`）；每次 LLM 调用是一个子 span（`chat <模型>`），问答的每次工具调用也是（`execute_tool <工具名>`），按时间排就是“LLM → 工具 → LLM → 工具 → 回答”
+- 属性按 OTel 的 GenAI 语义约定：`gen_ai.operation.name`、`gen_ai.request.model`、`gen_ai.usage.input_tokens` / `output_tokens`、`gen_ai.tool.name`；另加 `cradle.step`、`cradle.prompt_hash`、研究和运行编号；根 span 上有调用次数和 token 合计。失败的调用 / 工具 = ERROR 状态 + 异常事件
+- 同一个 `TracingLLM` 装饰器顺便发 span：调用 LLM 的代码仍不用改；问答只在执行工具处加了一个 `with`
+- 排序步骤在多个线程里同时调用：线程不会自动继承“当前 span”→ 根上下文存在 `TracingLLM` 里、每次显式传，所有调用都挂在同一棵树上（测试 8 个线程）
+- 默认关：没设 `OTEL_EXPORTER_OTLP_ENDPOINT` 时用 OTel 的空追踪器，几乎没有开销；`OTEL_SDK_DISABLED=true` 也能关
+- 默认不发内容：prompt 和回答原文要设 `OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT=true`（OTel 的标准开关）才发——可能含 ecoinvent 因子名，发到外部平台前要想清楚
+- 发送在后台批量进行；发不出去只丢 span，不影响业务；服务器关闭、脚本结束时把剩下的发完
+- 本机试（Jaeger，免费、一个容器）：
+```bash
+docker run -d --name jaeger -p 16686:16686 -p 4318:4318 jaegertracing/jaeger:latest
+# .env 加一行：OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318 ，重启后端，问一个问题
+# 打开 http://localhost:16686 → Service 选 cradle → 看 cradle.ask 的瀑布图
+```
+- Langfuse：地址填它的 OTLP 地址，`OTEL_EXPORTER_OTLP_HEADERS=Authorization=Basic%20<base64(公钥:私钥)>`
+- 测试：`backend/tests/test_otel.py` 9 个（内存导出器接住 span：父子关系、属性、默认不发内容、出错、多线程、问答的工具 span 和先后顺序）；另在 VM 里起一个最小的 OTLP 接收端，用真的 HTTP exporter 发、解码核对（3 个 LLM span + 1 个根 span，同一棵树）
+
 **服务商参数 `LLM_EXTRA_BODY`（12/7）**：`.env` 里可选写一个 JSON，原样随每个请求发出。DeepSeek 默认开着思考模式（先输出一段推理再回答，慢、输出 token 多），`LLM_EXTRA_BODY={"thinking": {"type": "disabled"}}` 关掉；不合法的 JSON 会给出清楚的配置错误。Docker / 生产配置也会把它传进后端容器。
 
 **问答 Agent 的评估（12/8）**：`uv run scripts/evaluate_ask.py`（`--show` 打印回答；`--check` / `--update-baseline` 同匹配的回归检查，基线 `scripts/ask_eval_baseline.json`；默认 datapoint 2，在数据库副本上问，不改数据；回答缓存在 `outputs/ask_llm_cache.json`）。12 个固定问题覆盖全部工具 + 一个无关问题（明天的天气）。每题三项检查，都过才算通过：

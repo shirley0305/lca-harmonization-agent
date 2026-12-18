@@ -9,6 +9,7 @@ from contextlib import asynccontextmanager
 from fastapi import Depends, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 
+from app.agent import otel
 from app.agent.runner import fail_interrupted_runs
 from app.api import (
     ask,
@@ -41,10 +42,13 @@ from app.rate_limit import RateLimited
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    """服务器启动时执行一次：上次没跑完的 Agent 运行标为失败（不会自己继续）。"""
+    """服务器启动时执行一次：上次没跑完的 Agent 运行标为失败（不会自己继续）；
+    设了 OTLP 地址就开标准追踪（12/18，app/agent/otel.py），关服务器时把剩下的 span 发完。"""
     with SessionLocal() as session:
         fail_interrupted_runs(session)
+    otel.configure()
     yield
+    otel.shutdown()
 
 
 # 创建整个后端应用；title / version 会显示在自动生成的 API 文档页 /docs 上
