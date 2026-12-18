@@ -11,6 +11,9 @@
    每次等 5 秒再失败（12/7 CI 的浏览器测试因此超时）。PostgreSQL 没有这个问题，但本机和测试用 SQLite。
 2. 记录用自己的数据库会话、自己提交：流水线出错回滚时，记录还在（出错时最需要看记录）。
 3. 记录失败绝不影响业务：写不进数据库只打一行日志，回答照常返回。
+
+12/18：同一个装饰器顺便发 OpenTelemetry span（app/agent/otel.py，默认关）：
+一个 TracingLLM = 一次 Agent 运行或一次问答 = 一棵 trace；每次 LLM 调用是它下面的一个 span。
 """
 
 import hashlib
@@ -25,6 +28,7 @@ from datetime import UTC, datetime
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.agent import otel
 from app.agent.ask import SYSTEM as ASK_PROMPT
 from app.agent.classify import SYSTEM_PROMPT as CLASSIFY_PROMPT
 from app.agent.llm import ChatReply, LLMClient, LLMError, LLMFormatError, OnDelta
@@ -79,6 +83,7 @@ class TracingLLM:
         session_factory: Callable[[], Session],
         datapoint_id: int | None = None,
         agent_run_id: int | None = None,
+        name: str | None = None,
     ):
         self.inner = inner
         self.model = inner.model  # 调用方会读 llm.model（记进 agent_run）
@@ -87,22 +92,68 @@ class TracingLLM:
         self._agent_run_id = agent_run_id
         self._pending: list[dict] = []  # 还没写进数据库的记录
         self._lock = threading.Lock()
+        # OTel 根 span 的名字：“cradle.agent_run” / “cradle.ask” / 脚本里的 “cradle.llm_session”
+        self._name = name or (
+            "cradle.agent_run" if agent_run_id else "cradle.llm_session"
+        )
+        self._root = None  # 第一次调用时才开；save() 时结束
+        self._root_ctx = None
+        self._root_calls = 0
+        self._root_tokens = [0, 0]
+
+    def otel_context(self):
+        """这棵 trace 的父上下文（问答的工具 span 也挂在这里）。"""
+        with self._lock:
+            if self._root is None:
+                self._root, self._root_ctx = otel.start_root(
+                    self._name,
+                    {
+                        "cradle.datapoint_id": self._datapoint_id,
+                        "cradle.agent_run_id": self._agent_run_id,
+                        "gen_ai.request.model": self.model,
+                    },
+                )
+            return self._root_ctx
+
+    def _span(self, step: str):
+        return otel.llm_span(self.otel_context(), self.model, step)
+
+    def _annotate(self, span, status, tokens: int, request: str, response: str | None):
+        """给 LLM span 加上结果：token、状态；开了内容采集才放原文。"""
+        input_tokens, output_tokens = _usage(self.inner, tokens)
+        span.set_attribute("gen_ai.usage.input_tokens", input_tokens)
+        span.set_attribute("gen_ai.usage.output_tokens", output_tokens)
+        span.set_attribute("cradle.status", status.value)
+        if otel.capture_content():
+            span.set_attribute("gen_ai.input.messages", request)
+            if response is not None:
+                span.set_attribute("gen_ai.output.messages", response)
+        with self._lock:
+            self._root_calls += 1
+            self._root_tokens[0] += input_tokens
+            self._root_tokens[1] += output_tokens
 
     def complete_json(self, system: str, user: str) -> tuple[dict, int]:
         step, prompt_hash = identify_step(system)
         start = time.perf_counter()
-        try:
-            data, tokens = self.inner.complete_json(system, user)
-        except LLMFormatError as e:
-            self._record(step, prompt_hash, user, start, CallStatus.BAD_FORMAT,
-                         e.text, str(e), e.tokens)  # fmt: skip
-            raise
-        except LLMError as e:
-            self._record(step, prompt_hash, user, start, CallStatus.ERROR,
-                         None, str(e), 0)  # fmt: skip
-            raise
-        self._record(step, prompt_hash, user, start, CallStatus.OK,
-                     json.dumps(data, ensure_ascii=False), None, tokens)  # fmt: skip
+        with self._span(step) as span:
+            span.set_attribute("cradle.prompt_hash", prompt_hash)
+            try:
+                data, tokens = self.inner.complete_json(system, user)
+            except LLMFormatError as e:
+                self._annotate(span, CallStatus.BAD_FORMAT, e.tokens, user, e.text)
+                self._record(step, prompt_hash, user, start, CallStatus.BAD_FORMAT,
+                             e.text, str(e), e.tokens)  # fmt: skip
+                raise
+            except LLMError as e:
+                self._annotate(span, CallStatus.ERROR, 0, user, None)
+                self._record(step, prompt_hash, user, start, CallStatus.ERROR,
+                             None, str(e), 0)  # fmt: skip
+                raise
+            response = json.dumps(data, ensure_ascii=False)
+            self._annotate(span, CallStatus.OK, tokens, user, response)
+            self._record(step, prompt_hash, user, start, CallStatus.OK,
+                         response, None, tokens)  # fmt: skip
         return data, tokens
 
     def chat(
@@ -113,23 +164,31 @@ class TracingLLM:
         step, prompt_hash = identify_step(system)
         request = json.dumps(messages[-1], ensure_ascii=False)
         start = time.perf_counter()
-        try:
-            reply = self.inner.chat(messages, tools, on_delta)
-        except LLMError as e:
-            self._record(step, prompt_hash, request, start, CallStatus.ERROR,
-                         None, str(e), 0)  # fmt: skip
-            raise
-        response = json.dumps(
-            {
-                "content": reply.content,
-                "tool_calls": [
-                    {"name": c.name, "arguments": c.arguments} for c in reply.tool_calls
-                ],
-            },
-            ensure_ascii=False,
-        )
-        self._record(step, prompt_hash, request, start, CallStatus.OK,
-                     response, None, reply.tokens)  # fmt: skip
+        with self._span(step) as span:
+            span.set_attribute("cradle.prompt_hash", prompt_hash)
+            try:
+                reply = self.inner.chat(messages, tools, on_delta)
+            except LLMError as e:
+                self._annotate(span, CallStatus.ERROR, 0, request, None)
+                self._record(step, prompt_hash, request, start, CallStatus.ERROR,
+                             None, str(e), 0)  # fmt: skip
+                raise
+            response = json.dumps(
+                {
+                    "content": reply.content,
+                    "tool_calls": [
+                        {"name": c.name, "arguments": c.arguments}
+                        for c in reply.tool_calls
+                    ],
+                },
+                ensure_ascii=False,
+            )
+            span.set_attribute(
+                "gen_ai.response.tool_calls", [c.name for c in reply.tool_calls]
+            )
+            self._annotate(span, CallStatus.OK, reply.tokens, request, response)
+            self._record(step, prompt_hash, request, start, CallStatus.OK,
+                         response, None, reply.tokens)  # fmt: skip
         return reply
 
     def _record(
@@ -163,7 +222,17 @@ class TracingLLM:
             self._pending.append(row)
 
     def save(self) -> None:
-        """把攒下的记录一次写进数据库（自己的会话、自己提交）。写失败只打日志，绝不影响业务。"""
+        """把攒下的记录一次写进数据库（自己的会话、自己提交）。写失败只打日志，绝不影响业务。
+        同时结束这棵 OTel trace 的根 span（写上调用次数和 token 合计）；之后再调用会开一棵新的。"""
+        with self._lock:
+            root, self._root, self._root_ctx = self._root, None, None
+            calls, (tin, tout) = self._root_calls, self._root_tokens
+            self._root_calls, self._root_tokens = 0, [0, 0]
+        if root is not None:
+            root.set_attribute("cradle.llm_calls", calls)
+            root.set_attribute("gen_ai.usage.input_tokens", tin)
+            root.set_attribute("gen_ai.usage.output_tokens", tout)
+            root.end()
         with self._lock:
             rows, self._pending = self._pending, []
         if not rows:
@@ -181,6 +250,7 @@ def traced(
     session: Session,
     datapoint_id: int | None = None,
     agent_run_id: int | None = None,
+    name: str | None = None,
 ) -> TracingLLM:
     """接口里用：记录写进和这个请求同一个数据库，但用自己的会话（自己提交，不跟请求一起回滚）。
 
@@ -188,7 +258,7 @@ def traced(
     记录也就写进内存数据库，绝不会写到真的 data/app.db。
     """
     engine = session.get_bind()
-    return TracingLLM(llm, lambda: Session(engine), datapoint_id, agent_run_id)
+    return TracingLLM(llm, lambda: Session(engine), datapoint_id, agent_run_id, name)
 
 
 # ---------- 看记录：按步骤汇总（scripts/llm_trace_report.py 打印成表） ----------

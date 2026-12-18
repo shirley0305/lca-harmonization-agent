@@ -109,7 +109,9 @@ def _answer(session, dp, question, body: AskIn, llm_factory, on_event=None) -> A
     result, no_results = load_results(session, dp)
     llm = None
     try:
-        llm = traced(llm_factory(), session, dp.id)  # 每次调用 LLM 记一行（llm_call）
+        llm = traced(
+            llm_factory(), session, dp.id, name="cradle.ask"
+        )  # 每次调用 LLM 记一行（llm_call）+ OTel span
         answer = ask(
             session, dp, result, question, llm, body.page, no_results,
             history=[(h.question, h.answer) for h in body.history],
