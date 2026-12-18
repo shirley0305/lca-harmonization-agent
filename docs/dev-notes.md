@@ -548,6 +548,20 @@ uv run scripts/llm_trace_report.py --show 118       # 某一次调用的全文
 
 重启 Claude Desktop 后就能问，例如 “In CRADLE, what are the hotspots of the security study?”。测试：`backend/tests/test_mcp_server.py` 用 MCP 官方客户端在进程内连上 server，走真正的协议。
 
+**12/18 补齐 resources 和 prompts。** MCP 有三种原语，区别在于“谁决定用它”：
+
+| 原语 | 谁决定用 | CRADLE 里的 |
+|---|---|---|
+| tools | 模型自己决定调用 | 14 个只读工具（同上） |
+| resources | 客户端 / 用户把它附进对话 | `cradle://studies`（全部研究）、`cradle://studies/{study_id}/summary`（overview + review_status + data_issues + completeness 拼成一份；没有结果的部分写原因）、`cradle://methodology`（方法说明清单）、`cradle://methodology/{doc}`（一份方法说明全文，markdown） |
+| prompts | 用户主动选的预设任务 | `review_study`（结果能用之前还差什么）、`explain_results`（给非专家解释结果，可选指标）、`compare_factor_choice`（某条活动换因子会差多少） |
+
+- prompts 只写步骤（调哪些工具、怎么组织），不放数字：数字仍由工具从系统的计算里来，每个模板都要求“只引用工具返回的数字”
+- 资源和工具共用同一套代码（`run()`），数字一致；摘要资源复用 4 个工具的结果，不另写查询
+- 补全（completion）：填 `study_id` 时列出已有研究，填方法说明的 `doc` 时按开头过滤文件名
+- 安全：方法说明只认清单里的文件名；`../` 之类的路径先被 SDK 的路径检查挡住，我们的清单检查是第二层。研究不存在 / id 不是数字返回资源错误
+- 测试 +6（列出、读取、摘要数字与工具一致、错误、模板参数和必填、补全）→ 后端 532
+
 ### 导出（Issue #12，M5）
 
 结果页（和研究总览）右上角 **Export**，选 Excel 或 JSON：`GET /api/v1/datapoints/{id}/export?format=xlsx|json&allow_open=false`。每个 datapoint 一个 Excel，JSON 是同样的内容。
