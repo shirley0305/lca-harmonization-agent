@@ -107,7 +107,7 @@ flowchart LR
 - **解读：** 按阶段和类别的热点、贡献最大的活动、完整性检查、敏感性分析（换成 Agent 的其他候选）、Monte Carlo 不确定性（95% 范围）、数据质量评分、GHG Protocol 范围
 - **问答：** 用原生 Function Calling 的 Agent 从 12 个分析工具里自己选着查，回答关于研究的问题；正在查什么、回答文字经 SSE 流式显示；可以追问（最多带 10 轮）；回答里的每个数字都用代码和工具结果核对，对不上的重答或标出
 - **方法说明（RAG）：** 问“系统怎么算、为什么这样做”时，从 [`docs/methodology/`](docs/methodology)（40 个小节）检索后回答：BM25 + 可选的本地向量模型（fastembed 的 bge-small，RRF 合并排名），回答注明出自哪几节
-- **MCP server：** 14 个只读分析工具按 [Model Context Protocol](https://modelcontextprotocol.io) 开放，Claude Desktop 等 MCP 客户端可以直接查询研究
+- **MCP server：** 用上 [Model Context Protocol](https://modelcontextprotocol.io) 的全部三种原语，Claude Desktop 等 MCP 客户端可以直接使用研究：14 个只读 **tools**（模型决定何时调用）、用户可附进对话的 **resources**（研究摘要、每份方法说明全文）、作为预设任务的 **prompts**（检查研究、解释结果、比较因子选择），填 study id 时有自动补全
 - **账号：** 研究员、审核人、管理员三种角色，邮件找回密码，审计日志
 - **导出：** Excel 和 JSON，包含活动表、影响结果、摘要和审计日志
 
