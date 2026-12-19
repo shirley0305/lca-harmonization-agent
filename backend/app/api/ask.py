@@ -26,11 +26,13 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.agent import actions
 from app.agent.ask import MAX_QUESTION, ask, load_results
 from app.agent.llm import LLMError
 from app.agent.tracing import traced
 from app.api.errors import api_error
 from app.api.runs import LLMFactoryDep
+from app.api.types import UtcDatetime
 from app.audit import record
 from app.db import SessionDep
 from app.models import Activity, Datapoint, ImpactCategory
@@ -76,6 +78,26 @@ class Chart(BaseModel):
     rows: list[ChartRow]
 
 
+class ProposalRowOut(BaseModel):
+    mapping_id: int
+    activity_id: int
+    activity: str
+    stage: str | None
+    factor: str
+    unit: str
+    confidence: float | None
+
+
+class ProposalOut(BaseModel):
+    """12/18 Agent 提议、等研究员确认的动作（app/agent/actions.py）。token 原样交回确认接口。"""
+
+    action: str = "accept_suggestions"
+    token: str
+    count: int
+    rows: list[ProposalRowOut]
+    expires_at: UtcDatetime
+
+
 class AskOut(BaseModel):
     question: str
     answer: str
@@ -87,6 +109,7 @@ class AskOut(BaseModel):
     unverified_numbers: list[float] = []
     # 12/14 方法说明（RAG）：回答依据的小节（“文档 › 小节”）和文件路径（docs/methodology/…）
     sources: list[dict[str, str]] = []
+    proposal: ProposalOut | None = None
 
 
 def _check(session: Session, datapoint_id: int, body: AskIn):
@@ -141,6 +164,7 @@ def _answer(session, dp, question, body: AskIn, llm_factory, on_event=None) -> A
             "tools": [s.tool for s in answer.steps],
             "unverified_numbers": answer.unverified,  # 审计日志里也能查到哪些回答有没核对上的数
             "sources": [label for label, _ in answer.sources],
+            "proposed": len(answer.proposal.rows) if answer.proposal else 0,
         },
     )
     session.commit()
@@ -153,6 +177,18 @@ def _answer(session, dp, question, body: AskIn, llm_factory, on_event=None) -> A
         unverified_numbers=answer.unverified,
         sources=[{"label": label, "path": path} for label, path in answer.sources],
         chart=_chart(session, answer.chart),
+        proposal=_proposal(answer.proposal),
+    )
+
+
+def _proposal(p) -> ProposalOut | None:
+    if p is None:
+        return None
+    return ProposalOut(
+        token=p.token,
+        count=len(p.rows),
+        rows=[ProposalRowOut(**vars(r)) for r in p.rows],
+        expires_at=p.expires_at,
     )
 
 
@@ -190,7 +226,11 @@ def ask_question_stream(
     if error is not None:
         return error
     question = checked[1]
-    bind, actor = session.get_bind(), session.info.get("actor")
+    # 登录用户（app/auth.py 记在会话上）：审计日志记名字；12/18 提案凭证要用户 id，新会话里都要重新设
+    bind, who = (
+        session.get_bind(),
+        {k: session.info[k] for k in ("actor", "user_id") if k in session.info},
+    )
     session.close()  # 这次请求的会话不再用（问答在线程里用自己的会话）
     events: queue.Queue[str | None] = queue.Queue()
 
@@ -204,12 +244,13 @@ def ask_question_stream(
 
     def work() -> None:
         with Session(bind) as s:
-            if actor:  # 审计日志记登录用户（新会话里要重新设）
-                s.info["actor"] = actor
+            s.info.update(who)
             try:
                 dp = s.get(Datapoint, datapoint_id)
                 out = _answer(s, dp, question, body, llm_factory, on_event)
-                events.put(_sse("done", out.model_dump()))
+                events.put(
+                    _sse("done", out.model_dump(mode="json"))
+                )  # mode=json：时间等转成字符串（12/18 提案的过期时间）
             except LLMError as e:
                 message = f"The language model could not answer: {e}"
                 events.put(
@@ -255,3 +296,72 @@ def _chart(session, chart: dict | None) -> Chart | None:
             title = title.replace(c.code, c.name, 1)
             break
     return Chart(title=title, kind=chart["kind"], rows=rows)
+
+
+# ---------- 12/18 研究员确认 / 撤销 Agent 提议的动作（human-in-the-loop，见 app/agent/actions.py） ----------
+
+
+class ActionIn(BaseModel):
+    token: str = Field(min_length=1, max_length=20_000)
+
+
+class SkippedRow(BaseModel):
+    mapping_id: int
+    reason: str
+
+
+class ConfirmActionOut(BaseModel):
+    accepted: list[int]
+    skipped: list[SkippedRow]
+    undo_token: str | None  # 30 分钟内可以撤销
+
+
+class UndoActionOut(BaseModel):
+    reopened: list[int]
+    skipped: list[SkippedRow]
+
+
+def _action_error(e: actions.ActionError):
+    status = {"expired": 410, "not_yours": 403}.get(e.code, 422)
+    return api_error(status, f"proposal_{e.code}", str(e))
+
+
+@router.post(
+    "/datapoints/{datapoint_id}/ask/actions/confirm", response_model=ConfirmActionOut
+)
+def confirm_action(datapoint_id: int, body: ActionIn, session: SessionDep):
+    """只能由页面上的 Confirm 按钮调用：模型自己没有任何会改数据的工具。"""
+    if session.get(Datapoint, datapoint_id) is None:
+        return api_error(
+            404, "datapoint_not_found", f"Datapoint {datapoint_id} not found."
+        )
+    try:
+        accepted, skipped, undo_token = actions.confirm(
+            session, datapoint_id, body.token, session.info.get("user_id")
+        )
+    except actions.ActionError as e:
+        return _action_error(e)
+    session.commit()
+    return ConfirmActionOut(
+        accepted=accepted,
+        skipped=[SkippedRow(**r) for r in skipped],
+        undo_token=undo_token,
+    )
+
+
+@router.post(
+    "/datapoints/{datapoint_id}/ask/actions/undo", response_model=UndoActionOut
+)
+def undo_action(datapoint_id: int, body: ActionIn, session: SessionDep):
+    if session.get(Datapoint, datapoint_id) is None:
+        return api_error(
+            404, "datapoint_not_found", f"Datapoint {datapoint_id} not found."
+        )
+    try:
+        reopened, skipped = actions.undo(
+            session, datapoint_id, body.token, session.info.get("user_id")
+        )
+    except actions.ActionError as e:
+        return _action_error(e)
+    session.commit()
+    return UndoActionOut(reopened=reopened, skipped=[SkippedRow(**r) for r in skipped])

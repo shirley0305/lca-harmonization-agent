@@ -78,6 +78,16 @@ describe('ReviewPage', () => {
     expect(screen.queryByText('Paper')).not.toBeInTheDocument()
   })
 
+  it('reads the table again when a proposal was confirmed in Ask (12/19)', async () => {
+    const calls = backend()
+    const { rerender } = render(<ReviewPage datapoint={DP} reloadKey={0} />)
+    await screen.findByText('Grid electricity')
+    const reads = () => calls.filter((c) => c.url.includes('/mappings?')).length
+    expect(reads()).toBe(1)
+    rerender(<ReviewPage datapoint={DP} reloadKey={1} />)
+    await waitFor(() => expect(reads()).toBe(2))
+  })
+
   it('accepts the first choice of the selected rows in one go', async () => {
     const calls = backend({
       'POST /api/v1/datapoints/3/mappings/confirm': () => ({ status: 200, body: { confirmed: 2, skipped: [] } }),

@@ -105,7 +105,7 @@ Demo data with fictitious quantities and the public factor library (SEFR and lit
 - **Inventory:** file preview; automatic layout detection for 3 Excel layouts and Word report tables; column mapping (rules first, LLM for unknown headers); unit standardisation; process map
 - **Impact assessment:** factor matching agent, match-and-review page with bulk accept, manual factor entry (from a review row or the factor library), correction memory, allocation of company-wide totals (e.g. by man-days), multi-indicator calculation (GWP100, CED, ReCiPe 2016)
 - **Interpretation:** hotspots by stage and category, top contributors, completeness checks, sensitivity analysis (swap in the agent's other candidates), Monte Carlo uncertainty (95% range), data quality scoring, GHG Protocol scopes
-- **Question answering:** an agent with native function calling picks from 12 analysis tools to answer questions about a study, streams its look-ups and answer over Server-Sent Events, and takes follow-up questions (up to 10 turns); every number in an answer is checked against the tool results, and numbers that cannot be traced are answered again or flagged
+- **Question answering:** an agent with native function calling picks from 12 analysis tools to answer questions about a study, streams its look-ups and answer over Server-Sent Events, and takes follow-up questions (up to 10 turns); every number in an answer is checked against the tool results, and numbers that cannot be traced are answered again or flagged; asked to accept suggestions, the agent can only **propose** (a signed, expiring list of the exact rows), and nothing changes until the researcher reviews the rows and clicks Confirm (each row is re-checked for changes since the proposal, written to the audit log, and can be undone)
 - **Method notes (RAG):** questions about how CRADLE calculates or decides something are answered from [`docs/methodology/`](docs/methodology) (40 sections), retrieved with BM25 and optional local embeddings (bge-small via fastembed, merged with reciprocal rank fusion); the answer names the sections it used
 - **MCP server:** uses all three [Model Context Protocol](https://modelcontextprotocol.io) primitives, so MCP clients such as Claude Desktop can work with studies: 14 read-only **tools** (the model decides when to call them), **resources** the user can attach (a study summary, each method note in full) and **prompts** as ready-made tasks (check a study, explain its results, compare factor choices), with argument completion for study ids
 - **Accounts:** researcher, reviewer and administrator roles, password reset by email, audit log
@@ -113,7 +113,7 @@ Demo data with fictitious quantities and the public factor library (SEFR and lit
 
 ## Engineering
 
-- **Tests:** 688 automated tests: 526 backend (96% coverage), 158 frontend and 4 browser end-to-end tests (Playwright)
+- **Tests:** 721 automated tests: 553 backend (96% coverage), 164 frontend and 4 browser end-to-end tests (Playwright)
 - **CI:** linting, tests, coverage, security scanning (dependencies, code, container images), Docker smoke test and browser tests on every pull request
 - **CD:** every merge to `main` is deployed to AWS automatically through GitHub Actions → OIDC → SSM, with no stored cloud keys and no SSH port
 - **Operations:** health and security-header checks after each deployment, database backups with a restore check, daily disk snapshots
