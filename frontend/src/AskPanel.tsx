@@ -3,6 +3,7 @@ import { Alert, Button, Input, Spin, Tooltip, Typography } from 'antd'
 import { ApiError, askQuestionStream, type AskAnswer, type AskChart, type AskTurn, type Datapoint } from './api'
 import type { Page } from './pages'
 import { C } from './theme'
+import ProposalCard from './ProposalCard'
 import { Bar, Mono } from './ui'
 
 // 研究问答（C1，FR-22；11/3 照用户确认的效果图）：侧栏 Ask → 右侧面板，任何一页都能问当前研究。
@@ -23,7 +24,13 @@ const PAGE_CODE: Partial<Record<Page, string>> = {
 
 const SUGGESTIONS: Partial<Record<Page, string[]>> = {
   inventory: ['Which data problems are open?', 'Which activities are not classified?', 'Where does the electricity quantity come from?'],
-  review: ['Which factors still need review?', 'Which suggestions are uncertain?', 'Which activities have no suitable factor?'],
+  // 12/18：最后一个会让 Agent 提议接受（只提议，研究员在卡片上确认）
+  review: [
+    'Which factors still need review?',
+    'Which suggestions are uncertain?',
+    'Which activities have no suitable factor?',
+    'Accept the high-confidence matches',
+  ],
   // 11/3：加上不确定性（FR-34）和 GHG scope（FR-35）的问题
   results: [
     'What are the main hotspots?',
@@ -54,6 +61,7 @@ function describeStep(s: { tool: string; args: Record<string, unknown> }): strin
     uncertainty: 'The 95% range of the total',
     ghg_scopes: 'Totals by GHG scope',
     methodology: `Method notes on “${String(a.question ?? '')}”`,
+    propose_accept_suggestions: 'Suggestions that could be accepted (nothing changed)',
   }
   return text[s.tool] ?? s.tool
 }
@@ -99,7 +107,7 @@ interface Turn {
   partial?: string // 等回答时：已经到达的回答文字
 }
 
-function Answer({ turn }: { turn: Turn }) {
+function Answer({ turn, datapointId, onChanged }: { turn: Turn; datapointId: number; onChanged?: () => void }) {
   const [open, setOpen] = useState(false)
   const a = turn.answer
   return (
@@ -134,6 +142,8 @@ function Answer({ turn }: { turn: Turn }) {
               {a.unverified_numbers.map((n) => n.toLocaleString('en-US')).join(', ')}. Check before using.
             </div>
           )}
+          {/* 12/18 Agent 提议的动作：研究员确认后才执行 */}
+          {a.proposal && <ProposalCard datapointId={datapointId} proposal={a.proposal} onChanged={onChanged} />}
           {a.chart && a.chart.rows.length > 0 && <AnswerChart chart={a.chart} />}
           {a.activities.length > 0 && (
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center', marginTop: 10, fontSize: 12.5, color: C.muted }}>
@@ -196,7 +206,15 @@ const ASK_CSS = `
 .ask-chip:disabled { opacity: 0.5; cursor: default; }
 `
 
-export default function AskPanel({ datapoint, page }: { datapoint: Datapoint | null; page: Page }) {
+export default function AskPanel({
+  datapoint,
+  page,
+  onChanged,
+}: {
+  datapoint: Datapoint | null
+  page: Page
+  onChanged?: () => void // 12/19 确认 / 撤销了提议：通知 App 刷新审核页和侧栏数字
+}) {
   const [turns, setTurns] = useState<Turn[]>([])
   const [text, setText] = useState('')
   const busy = turns.some((t) => !t.answer && !t.error)
@@ -250,7 +268,7 @@ export default function AskPanel({ datapoint, page }: { datapoint: Datapoint | n
           </Typography.Paragraph>
         )}
         {turns.map((t, i) => (
-          <Answer key={i} turn={t} />
+          <Answer key={i} turn={t} datapointId={dp.id} onChanged={onChanged} />
         ))}
         <div ref={end} />
       </div>

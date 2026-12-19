@@ -997,7 +997,43 @@ export interface AskAnswer {
   unverified_numbers?: number[]
   // 12/14 方法说明（RAG）：回答依据的小节；label = “文档 › 小节”，path = docs/methodology/… 文件
   sources?: { label: string; path: string }[]
+  // 12/18 Agent 提议、等研究员确认的动作（后端 app/agent/actions.py）；没有为 null
+  proposal?: AskProposal | null
 }
+
+// 12/18 human-in-the-loop：Agent 只能提议；研究员看过这些行、点 Confirm 才执行。token 原样交回确认接口
+export interface AskProposal {
+  action: 'accept_suggestions'
+  token: string
+  count: number
+  rows: {
+    mapping_id: number
+    activity_id: number
+    activity: string
+    stage: string | null
+    factor: string
+    unit: string
+    confidence: number | null
+  }[]
+  expires_at: string
+}
+
+export interface AskActionSkipped {
+  mapping_id: number
+  reason: string
+}
+
+export const confirmAskAction = (datapointId: number, token: string) =>
+  requestJson<{ accepted: number[]; skipped: AskActionSkipped[]; undo_token: string | null }>(
+    `/api/v1/datapoints/${datapointId}/ask/actions/confirm`,
+    { method: 'POST', body: JSON.stringify({ token }) },
+  )
+
+export const undoAskAction = (datapointId: number, token: string) =>
+  requestJson<{ reopened: number[]; skipped: AskActionSkipped[] }>(
+    `/api/v1/datapoints/${datapointId}/ask/actions/undo`,
+    { method: 'POST', body: JSON.stringify({ token }) },
+  )
 
 export interface AskChart {
   title: string

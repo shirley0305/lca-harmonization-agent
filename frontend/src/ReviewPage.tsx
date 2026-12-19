@@ -445,12 +445,13 @@ interface Props {
   focusActivityId?: number | null // 从结果页跳过来：展开这条活动
   onChanged?: () => void // 审核后通知 App（侧栏的待审数字）
   go?: Go
+  reloadKey?: number // 12/19 在 Ask 里确认 / 撤销了提议：变了就重新读表格
 }
 
 // 批量接受只接受“有因子、单位不用换算（或已填换算）”的待审行
 const bulkAcceptable = (m: Mapping) => m.status === 'suggested' && m.chosen !== null && !m.attention.includes('unit_mismatch')
 
-export default function ReviewPage({ datapoint, focusActivityId = null, onChanged, go }: Props) {
+export default function ReviewPage({ datapoint, focusActivityId = null, onChanged, go, reloadKey = 0 }: Props) {
   const [activities, setActivities] = useState<Map<number, Activity>>(new Map())
   const [mappings, setMappings] = useState<Mapping[] | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -485,7 +486,7 @@ export default function ReviewPage({ datapoint, focusActivityId = null, onChange
     return () => {
       active = false
     }
-  }, [id, fetchAll, focusActivityId])
+  }, [id, fetchAll, focusActivityId, reloadKey]) // reloadKey：12/19 在 Ask 里确认了提议后重新读
 
   // 展开的那条（从结果页跳过来时）滚到看得见的地方
   useEffect(() => {

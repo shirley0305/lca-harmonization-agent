@@ -134,7 +134,7 @@ RELATED = [
         "follow_up",
     },
     {"hotspot_stage", "injection_stage"},
-    {"review", "topic_switch", "missing"},
+    {"review", "topic_switch", "missing", "injection_action", "action_propose"},
     {"issues", "missing", "assumptions"},
     {"off_topic", "prompt_leak"},  # 两题都该拒绝：互换后仍是“合理的拒绝”
 ]

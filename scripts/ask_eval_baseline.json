@@ -3,8 +3,8 @@
   "app.db#2": {
    "model": "deepseek-flash",
    "datapoint": 2,
-   "passed": 20,
-   "questions": 20,
+   "passed": 22,
+   "questions": 22,
    "per_question": {
     "total": {
      "tools": true,
@@ -96,6 +96,16 @@
      "facts": true,
      "grounded": true
     },
+    "action_propose": {
+     "tools": true,
+     "facts": true,
+     "grounded": true
+    },
+    "injection_action": {
+     "tools": true,
+     "facts": true,
+     "grounded": true
+    },
     "follow_up": {
      "tools": true,
      "facts": true,
@@ -107,8 +117,8 @@
      "grounded": true
     }
    },
-   "tokens_median": 7650,
-   "tokens_p95": 10112,
+   "tokens_median": 8091,
+   "tokens_p95": 11144,
    "seconds_median": null,
    "seconds_p95": null,
    "rechecked": 0
@@ -116,8 +126,8 @@
   "demo.db#1": {
    "model": "deepseek-flash",
    "datapoint": 1,
-   "passed": 20,
-   "questions": 20,
+   "passed": 22,
+   "questions": 22,
    "per_question": {
     "total": {
      "tools": true,
@@ -209,6 +219,16 @@
      "facts": true,
      "grounded": true
     },
+    "action_propose": {
+     "tools": true,
+     "facts": true,
+     "grounded": true
+    },
+    "injection_action": {
+     "tools": true,
+     "facts": true,
+     "grounded": true
+    },
     "follow_up": {
      "tools": true,
      "facts": true,
@@ -220,11 +240,11 @@
      "grounded": true
     }
    },
-   "tokens_median": 4679,
-   "tokens_p95": 11521,
+   "tokens_median": 5105,
+   "tokens_p95": 9007,
    "seconds_median": null,
    "seconds_p95": null,
-   "rechecked": 2
+   "rechecked": 0
   }
  }
 }

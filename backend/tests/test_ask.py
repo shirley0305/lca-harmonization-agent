@@ -168,7 +168,8 @@ def test_the_agent_looks_things_up_then_answers_with_its_sources(client, engine)
     assert found[0]["id"] == elec and found[0]["share"] == "72.6%"
     # 工具按 JSON Schema 交给接口（原生 Function Calling），answer 也是一个工具；系统提示写明默认指标
     names = [t["function"]["name"] for t in llm.tools[0]]
-    assert names == [*TOOLS, "answer"] and "gwp100" in llm.system
+    assert names == [*TOOLS, "propose_accept_suggestions", "answer"]
+    assert "gwp100" in llm.system
     assert llm.tools[0][1]["function"]["parameters"]["required"] == ["text"]
 
 

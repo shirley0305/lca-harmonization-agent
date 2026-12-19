@@ -250,6 +250,12 @@ function App() {
   // 从结果页的完整性列表点一条 flow：跳到审核页（或导入页）并定位到它
   const [focusActivity, setFocusActivity] = useState<number | null>(null)
   const changed = useCallback(() => setRefreshKey((k) => k + 1), [])
+  // 12/19 在 Ask 里确认 / 撤销了 Agent 的提议：审核页重新读表格（侧栏数字跟着 refreshKey 更新）
+  const [askChange, setAskChange] = useState(0)
+  const askChanged = useCallback(() => {
+    setAskChange((k) => k + 1)
+    changed()
+  }, [changed])
 
   const go = useCallback((p: Page) => {
     setFocusActivity(null)
@@ -396,7 +402,7 @@ function App() {
               <UploadPage key={dpKey} datapoint={datapoint} onImported={changed} go={go} />
             )}
             {page === 'review' && (
-              <ReviewPage key={dpKey} datapoint={datapoint} focusActivityId={focusActivity} onChanged={changed} go={go} />
+              <ReviewPage key={dpKey} datapoint={datapoint} focusActivityId={focusActivity} onChanged={changed} go={go} reloadKey={askChange} />
             )}
             {page === 'results' && <ResultsPage key={dpKey} datapoint={datapoint} onOpenFlow={openFlow} go={go} />}
             {page === 'factors' && <FactorsPage />}
@@ -445,7 +451,7 @@ function App() {
         // 11/6：遮罩浅一些（默认太暗，像整页被挡住），后面的页面隐约可见
         styles={{ body: { display: 'flex', flexDirection: 'column' }, mask: { background: 'rgba(23, 33, 28, 0.22)' } }}
       >
-        <AskPanel key={dpKey} datapoint={datapoint} page={page} />
+        <AskPanel key={dpKey} datapoint={datapoint} page={page} onChanged={askChanged} />
       </Drawer>
       <Drawer open={activityOpen} onClose={() => setActivityOpen(false)} title="Activity" size={520} destroyOnHidden>
         {datapoint && <RecentActivity datapointId={datapoint.id} refreshKey={refreshKey} full />}
