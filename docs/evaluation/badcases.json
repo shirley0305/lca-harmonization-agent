@@ -1,0 +1,166 @@
+{
+ "date": "2026-12-20",
+ "model": "deepseek",
+ "activities": 362,
+ "wrong_top1": 119,
+ "causes": {
+  "retrieval_miss": {
+   "n": 31,
+   "share_of_wrong": 0.2605
+  },
+  "ranked_out": {
+   "n": 40,
+   "share_of_wrong": 0.3361
+  },
+  "near_miss": {
+   "n": 47,
+   "share_of_wrong": 0.395
+  },
+  "declined": {
+   "n": 1,
+   "share_of_wrong": 0.0084
+  }
+ },
+ "confident_wrong": {
+  "threshold": 0.9,
+  "n": 9,
+  "share_of_confident": 0.0545,
+  "causes": {
+   "near_miss": 5,
+   "ranked_out": 3,
+   "retrieval_miss": 1
+  }
+ },
+ "by_industry": {
+  "cleaning": {
+   "activities": 189,
+   "top1_accuracy": 0.6243,
+   "retrieval_miss": 15,
+   "ranked_out": 24,
+   "near_miss": 32,
+   "declined": 0
+  },
+  "security": {
+   "activities": 134,
+   "top1_accuracy": 0.7836,
+   "retrieval_miss": 9,
+   "ranked_out": 7,
+   "near_miss": 12,
+   "declined": 1
+  },
+  "professional": {
+   "activities": 65,
+   "top1_accuracy": 0.5846,
+   "retrieval_miss": 9,
+   "ranked_out": 12,
+   "near_miss": 6,
+   "declined": 0
+  }
+ },
+ "by_unit": {
+  "mass": {
+   "activities": 119,
+   "top1_accuracy": 0.521,
+   "retrieval_miss": 16,
+   "ranked_out": 20,
+   "near_miss": 21,
+   "declined": 0
+  },
+  "count": {
+   "activities": 67,
+   "top1_accuracy": 0.6866,
+   "retrieval_miss": 6,
+   "ranked_out": 8,
+   "near_miss": 6,
+   "declined": 1
+  },
+  "energy": {
+   "activities": 66,
+   "top1_accuracy": 0.9848,
+   "retrieval_miss": 0,
+   "ranked_out": 0,
+   "near_miss": 1,
+   "declined": 0
+  },
+  "transport": {
+   "activities": 43,
+   "top1_accuracy": 0.5349,
+   "retrieval_miss": 4,
+   "ranked_out": 3,
+   "near_miss": 13,
+   "declined": 0
+  },
+  "missing_or_unclear": {
+   "activities": 38,
+   "top1_accuracy": 0.6316,
+   "retrieval_miss": 4,
+   "ranked_out": 8,
+   "near_miss": 2,
+   "declined": 0
+  },
+  "time": {
+   "activities": 15,
+   "top1_accuracy": 0.7333,
+   "retrieval_miss": 1,
+   "ranked_out": 0,
+   "near_miss": 3,
+   "declined": 0
+  },
+  "money": {
+   "activities": 9,
+   "top1_accuracy": 1.0,
+   "retrieval_miss": 0,
+   "ranked_out": 0,
+   "near_miss": 0,
+   "declined": 0
+  },
+  "volume_or_length": {
+   "activities": 5,
+   "top1_accuracy": 0.6,
+   "retrieval_miss": 0,
+   "ranked_out": 1,
+   "near_miss": 1,
+   "declined": 0
+  }
+ },
+ "by_direction": {
+  "input": {
+   "activities": 249,
+   "top1_accuracy": 0.6305,
+   "retrieval_miss": 22,
+   "ranked_out": 29,
+   "near_miss": 40,
+   "declined": 1
+  },
+  "not_given": {
+   "activities": 62,
+   "top1_accuracy": 0.5968,
+   "retrieval_miss": 8,
+   "ranked_out": 11,
+   "near_miss": 6,
+   "declined": 0
+  },
+  "output": {
+   "activities": 51,
+   "top1_accuracy": 0.9608,
+   "retrieval_miss": 1,
+   "ranked_out": 0,
+   "near_miss": 1,
+   "declined": 0
+  }
+ },
+ "hard_for_all_models": {
+  "models": [
+   "openai",
+   "qwen"
+  ],
+  "n": 93,
+  "share_of_wrong": 0.7815,
+  "causes": {
+   "retrieval_miss": 29,
+   "ranked_out": 33,
+   "near_miss": 30,
+   "declined": 1
+  }
+ }
+}

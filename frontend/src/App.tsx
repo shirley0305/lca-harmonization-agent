@@ -4,6 +4,7 @@ import { fetchHealth, getDashboard, type DashboardRow, type Datapoint, type Heal
 import CradleLogo from './CradleLogo'
 import DashboardPage from './DashboardPage'
 import FactorsPage from './FactorsPage'
+import AiEvaluationPage from './AiEvaluationPage'
 import GoalScopePage from './GoalScopePage'
 import AskLauncher from './AskLauncher'
 import AskPanel from './AskPanel'
@@ -35,6 +36,7 @@ const TITLES: Record<Page, string> = {
   review: 'Match & review',
   results: 'Results',
   factors: 'Emission factors',
+  ai: 'AI evaluation',
   studies: 'All studies',
   users: 'Users',
 }
@@ -344,6 +346,8 @@ function App() {
             {/* 11/3：Library 只有一项，不再单独一个分区标题；一条细线和四步隔开。侧栏列表只放“去哪一页” */}
             <div style={{ height: 1, background: C.lineSoft, margin: '12px 8px' }} />
             <NavItem icon="book" title="Emission factors" active={page === 'factors'} onClick={() => go('factors')} />
+            {/* 12/20：AI evaluation——Agent 的建议能信到什么程度（评估结果，和哪份研究无关） */}
+            <NavItem icon="gauge" title="AI evaluation" active={page === 'ai'} onClick={() => go('ai')} />
             <div style={{ flex: 1, minHeight: 24 }} />
             <NavItem icon="help" title="Guide" active={guideOpen} onClick={() => setGuideOpen(true)} />
             {/* 10/31：账号放侧栏左下角（姓名、角色；点开：Manage users（管理员）、改密码、退出） */}
@@ -406,6 +410,7 @@ function App() {
             )}
             {page === 'results' && <ResultsPage key={dpKey} datapoint={datapoint} onOpenFlow={openFlow} go={go} />}
             {page === 'factors' && <FactorsPage />}
+            {page === 'ai' && <AiEvaluationPage />}
             {page === 'users' && user.role === 'admin' && <UsersPage />}
             {page === 'studies' && (
               <>

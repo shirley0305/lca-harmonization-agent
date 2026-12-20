@@ -1,0 +1,63 @@
+{
+ "date": "2026-12-20",
+ "data": "demo file (fictitious quantities)",
+ "tables": 300,
+ "seed": 20261220,
+ "rows_per_table": 73,
+ "llm": false,
+ "header_row_found": 1.0,
+ "columns": {
+  "total": 1872,
+  "correct": 0.645,
+  "correct_but_flagged": 0.187,
+  "wrong_but_flagged": 0.168,
+  "wrong_and_not_flagged": 0.0,
+  "not_flagged_errors_by_true_meaning": {},
+  "flagged_by_true_meaning": {
+   "ignore": 328,
+   "unit": 113,
+   "stage": 92,
+   "quantity": 62,
+   "process": 36,
+   "name": 33
+  }
+ },
+ "import_without_any_review": {
+  "name": 0.89,
+  "quantity": 0.487,
+  "unit": 0.537,
+  "stage": 0.613,
+  "flow_type": 0.89,
+  "tables_refused": 33,
+  "tables_fully_correct": 0.333
+ },
+ "import_after_fixing_flagged_columns": {
+  "name": 1.0,
+  "quantity": 1.0,
+  "unit": 1.0,
+  "stage": 1.0,
+  "flow_type": 1.0,
+  "tables_refused": 0,
+  "tables_fully_correct": 1.0
+ },
+ "columns_to_check_per_table": 2.21,
+ "tables_with_nothing_to_check": 0.04,
+ "after_fixing_by_trick": {
+  "noise_number": {
+   "tables": 157,
+   "fully_correct": 1.0
+  },
+  "merged_stage": {
+   "tables": 168,
+   "fully_correct": 1.0
+  },
+  "total_rows": {
+   "tables": 90,
+   "fully_correct": 1.0
+  },
+  "title_rows": {
+   "tables": 230,
+   "fully_correct": 1.0
+  }
+ }
+}

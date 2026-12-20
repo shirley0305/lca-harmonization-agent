@@ -12,6 +12,7 @@ from fastapi.exceptions import RequestValidationError
 from app.agent import otel
 from app.agent.runner import fail_interrupted_runs
 from app.api import (
+    ai_evaluation,
     ask,
     auth,
     dashboard,
@@ -81,6 +82,7 @@ for module in (
     derivation,
     memory,
     ask,
+    ai_evaluation,
 ):
     app.include_router(module.router, dependencies=SIGNED_IN)
 

@@ -6,6 +6,8 @@
   uv run scripts/evaluate_matching.py --subset sample                   # 样例合同：完整流水线（会调用 LLM）
   uv run scripts/evaluate_matching.py                                   # 全部 362 个活动
   uv run scripts/evaluate_matching.py --memory-folds 5                 # 纠错记忆（S2）的效果：5 折模拟
+  uv run scripts/evaluate_matching.py --learning-curve                 # 学习曲线：审核过的合同越多，没见过的活动越准吗（12/20）
+  uv run scripts/evaluate_matching.py --industry-transfer              # 跨行业：只用别的行业的纠正，新行业能用上吗（12/20）
   加 --show-misses 列出没检索到 / 没选对的活动；加 --fresh 不用缓存重新问 LLM
   uv run scripts/evaluate_matching.py --check                           # 回归检查：和基线比，变差就失败（退出码 1）
   uv run scripts/evaluate_matching.py --update-baseline                 # 把这次结果存为新基线（scripts/eval_baseline.json）
@@ -45,6 +47,7 @@ import re
 import sys
 import threading
 from collections import Counter
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -176,7 +179,7 @@ def system_expansions(acts: list[dict]) -> dict[str, list[str]]:
 
     分组方式和完整流水线一致（同名、同标准单位、同方向合并），所以两边共用同一份 LLM 缓存。
     """
-    llm = CachingLLM(llm_from_env(), OUT / "match_llm_cache.json")
+    llm = CachingLLM(llm_from_env(fallback=False), OUT / "match_llm_cache.json")
     items: list[MatchItem] = []
     item_of: dict[str, int] = {}
     seen: dict[tuple, int] = {}
@@ -496,6 +499,121 @@ def memory_simulation(acts, answers, folds, llm, truth, identity, names) -> None
     print(f"details: {path}")
 
 
+# ---------- 12/20：学习曲线、跨行业泛化（结果只存汇总数字到 docs/evaluation/memory_generalization.json）----------
+
+GENERALIZATION = ROOT / "docs" / "evaluation" / "memory_generalization.json"
+CURVE_STEPS = (0, 1, 3, 6, 12, 24)  # 模拟研究员已经审核了几份合同（共 24 份）
+INDUSTRIES = ("cleaning", "security", "professional")
+
+
+def contract_order(sources: dict[str, list[str]]) -> list[str]:
+    """所有合同排一个固定的“审核顺序”：按文件名的哈希打乱（三个行业混在一起，每次都一样）。"""
+    files = sorted({f for fs in sources.values() for f in fs})
+    return sorted(files, key=lambda f: hashlib.sha256(f.encode()).hexdigest())
+
+
+def curve_sets(
+    acts: list[dict], sources: dict[str, list[str]], steps=CURVE_STEPS, folds: int = 5
+) -> tuple[list[dict], dict[int, list[dict]]]:
+    """(考试题, 每一步的记忆来源)。
+
+    考试题 = 第 0 份（fold_of）的活动，固定不变；记忆只来自其余活动里、出现在前 k 份合同中的
+    （研究员审核那 k 份合同时改过的）。考试题自己从不进记忆 → 量的是“没见过的活动”能不能受益。
+    """
+    test = [a for a in acts if fold_of(a["activity_id"], folds) == 0]
+    pool = [a for a in acts if fold_of(a["activity_id"], folds) != 0]
+    order = contract_order(sources)
+    memory = {}
+    for k in steps:
+        seen = set(order[:k])
+        memory[k] = [a for a in pool if seen & set(sources.get(a["activity_id"], []))]
+    return test, memory
+
+
+def industry_sets(acts: list[dict], industry: str) -> tuple[list[dict], list[dict]]:
+    """(只属于这个行业的活动, 完全不属于这个行业的活动 = 记忆来源)。跨行业出现的活动两边都不放。"""
+    test = [a for a in acts if a["industry"] == industry]
+    others = [a for a in acts if industry not in a["industry"].split(";")]
+    return test, others
+
+
+def _rates(rows: list[dict]) -> dict:
+    answered, top1, top3, failed = score(rows)
+    return {
+        "activities": len(rows),
+        "failed": failed,
+        "top1": round(100 * top1 / answered, 1) if answered else None,
+        "top3": round(100 * top3 / answered, 1) if answered else None,
+    }
+
+
+def _save_generalization(key: str, value) -> None:
+    data = (
+        json.loads(GENERALIZATION.read_text("utf-8")) if GENERALIZATION.exists() else {}
+    )
+    data[key] = value | {"date": datetime.now(UTC).date().isoformat()}
+    GENERALIZATION.parent.mkdir(parents=True, exist_ok=True)
+    GENERALIZATION.write_text(json.dumps(data, indent=1) + "\n", encoding="utf-8")
+    print(f"saved: {GENERALIZATION.relative_to(ROOT)}")
+
+
+def learning_curve(acts, answers, llm, truth, identity, names) -> None:
+    sources = {
+        r["activity_id"]: [s for s in r["source_files"].split(";") if s]
+        for r in read_csv("activity_sources.csv")
+    }
+    test, memory = curve_sets(acts, sources)
+    total = len(contract_order(sources))
+    points = []
+    for k, mem in memory.items():
+        print(f"{k:2d}/{total} contracts reviewed: memory from {len(mem)} activities …")
+        try:
+            rows, _ = match_and_score(
+                test, llm, truth, identity, names, answers, memory_from=mem or None
+            )
+        finally:
+            llm.save()
+        r = _rates(rows) | {
+            "contracts_reviewed": k,
+            "memory_activities": len(mem),
+            "with_similar_memory": sum(x["memory"] != "none" for x in rows),
+        }
+        points.append(r)
+        print(
+            f"   Top-1 {r['top1']}%  Top-3 {r['top3']}%  ({r['with_similar_memory']} test activities had a similar correction)"
+        )
+    _save_generalization(
+        "learning_curve",
+        {"test_activities": len(test), "contracts": total, "points": points},
+    )
+
+
+def industry_transfer(acts, answers, llm, truth, identity, names) -> None:
+    result = {}
+    for industry in INDUSTRIES:
+        test, others = industry_sets(acts, industry)
+        print(
+            f"{industry}: {len(test)} activities, memory from {len(others)} in other industries …"
+        )
+        try:
+            plain, _ = match_and_score(test, llm, truth, identity, names, answers)
+            moved, _ = match_and_score(
+                test, llm, truth, identity, names, answers, memory_from=others
+            )
+        finally:
+            llm.save()
+        result[industry] = {
+            "without_memory": _rates(plain),
+            "memory_from_other_industries": _rates(moved)
+            | {"with_similar_memory": sum(x["memory"] != "none" for x in moved)},
+        }
+        print(f"   without memory {result[industry]['without_memory']}")
+        print(
+            f"   other-industry memory {result[industry]['memory_from_other_industries']}"
+        )
+    _save_generalization("industry_transfer", result)
+
+
 def recurring_activities(acts: list[dict]) -> None:
     """同一活动（名字 + 单位）出现在几个合同里：出现 ≥ 2 次的，真实使用中第一次纠正后以后都命中原题。"""
     sources = {
@@ -568,6 +686,16 @@ def main() -> None:
         "--review",
         metavar="LABEL",
         help="复核 Agent：compare_models.json 里的模型 label",
+    )
+    ap.add_argument(
+        "--learning-curve",
+        action="store_true",
+        help="学习曲线：审核过 0–24 份合同后，没见过的活动准确率（会调用 LLM）",
+    )
+    ap.add_argument(
+        "--industry-transfer",
+        action="store_true",
+        help="跨行业：只用其他行业的纠正当记忆（会调用 LLM）",
     )
     args = ap.parse_args()
     if args.expand_batch:
@@ -653,7 +781,15 @@ def main() -> None:
         return
 
     # ---- 完整流水线：内存数据库 + 系统里的 run_matching ----
-    llm = CachingLLM(llm_from_env(), OUT / "match_llm_cache.json", fresh=args.fresh)
+    llm = CachingLLM(
+        llm_from_env(fallback=False), OUT / "match_llm_cache.json", fresh=args.fresh
+    )
+    if args.learning_curve:
+        learning_curve(acts, answers, llm, truth, identity, names)
+        return
+    if args.industry_transfer:
+        industry_transfer(acts, answers, llm, truth, identity, names)
+        return
     if args.memory_folds:
         memory_simulation(acts, answers, args.memory_folds, llm, truth, identity, names)
         recurring_activities(acts)

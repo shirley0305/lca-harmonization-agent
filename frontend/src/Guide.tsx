@@ -86,6 +86,17 @@ const GUIDES: Record<Page, Section> = {
     ],
     note: 'Factors cannot be edited or deleted, because results, exports and the audit log refer to them. If a value is wrong, add a corrected factor and pick it instead.',
   },
+  ai: {
+    title: 'AI evaluation',
+    what: 'How far the agent can be trusted: its suggestions compared with an LCA expert’s own choices on real contracts. The same for every study.',
+    how: [
+      'Confidence: at 0.9 and above the first suggestion is usually right; in the overconfident bands (amber) check every suggestion.',
+      'Where misses come from: many misses have the expert’s factor among the other two suggestions – open the row in Match & review.',
+      'Which activities need a closer look: units with lower accuracy (amber) deserve a second look.',
+      'Spreadsheets and corrections: check the columns flagged on import; each correction you make is remembered for similar activities.',
+    ],
+    note: 'The numbers come from the evaluation scripts and change only when they are run again. They are measured on one expert’s choices, so they may be optimistic.',
+  },
   studies: {
     title: 'All studies',
     what: 'Every datapoint of every project and how far it is through the four steps.',

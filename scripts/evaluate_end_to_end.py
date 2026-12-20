@@ -1073,7 +1073,7 @@ def main(argv: list[str] | None = None) -> None:
     if args.categories == "system":
         from app.agent.llm import llm_from_env
 
-        llm = llm_from_env()
+        llm = llm_from_env(fallback=False)
 
     reports, skipped = check_files(files, args.factors, llm)
     write_report(reports, skipped, args.out, args.categories)
