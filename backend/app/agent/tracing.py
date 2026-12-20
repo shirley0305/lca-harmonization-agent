@@ -66,6 +66,14 @@ def identify_step(system: str) -> tuple[str, str]:
     return "other", fingerprint(system)
 
 
+def _served_by(inner: LLMClient, default: str) -> tuple[str, str | None]:
+    """(实际回答的模型, 切换原因)。包了 FallbackLLM 时可能是备用模型；普通客户端就是它自己。"""
+    return (
+        getattr(inner, "last_model", None) or default,
+        getattr(inner, "last_fallback", None),
+    )
+
+
 def _usage(inner: LLMClient, total: int) -> tuple[int, int]:
     """输入 / 输出 token。真客户端有 last_usage；假 LLM 没有 → 总数都算输入。"""
     usage = getattr(inner, "last_usage", None)
@@ -121,6 +129,10 @@ class TracingLLM:
     def _annotate(self, span, status, tokens: int, request: str, response: str | None):
         """给 LLM span 加上结果：token、状态；开了内容采集才放原文。"""
         input_tokens, output_tokens = _usage(self.inner, tokens)
+        model, fallback = _served_by(self.inner, self.model)
+        span.set_attribute("gen_ai.response.model", model)
+        if fallback:
+            span.set_attribute("cradle.fallback", fallback)
         span.set_attribute("gen_ai.usage.input_tokens", input_tokens)
         span.set_attribute("gen_ai.usage.output_tokens", output_tokens)
         span.set_attribute("cradle.status", status.value)
@@ -203,11 +215,16 @@ class TracingLLM:
         tokens: int,
     ) -> None:
         input_tokens, output_tokens = _usage(self.inner, tokens)
+        model, fallback = _served_by(self.inner, self.model)
+        # 备用模型答的：成功时 error 一栏写切换原因，答坏了写在原错误前面（两边都失败时原错误里已写明）
+        if fallback and not (error or "").startswith("Both models failed"):
+            note = f"Fallback to {model}: {fallback}"
+            error = note if error is None else f"{note}. {error}"
         row = {
             "step": step,
             "datapoint_id": self._datapoint_id,
             "agent_run_id": self._agent_run_id,
-            "model": self.model,
+            "model": model,
             "status": status,
             "input_tokens": input_tokens,
             "output_tokens": output_tokens,

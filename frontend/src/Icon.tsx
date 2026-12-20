@@ -23,6 +23,7 @@ const PATHS = {
   input: <><path d="M12 4v12M7 11l5 5 5-5" /><path d="M5 20h14" /></>,
   output: <><path d="M12 20V8M7 13l5-5 5 5" /><path d="M5 4h14" /></>,
   search: <><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></>,
+  gauge: <><path d="M4.5 17a8.5 8.5 0 1 1 15 0" /><path d="m12 13 4-4" /><circle cx="12" cy="13" r="1.3" fill="currentColor" /></>,
   book: <><path d="M4 19.5V5a2 2 0 0 1 2-2h14v15H6a2 2 0 0 0-2 2Z" /><path d="M8 7h8" /></>,
   chat: (
     <>

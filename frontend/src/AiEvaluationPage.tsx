@@ -1,0 +1,614 @@
+import { useEffect, useState } from 'react'
+import { Alert, Spin } from 'antd'
+import {
+  getAiEvaluation,
+  type AiEvaluation,
+  type Badcases,
+  type Calibration,
+  type Harmonization,
+  type IndustryTransfer,
+  type MemoryGeneralization,
+  type RunCosts,
+} from './api'
+import { C, CARD, FONT_DISPLAY, FONT_MONO, NUM, SHADES } from './theme'
+import { Bar, Card, PageHeader } from './ui'
+
+// Library → AI evaluation（12/20，11 号计划第 ③ 项）：Agent 的建议能信到什么程度——给研究员决定“哪些要细看”。
+// 数字全部来自评估脚本写的 docs/evaluation/*.json（GET /ai-evaluation），讲的是 Agent 本身，不是某一份研究。
+// 每张卡片同一个结构：问题当标题 → 怎么测的 → 图或表 → “What it means”（由数据算出来，重跑评估后文字跟着变）。
+// 某项还没测 → 那张卡片说“Not measured yet”和要跑的命令，不显示假数字。
+
+const pct = (x: number | null | undefined, digits = 0) => (x == null ? '–' : `${(x * 100).toFixed(digits)}%`)
+const band = (lo: number, hi: number) => (lo <= 0 ? `< ${hi.toFixed(1)}` : hi >= 1 ? `≥ ${lo.toFixed(2)}` : `${lo}–${hi}`)
+const MIN_GROUP = 30 // 按单位的准确率：少于 30 条的组波动太大，不列
+const UNIT_LABELS: Record<string, string> = {
+  energy: 'Energy (kWh, MJ)',
+  mass: 'Weight (kg)',
+  count: 'Count (unit, piece)',
+  transport: 'Transport (km)',
+  time: 'Time (h)',
+  money: 'Money (USD, SGD)',
+  volume_or_length: 'Volume or length',
+  missing_or_unclear: 'Unit missing or unclear',
+}
+// 版面：页面宽时 4 个指标一行、下面三张卡一行；窄时 2 个一行、卡片一张一行（不留 3+1、2+1 的孤卡）
+const LAYOUT_CSS = `
+.ai-eval { container-type: inline-size; display: grid; gap: 16px; }
+.ai-eval .kpis { display: grid; gap: 16px; grid-template-columns: repeat(4, 1fr); }
+.ai-eval .pair { display: grid; gap: 16px; grid-template-columns: repeat(2, 1fr); }
+.ai-eval .trio { display: grid; gap: 16px; grid-template-columns: repeat(3, 1fr); }
+@container (max-width: 1000px) {
+  .ai-eval .kpis { grid-template-columns: repeat(2, 1fr); }
+  .ai-eval .pair, .ai-eval .trio { grid-template-columns: 1fr; }
+}
+`
+// 评估脚本用的模型标签 → 给人看的名字
+const MODEL_LABELS: Record<string, string> = { deepseek: 'DeepSeek', openai: 'OpenAI', qwen: 'Qwen' }
+const INDUSTRY_LABELS: Record<string, string> = { cleaning: 'Cleaning', security: 'Security', professional: 'Professional services' }
+
+export default function AiEvaluationPage() {
+  const [data, setData] = useState<AiEvaluation | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  useEffect(() => {
+    getAiEvaluation()
+      .then(setData)
+      .catch((e: Error) => setError(e.message))
+  }, [])
+
+  const measured = data?.calibration?.date ?? data?.badcases?.date
+  return (
+    <>
+      <PageHeader
+        title="AI evaluation"
+        subtitle={
+          <>
+            How far the agent's suggestions can be trusted, measured against an LCA expert's own choices on{' '}
+            {data?.badcases?.activities ?? 'real'} activities from cleaning, security and professional-services contracts. It
+            describes the agent, not this study.
+            {data?.model && (
+              <span style={{ display: 'block', marginTop: 4, color: C.muted, fontSize: 13.5 }}>
+                Model {MODEL_LABELS[data.model] ?? data.model}
+                {measured && <> · measured {measured}</>} · the numbers change only when the evaluation is run again
+              </span>
+            )}
+          </>
+        }
+      />
+      {error && <Alert type="error" showIcon title={error} style={{ marginBottom: 16 }} />}
+      {!data && !error && <Spin />}
+      {data && <Body data={data} />}
+    </>
+  )
+}
+
+function Body({ data }: { data: AiEvaluation }) {
+  const { calibration, badcases, harmonization, run_costs, memory } = data
+  return (
+    <div className="ai-eval">
+      <style>{LAYOUT_CSS}</style>
+      <Headline calibration={calibration} badcases={badcases} harmonization={harmonization} runCosts={run_costs} />
+      <div className="pair">
+        <ConfidenceCard calibration={calibration} />
+        <MissesCard badcases={badcases} />
+      </div>
+      <div className="trio">
+        <UnitsCard badcases={badcases} />
+        <SpreadsheetCard harmonization={harmonization} />
+        <LearningCard memory={memory} />
+      </div>
+      <p style={{ color: C.faint, fontSize: 12.5, margin: '4px 2px 0', lineHeight: 1.5 }}>
+        From the evaluation scripts in the repository (results in docs/evaluation). Some ranking rules were written after
+        seeing the same expert data, so accuracy may be optimistic; groups with few activities move a lot when one answer
+        changes.
+      </p>
+    </div>
+  )
+}
+
+// ---------- 四个关键数字 ----------
+
+function Headline({
+  calibration,
+  badcases,
+  harmonization,
+  runCosts,
+}: {
+  calibration: Calibration | null
+  badcases: Badcases | null
+  harmonization: Harmonization | null
+  runCosts: RunCosts | null
+}) {
+  // Top-3 = 第 1 名对 + “前 3 里但不是第 1” 的；由错题归因算（同一次评估）
+  const top3 = badcases
+    ? (badcases.activities - badcases.wrong_top1 + badcases.causes.near_miss.n) / badcases.activities
+    : null
+  const confident = calibration?.thresholds.find((t) => t.threshold === 0.9)
+  const est = runCosts?.estimate_for_70_activities
+  const items = [
+    {
+      label: 'First suggestion matches the expert',
+      value: pct(calibration?.top1_accuracy),
+      note: top3 != null ? `${pct(top3)} within the top 3` : undefined,
+    },
+    {
+      label: 'Suggestions with confidence ≥ 0.9 that match',
+      value: pct(confident?.accuracy, 1),
+      note: confident ? `${pct(confident.share)} of all suggestions` : undefined,
+    },
+    {
+      label: 'Spreadsheet columns read wrongly without a warning',
+      value: harmonization ? String(Math.round(harmonization.columns.wrong_and_not_flagged * harmonization.columns.total)) : '–',
+      note: harmonization ? `in ${harmonization.tables} messy test tables` : undefined,
+    },
+    {
+      label: 'Agent time for a 70-activity contract',
+      value: est ? `~${Math.max(1, Math.round(est.seconds / 60))} min` : '–',
+      note: est ? 'classify + match, measured on the demo contract' : undefined,
+    },
+  ]
+  return (
+    <div className="kpis">
+      {items.map((k) => (
+        <section key={k.label} aria-label={k.label} style={{ ...CARD, padding: '18px 22px' }}>
+          <div style={{ fontSize: 13.5, color: C.muted, lineHeight: 1.4, minHeight: 38 }}>{k.label}</div>
+          <div style={{ fontFamily: FONT_DISPLAY, fontSize: 32, fontWeight: 600, color: C.ink, margin: '6px 0 2px', ...NUM }}>
+            {k.value}
+          </div>
+          {k.note && <div style={{ fontSize: 13, color: C.soft }}>{k.note}</div>}
+        </section>
+      ))}
+    </div>
+  )
+}
+
+// ---------- 卡片的共同结构 ----------
+
+function Section({
+  title,
+  how,
+  meaning,
+  children,
+}: {
+  title: string
+  how: string
+  meaning?: React.ReactNode
+  children: React.ReactNode
+}) {
+  return (
+    <Card title={title} padding="6px 24px 20px" ariaLabel={title}>
+      <p style={{ margin: '0 0 14px', color: C.muted, fontSize: 13.5, lineHeight: 1.45 }}>{how}</p>
+      {children}
+      {meaning && (
+        <div style={{ marginTop: 14, paddingTop: 12, borderTop: `1px solid ${C.lineSoft}`, fontSize: 14, color: C.soft, lineHeight: 1.5 }}>
+          <span style={{ fontWeight: 600, color: C.ink }}>What it means: </span>
+          {meaning}
+        </div>
+      )}
+    </Card>
+  )
+}
+
+function NotMeasured({ command }: { command: string }) {
+  return (
+    <div style={{ background: C.canvas, borderRadius: 12, padding: 14, fontSize: 13.5, color: C.soft, lineHeight: 1.6 }}>
+      <span style={{ color: C.amber }}>● Not measured yet.</span> It appears here once this has been run:
+      <code style={{ display: 'block', marginTop: 6, fontFamily: FONT_MONO, fontSize: 12.5 }}>{command}</code>
+    </div>
+  )
+}
+
+const OVERCONFIDENT = 0.2 // 实际准确率比声称的低 20 个点以上 = 过于自信（图里用琥珀色）
+
+// ---------- 置信度可信吗 ----------
+
+function ConfidenceCard({ calibration }: { calibration: Calibration | null }) {
+  const title = 'Can the confidence be trusted?'
+  const how = 'For each confidence band: what the agent claimed, and how often its first suggestion was actually right.'
+  if (!calibration) {
+    return (
+      <Section title={title} how={how}>
+        <NotMeasured command="uv run scripts/evaluate_calibration.py" />
+      </Section>
+    )
+  }
+  const over = calibration.bins.filter((b) => b.mean_confidence - b.accuracy >= OVERCONFIDENT)
+  const t = calibration.lowest_threshold_meeting_target
+  const atT = calibration.thresholds.find((x) => x.threshold === 0.9)
+  const meaning = (
+    <>
+      {atT?.accuracy != null && (
+        <>
+          At 0.9 and above, {pct(atT.accuracy, 1)} of suggestions match the expert
+          {t != null && t <= 0.9 ? ' – the 0.9 line in Match & review is a safe place to trust them' : ''}.{' '}
+        </>
+      )}
+      {over.length > 0 && (
+        <>
+          Between {over[0].range[0]} and {over[over.length - 1].range[1]} the agent is overconfident (claims about{' '}
+          {pct(avg(over.map((b) => b.mean_confidence)))}, right about {pct(avg(over.map((b) => b.accuracy)))}): check these
+          carefully.
+        </>
+      )}
+    </>
+  )
+  return (
+    <Section title={title} how={how} meaning={meaning}>
+      <CalibrationChart calibration={calibration} />
+    </Section>
+  )
+}
+
+const avg = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / xs.length
+
+function CalibrationChart({ calibration }: { calibration: Calibration }) {
+  const bins = calibration.bins
+  const W = 520
+  const H = 220
+  const left = 40
+  const base = 180
+  const top = 20
+  const slot = (W - left) / bins.length
+  const y = (v: number) => base - v * (base - top)
+  return (
+    <figure style={{ margin: 0 }}>
+      <svg viewBox={`0 0 ${W} ${H}`} width="100%" style={{ maxWidth: 600, display: 'block' }} role="img" aria-label="Claimed and actual accuracy by confidence band">
+        {[0, 0.5, 1].map((v) => (
+          <g key={v}>
+            <line x1={left} x2={W} y1={y(v)} y2={y(v)} stroke={v === 0 ? C.line : C.lineSoft} />
+            <text x={left - 6} y={y(v) + 4} textAnchor="end" fontSize={11} fill={C.muted}>
+              {v * 100}%
+            </text>
+          </g>
+        ))}
+        {bins.map((b, i) => {
+          const x = left + i * slot + slot / 2
+          const overconfident = b.mean_confidence - b.accuracy >= OVERCONFIDENT
+          return (
+            <g key={b.range.join('-')}>
+              <title>{`${band(b.range[0], b.range[1])}: claimed ${pct(b.mean_confidence)}, right ${pct(b.accuracy)} of ${b.n} (95% CI ${pct(b.ci95[0])}–${pct(b.ci95[1])})`}</title>
+              <rect x={x - 25} y={y(b.mean_confidence)} width={24} height={base - y(b.mean_confidence)} rx={3} fill={SHADES[3]} />
+              <rect
+                x={x + 1}
+                y={y(b.accuracy)}
+                width={24}
+                height={base - y(b.accuracy)}
+                rx={3}
+                fill={overconfident ? C.amber : SHADES[0]}
+                opacity={overconfident ? 0.75 : 1}
+              />
+              <text x={x} y={base + 16} textAnchor="middle" fontSize={11} fill={C.soft}>
+                {band(b.range[0], b.range[1])}
+              </text>
+              <text x={x} y={base + 30} textAnchor="middle" fontSize={10.5} fill={C.muted}>
+                {b.n}
+              </text>
+            </g>
+          )
+        })}
+      </svg>
+      <Legend
+        items={[
+          [SHADES[3], 'claimed'],
+          [SHADES[0], 'actually right'],
+          [C.amber, 'overconfident'],
+        ]}
+        note="small numbers = suggestions in the band"
+      />
+    </figure>
+  )
+}
+
+function Legend({ items, note }: { items: [string, string][]; note?: string }) {
+  return (
+    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px 16px', fontSize: 12.5, color: C.soft, marginTop: 6 }}>
+      {items.map(([color, label]) => (
+        <span key={label} style={{ whiteSpace: 'nowrap' }}>
+          <span style={{ display: 'inline-block', width: 10, height: 10, borderRadius: 3, background: color, marginRight: 6, verticalAlign: -1 }} />
+          {label}
+        </span>
+      ))}
+      {note && <span style={{ marginLeft: 'auto', color: C.faint }}>{note}</span>}
+    </div>
+  )
+}
+
+// ---------- 错在哪一步 ----------
+
+const CAUSES: { key: keyof Badcases['causes']; label: string; color: string }[] = [
+  { key: 'retrieval_miss', label: "Expert's factor never found by the search", color: C.leafPale },
+  { key: 'ranked_out', label: 'Found, but not ranked in the top 3', color: SHADES[1] },
+  { key: 'near_miss', label: 'In the top 3, not first – one click to fix', color: SHADES[3] },
+  { key: 'declined', label: 'Said no suitable factor exists', color: C.lineSoft },
+]
+
+function MissesCard({ badcases }: { badcases: Badcases | null }) {
+  const title = 'Where do the misses come from?'
+  if (!badcases) {
+    return (
+      <Section title={title} how="First suggestions that differ from the expert, by the step where they went wrong.">
+        <NotMeasured command="uv run scripts/analyze_badcases.py" />
+      </Section>
+    )
+  }
+  const hard = badcases.hard_for_all_models
+  const near = badcases.causes.near_miss
+  const meaning = (
+    <>
+      {near.n > 0 && <>{pct(near.share_of_wrong)} of the misses have the expert's factor among the other two suggestions. </>}
+      {hard && hard.share_of_wrong != null && (
+        <>
+          {pct(hard.share_of_wrong)} are wrong for every model tested ({hard.models.length + 1}), so they come from the
+          expert's own conventions or thin activity descriptions rather than from the model – switching models helps little.
+        </>
+      )}
+    </>
+  )
+  return (
+    <Section
+      title={title}
+      how={`The ${badcases.wrong_top1} first suggestions (of ${badcases.activities}) that differ from the expert, by the step where they went wrong.`}
+      meaning={meaning}
+    >
+      <div style={{ display: 'flex', height: 26, borderRadius: 8, overflow: 'hidden', marginBottom: 10 }} aria-hidden>
+        {CAUSES.filter((c) => (badcases.causes[c.key].share_of_wrong ?? 0) >= 0.05).map((c) => (
+          <div
+            key={c.key}
+            style={{
+              width: pct(badcases.causes[c.key].share_of_wrong, 1),
+              background: c.color,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              fontSize: 12,
+              fontWeight: 600,
+              color: C.pine,
+            }}
+          >
+            {pct(badcases.causes[c.key].share_of_wrong)}
+          </div>
+        ))}
+      </div>
+      <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 14 }}>
+        <tbody>
+          {CAUSES.map((c) => (
+            <tr key={c.key} style={{ borderBottom: `1px solid ${C.lineSoft}` }}>
+              <td style={{ padding: '7px 0', color: c.key === 'declined' ? C.muted : C.ink }}>
+                <span style={{ display: 'inline-block', width: 10, height: 10, borderRadius: 3, background: c.color, marginRight: 8 }} />
+                {c.label}
+              </td>
+              <td style={{ textAlign: 'right', ...NUM }}>{badcases.causes[c.key].n}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </Section>
+  )
+}
+
+// ---------- 按单位类别 ----------
+
+function UnitsCard({ badcases }: { badcases: Badcases | null }) {
+  const title = 'Which activities need a closer look?'
+  const how = `First suggestion matches the expert, by the kind of unit (groups of ${MIN_GROUP}+ activities).`
+  if (!badcases) {
+    return (
+      <Section title={title} how={how}>
+        <NotMeasured command="uv run scripts/analyze_badcases.py" />
+      </Section>
+    )
+  }
+  const rows = Object.entries(badcases.by_unit)
+    .filter(([, g]) => g.activities >= MIN_GROUP && g.top1_accuracy != null)
+    .sort((a, b) => (b[1].top1_accuracy ?? 0) - (a[1].top1_accuracy ?? 0))
+  const weakest = rows[rows.length - 1]
+  const best = rows[0]
+  const meaning =
+    rows.length > 1 ? (
+      <>
+        {UNIT_LABELS[best[0]] ?? best[0]} is the safest ({pct(best[1].top1_accuracy)}); look harder at{' '}
+        {(UNIT_LABELS[weakest[0]] ?? weakest[0]).toLowerCase()} ({pct(weakest[1].top1_accuracy)}), where the expert often picks a
+        material or a proxy product.
+      </>
+    ) : undefined
+  return (
+    <Section title={title} how={how} meaning={meaning}>
+      <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 14 }}>
+        <thead>
+          <tr style={{ color: C.muted, fontSize: 12.5, textAlign: 'left' }}>
+            <th style={{ fontWeight: 500, padding: '0 0 6px' }}>Unit</th>
+            <th style={{ fontWeight: 500, textAlign: 'right' }}>Activities</th>
+            <th style={{ width: '38%' }} />
+            <th style={{ fontWeight: 500, textAlign: 'right' }}>Match</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map(([key, g]) => (
+            <tr key={key} style={{ borderTop: `1px solid ${C.lineSoft}` }}>
+              <td style={{ padding: '7px 0', whiteSpace: 'nowrap' }}>{UNIT_LABELS[key] ?? key}</td>
+              <td style={{ textAlign: 'right', ...NUM }}>{g.activities}</td>
+              <td style={{ padding: '0 10px' }}>
+                <Bar share={g.top1_accuracy ?? 0} color={(g.top1_accuracy ?? 0) < 0.6 ? C.amber : C.leafSoft} height={8} />
+              </td>
+              <td style={{ textAlign: 'right', ...NUM }}>{pct(g.top1_accuracy)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </Section>
+  )
+}
+
+// ---------- 脏表格 ----------
+
+function SpreadsheetCard({ harmonization: h }: { harmonization: Harmonization | null }) {
+  const title = 'Are messy spreadsheets read correctly?'
+  if (!h) {
+    return (
+      <Section title={title} how="Generated tables with odd headers, extra columns, numbers as text, merged cells and total rows.">
+        <NotMeasured command="uv run scripts/evaluate_harmonization.py" />
+      </Section>
+    )
+  }
+  const silent = Math.round(h.columns.wrong_and_not_flagged * h.columns.total)
+  const rows: [string, string, boolean?][] = [
+    ['Header row found', pct(h.header_row_found)],
+    ['Columns wrong and not flagged', String(silent)],
+    ['Columns flagged for you, per table', h.columns_to_check_per_table.toFixed(1)],
+    ['Tables fully correct after fixing the flagged columns', pct(h.import_after_fixing_flagged_columns.tables_fully_correct)],
+    ['… if imported without looking', pct(h.import_without_any_review.tables_fully_correct), true],
+  ]
+  return (
+    <Section
+      title={title}
+      how={`${h.tables} generated tables: odd headers, extra columns, numbers as text, merged cells, total and blank rows.`}
+      meaning={
+        silent === 0 ? (
+          <>Every uncertain column is flagged on the import page: check those few and the whole table is read correctly.</>
+        ) : (
+          <>Some columns were read wrongly without a flag: check the column mapping on import.</>
+        )
+      }
+    >
+      <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 14 }}>
+        <tbody>
+          {rows.map(([label, value, muted]) => (
+            <tr key={label} style={{ borderBottom: `1px solid ${C.lineSoft}`, color: muted ? C.muted : undefined }}>
+              <td style={{ padding: '7px 0' }}>{label}</td>
+              <td style={{ textAlign: 'right', ...NUM }}>{value}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </Section>
+  )
+}
+
+// ---------- 会不会从纠正里学习 ----------
+
+function LearningCard({ memory }: { memory: MemoryGeneralization | null }) {
+  const title = 'Does it learn from your corrections?'
+  const curve = memory?.learning_curve
+  if (!curve || curve.points.length < 2) {
+    return (
+      <Section title={title} how="Accuracy on unseen activities as reviewed contracts add corrections.">
+        <NotMeasured command="uv run scripts/evaluate_matching.py --learning-curve" />
+      </Section>
+    )
+  }
+  const pts = curve.points
+  const first = pts[0]
+  const second = pts[1]
+  const last = pts[pts.length - 1]
+  const transfer = memory?.industry_transfer
+  const industries = transfer
+    ? Object.entries(transfer).filter(
+        (e): e is [string, IndustryTransfer] => typeof e[1] === 'object' && e[1] !== null && 'without_memory' in e[1],
+      )
+    : []
+  const gainFirst = (second.top1 ?? 0) - (first.top1 ?? 0)
+  const gainAll = (last.top1 ?? 0) - (first.top1 ?? 0)
+  const meaning = (
+    <>
+      {gainAll > 0 && gainFirst >= gainAll / 2 ? (
+        <>Most of the gain comes after the first reviewed contract. </>
+      ) : gainAll > 0 ? (
+        <>Accuracy keeps rising as more contracts are reviewed. </>
+      ) : (
+        <>Corrections have not raised accuracy on unseen activities yet. </>
+      )}
+      {industries.length > 0 && (
+        <>Corrections help mainly within the same industry, so the first contracts of a new industry need the closest review.</>
+      )}
+    </>
+  )
+  return (
+    <Section
+      title={title}
+      how={`Accuracy on ${curve.test_activities} unseen activities as reviewed contracts add corrections.`}
+      meaning={meaning}
+    >
+      <LearningChart points={pts} contracts={curve.contracts} />
+      {industries.length > 0 && (
+        <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13, marginTop: 10 }}>
+          <thead>
+            <tr style={{ color: C.muted, fontSize: 12, textAlign: 'left' }}>
+              <th style={{ fontWeight: 500, padding: '0 0 4px' }}>Corrections only from other industries</th>
+              <th style={{ fontWeight: 500, textAlign: 'right' }}>Before</th>
+              <th style={{ fontWeight: 500, textAlign: 'right' }}>After</th>
+            </tr>
+          </thead>
+          <tbody>
+            {industries.map(([key, r]) => (
+              <tr key={key} style={{ borderTop: `1px solid ${C.lineSoft}` }}>
+                <td style={{ padding: '5px 0' }}>{INDUSTRY_LABELS[key] ?? key}</td>
+                <td style={{ textAlign: 'right', ...NUM }}>{fmtRate(r.without_memory.top1)}</td>
+                <td style={{ textAlign: 'right', ...NUM }}>{fmtRate(r.memory_from_other_industries.top1)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </Section>
+  )
+}
+
+// 记忆评估存的是百分数（63.4），其他文件是比例（0.634）
+const fmtRate = (v: number | null) => (v == null ? '–' : `${Math.round(v)}%`)
+
+function LearningChart({ points, contracts }: { points: { contracts_reviewed: number; top1: number | null; top3: number | null }[]; contracts: number }) {
+  const W = 310
+  const H = 150
+  const left = 34
+  const right = 8
+  const base = 118
+  const topY = 8
+  const values = points.flatMap((p) => [p.top1, p.top3]).filter((v): v is number => v != null)
+  const lo = Math.max(0, Math.floor((Math.min(...values) - 5) / 10) * 10)
+  const hi = Math.min(100, Math.ceil((Math.max(...values) + 5) / 10) * 10)
+  const x = (c: number) => left + (c / Math.max(contracts, 1)) * (W - left - right)
+  const y = (v: number) => base - ((v - lo) / (hi - lo)) * (base - topY)
+  const line = (key: 'top1' | 'top3') =>
+    points
+      .filter((p) => p[key] != null)
+      .map((p) => `${x(p.contracts_reviewed).toFixed(1)},${y(p[key] as number).toFixed(1)}`)
+      .join(' ')
+  const first = points[0]
+  const last = points[points.length - 1]
+  return (
+    <figure style={{ margin: 0 }}>
+      <svg viewBox={`0 0 ${W} ${H}`} width="100%" style={{ maxWidth: 420, display: 'block' }} role="img" aria-label="Top-1 and Top-3 as more contracts are reviewed">
+        {[lo, (lo + hi) / 2, hi].map((v) => (
+          <g key={v}>
+            <line x1={left} x2={W - right} y1={y(v)} y2={y(v)} stroke={v === lo ? C.line : C.lineSoft} />
+            <text x={left - 5} y={y(v) + 4} textAnchor="end" fontSize={10.5} fill={C.muted}>
+              {v}%
+            </text>
+          </g>
+        ))}
+        <polyline points={line('top3')} fill="none" stroke={C.leafPale} strokeWidth={2} />
+        <polyline points={line('top1')} fill="none" stroke={SHADES[0]} strokeWidth={2} />
+        {points.map((p) =>
+          p.top1 == null ? null : (
+            <circle key={p.contracts_reviewed} cx={x(p.contracts_reviewed)} cy={y(p.top1)} r={3} fill={SHADES[0]}>
+              <title>{`${p.contracts_reviewed} contracts reviewed: Top-1 ${fmtRate(p.top1)}, Top-3 ${fmtRate(p.top3)}`}</title>
+            </circle>
+          ),
+        )}
+        {[0, ...points.map((p) => p.contracts_reviewed).filter((c) => c >= contracts / 4)].map((c) => (
+          <text key={c} x={x(c)} y={base + 14} textAnchor="middle" fontSize={10.5} fill={C.soft}>
+            {c}
+          </text>
+        ))}
+        <text x={(left + W) / 2} y={H - 2} textAnchor="middle" fontSize={10.5} fill={C.muted}>
+          contracts reviewed
+        </text>
+      </svg>
+      <Legend
+        items={[
+          [SHADES[0], `Top-1 ${fmtRate(first.top1)} → ${fmtRate(last.top1)}`],
+          [C.leafPale, `Top-3 ${fmtRate(first.top3)} → ${fmtRate(last.top3)}`],
+        ]}
+      />
+    </figure>
+  )
+}

@@ -242,3 +242,71 @@ def test_cache_keeps_answers_with_and_without_extra_body_apart(tmp_path):
         ev.json.dumps(["fake", "sys", "q"]).encode()
     ).hexdigest()
     assert cached.cache[old_key] == {"v": "plain"}
+
+
+# ---------- 12/20：学习曲线、跨行业泛化的分组（不调用 LLM 的部分）----------
+
+
+def _acts():
+    return [
+        {"activity_id": f"A{i:04d}", "industry": ind}
+        for i, ind in enumerate(
+            ["cleaning"] * 20 + ["security"] * 15 + ["professional"] * 10
+            + ["cleaning;security"] * 5
+        )
+    ]  # fmt: skip
+
+
+def test_contract_order_is_fixed_and_mixes_contracts():
+    sources = {"A1": ["c1.xlsx", "c2.xlsx"], "A2": ["s1.xlsx"], "A3": ["p1.xlsx"]}
+    order = ev.contract_order(sources)
+    assert sorted(order) == ["c1.xlsx", "c2.xlsx", "p1.xlsx", "s1.xlsx"]
+    assert ev.contract_order(dict(reversed(sources.items()))) == order
+
+
+def test_learning_curve_memory_grows_and_never_contains_the_test_activities():
+    acts = _acts()
+    files = [f"contract{i}.xlsx" for i in range(8)]
+    sources = {
+        a["activity_id"]: [files[i % 8], files[(i + 3) % 8]] for i, a in enumerate(acts)
+    }
+    test, memory = ev.curve_sets(acts, sources, steps=(0, 1, 4, 8))
+    test_ids = {a["activity_id"] for a in test}
+    assert test and memory[0] == []
+    sizes = [len(memory[k]) for k in (0, 1, 4, 8)]
+    assert sizes == sorted(sizes) and sizes[-1] == len(acts) - len(test)
+    for mem in memory.values():
+        assert not test_ids & {a["activity_id"] for a in mem}
+
+
+def test_industry_split_keeps_shared_activities_out_of_both_sides():
+    acts = _acts()
+    test, others = ev.industry_sets(acts, "cleaning")
+    assert len(test) == 20  # 只属于清洁
+    assert all("cleaning" not in a["industry"] for a in others)
+    assert len(others) == 25  # 安保 15 + 专业服务 10；两个行业都有的 5 条两边都不放
+
+
+def test_generalization_results_are_merged_into_one_file(tmp_path, monkeypatch):
+    path = tmp_path / "g.json"
+    monkeypatch.setattr(ev, "GENERALIZATION", path)
+    monkeypatch.setattr(ev, "ROOT", tmp_path)
+    ev._save_generalization("learning_curve", {"points": [1]})
+    ev._save_generalization("industry_transfer", {"cleaning": {}})
+    data = json.loads(path.read_text("utf-8"))
+    assert set(data) == {"learning_curve", "industry_transfer"}
+    assert data["learning_curve"]["points"] == [1]
+
+
+def test_rates_leave_failed_requests_out_of_the_denominator():
+    rows = [
+        {"failed": False, "top1": True, "top3": True},
+        {"failed": False, "top1": False, "top3": True},
+        {"failed": True, "top1": False, "top3": False},
+    ]
+    assert ev._rates(rows) == {
+        "activities": 3,
+        "failed": 1,
+        "top1": 50.0,
+        "top3": 100.0,
+    }

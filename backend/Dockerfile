@@ -26,6 +26,8 @@ COPY alembic.ini ./
 COPY backend ./backend
 # 12/14 方法说明：问答的 methodology 工具查它（backend/app/agent/knowledge.py）
 COPY docs/methodology ./docs/methodology
+# 12/20 AI evaluation 页：评估脚本写的汇总结果（只有数字），GET /api/v1/ai-evaluation 读它
+COPY docs/evaluation ./docs/evaluation
 COPY scripts/import_factors.py ./scripts/import_factors.py
 
 # 让 alembic、uvicorn 等命令直接用 .venv 里的版本

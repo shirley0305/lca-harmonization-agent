@@ -37,6 +37,19 @@ describe('App', () => {
     expect(screen.getByText(/type a code such as S0299/)).toBeInTheDocument()
   })
 
+  it('opens AI evaluation from the sidebar with its guide', async () => {
+    fakeBackend({
+      'GET /api/v1/health': { status: 'ok' },
+      'GET /api/v1/projects': [],
+      'GET /api/v1/ai-evaluation': { model: null, calibration: null, badcases: null, harmonization: null, run_costs: null, memory: null },
+    })
+    render(<App />)
+    fireEvent.click(screen.getByRole('button', { name: 'AI evaluation' }))
+    expect(screen.getByRole('heading', { name: 'AI evaluation' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Guide' }))
+    expect(await screen.findByText(/overconfident bands \(amber\)/)).toBeInTheDocument()
+  })
+
   it('says nothing about the backend while it is reachable', async () => {
     const calls = fakeBackend({ 'GET /api/v1/health': { status: 'ok' }, 'GET /api/v1/projects': [] })
     render(<App />)

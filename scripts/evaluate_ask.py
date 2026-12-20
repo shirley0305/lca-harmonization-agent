@@ -651,7 +651,7 @@ def main() -> None:
             (ROOT / db, dp) for db, dp in DEFAULT_STUDIES[1:] if (ROOT / db).exists()
         ]
     # 12/11 改为原生 Function Calling：缓存换了文件（旧缓存是 JSON 协议的回答，用不上）
-    llm = CachingChat(llm_from_env(), OUT / "ask_chat_cache.json", fresh=args.fresh)
+    llm = CachingChat(llm_from_env(fallback=False), OUT / "ask_chat_cache.json", fresh=args.fresh)
     runs: dict[str, dict] = {}
     try:
         for db, dp in studies:

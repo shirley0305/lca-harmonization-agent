@@ -74,7 +74,7 @@ def main() -> None:
             }
         )
     else:
-        llm = llm_from_env()
+        llm = llm_from_env(fallback=False)
 
     engine = make_engine("sqlite://")
     Base.metadata.create_all(engine)

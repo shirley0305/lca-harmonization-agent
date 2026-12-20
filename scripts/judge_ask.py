@@ -494,7 +494,7 @@ def main() -> None:
             (ROOT / db, dp) for db, dp in ev.DEFAULT_STUDIES[1:] if (ROOT / db).exists()
         ]
 
-    ask_llm = ev.CachingChat(llm_from_env(), OUT / "ask_chat_cache.json")
+    ask_llm = ev.CachingChat(llm_from_env(fallback=False), OUT / "ask_chat_cache.json")
     judge = Judge(judge_client(args.judge), OUT / "judge_cache.json", fresh=args.fresh)
     if judge.model == ask_llm.model:
         print(

@@ -1122,3 +1122,93 @@ export async function askQuestionStream(
   if (!result) throw new ApiError('stream_ended', 'The answer was cut off. Try asking again.')
   return result
 }
+
+// ---------- 12/20 AI evaluation 页（GET /api/v1/ai-evaluation）：评估脚本写的汇总数字；某项没测过 = null ----------
+
+export interface CalibrationBin {
+  range: [number, number]
+  n: number
+  mean_confidence: number
+  accuracy: number
+  ci95: [number, number]
+}
+export interface CalibrationThreshold {
+  threshold: number
+  share: number
+  n: number
+  accuracy: number | null
+}
+export interface Calibration {
+  date?: string
+  model?: string
+  activities: number
+  top1_accuracy: number
+  auroc: number | null
+  ece: number
+  bins: CalibrationBin[]
+  thresholds: CalibrationThreshold[]
+  target: number
+  lowest_threshold_meeting_target: number | null
+}
+export interface BadcaseGroup {
+  activities: number
+  top1_accuracy: number | null
+  retrieval_miss: number
+  ranked_out: number
+  near_miss: number
+  declined: number
+}
+export interface Badcases {
+  date?: string
+  model?: string
+  activities: number
+  wrong_top1: number
+  causes: Record<'retrieval_miss' | 'ranked_out' | 'near_miss' | 'declined', { n: number; share_of_wrong: number | null }>
+  confident_wrong: { threshold: number; n: number; share_of_confident: number | null }
+  by_unit: Record<string, BadcaseGroup>
+  by_industry: Record<string, BadcaseGroup>
+  hard_for_all_models?: { models: string[]; n: number; share_of_wrong: number | null }
+}
+export interface Harmonization {
+  date?: string
+  tables: number
+  header_row_found: number
+  columns: { wrong_and_not_flagged: number; total: number }
+  import_without_any_review: { tables_fully_correct: number }
+  import_after_fixing_flagged_columns: { tables_fully_correct: number }
+  columns_to_check_per_table: number
+}
+export interface RunCosts {
+  date?: string
+  runs: number
+  by_kind: Record<string, { runs: number; median_activities: number; median_seconds_per_activity: number }>
+  estimate_for_70_activities?: { seconds: number; tokens: number }
+}
+export interface MemoryRates {
+  activities: number
+  top1: number | null
+  top3: number | null
+}
+export interface IndustryTransfer {
+  without_memory: MemoryRates
+  memory_from_other_industries: MemoryRates
+}
+export interface MemoryGeneralization {
+  learning_curve?: {
+    date?: string
+    test_activities: number
+    contracts: number
+    points: (MemoryRates & { contracts_reviewed: number })[]
+  }
+  // 行业名 → 结果；另有一个 date 键（字符串），所以值的类型写 unknown，页面里按形状挑出行业
+  industry_transfer?: Record<string, unknown>
+}
+export interface AiEvaluation {
+  model: string | null
+  calibration: Calibration | null
+  badcases: Badcases | null
+  harmonization: Harmonization | null
+  run_costs: RunCosts | null
+  memory: MemoryGeneralization | null
+}
+export const getAiEvaluation = () => requestJson<AiEvaluation>('/api/v1/ai-evaluation')

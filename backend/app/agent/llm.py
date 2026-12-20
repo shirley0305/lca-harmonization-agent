@@ -208,32 +208,59 @@ class OpenAICompatibleClient:
         )
 
 
-def llm_from_env() -> OpenAICompatibleClient:
+def _client_from_env(prefix: str) -> OpenAICompatibleClient:
+    """按 .env 的 <prefix>BASE_URL / API_KEY / MODEL / EXTRA_BODY 建一个客户端（主模型 LLM_、备用模型 LLM_FALLBACK_）。"""
+    missing = [
+        prefix + k
+        for k in ("BASE_URL", "API_KEY", "MODEL")
+        if not os.getenv(prefix + k)
+    ]
+    if missing:
+        raise LLMError(f"LLM is not configured: set {', '.join(missing)} in .env.")
+    extra = os.getenv(prefix + "EXTRA_BODY", "").strip()
+    try:
+        extra_body = json.loads(extra) if extra else None
+    except json.JSONDecodeError as e:
+        raise LLMError(f"{prefix}EXTRA_BODY in .env is not valid JSON: {e}") from e
+    if extra_body is not None and not isinstance(extra_body, dict):
+        raise LLMError(f"{prefix}EXTRA_BODY in .env must be a JSON object.")
+    return OpenAICompatibleClient(
+        os.environ[prefix + "BASE_URL"],
+        os.environ[prefix + "API_KEY"],
+        os.environ[prefix + "MODEL"],
+        extra_body=extra_body,
+    )
+
+
+def llm_from_env(fallback: bool = True):
     """按 .env 的 LLM_BASE_URL / LLM_API_KEY / LLM_MODEL 创建客户端。
 
     可选 LLM_EXTRA_BODY：服务商自己的参数（JSON），原样随每个请求发出。
     例：DeepSeek 默认开着思考模式（先输出一段推理再回答，慢、输出 token 多），
     LLM_EXTRA_BODY={"thinking": {"type": "disabled"}} 关掉（12/7 加）。
+
+    可选备用模型（12/20，见 app/agent/fallback.py）：设了 LLM_FALLBACK_MODEL，就要同时设
+    LLM_FALLBACK_BASE_URL / LLM_FALLBACK_API_KEY（可选 LLM_FALLBACK_EXTRA_BODY、
+    LLM_FALLBACK_COOLDOWN 秒，默认 60）；主模型请求失败时自动改问备用模型。
+    评估脚本传 fallback=False：评估要测的是一个确定的模型，不能悄悄换成另一个。
     """
     load_dotenv()
-    missing = [
-        k for k in ("LLM_BASE_URL", "LLM_API_KEY", "LLM_MODEL") if not os.getenv(k)
-    ]
-    if missing:
-        raise LLMError(f"LLM is not configured: set {', '.join(missing)} in .env.")
-    extra = os.getenv("LLM_EXTRA_BODY", "").strip()
+    primary = _client_from_env("LLM_")
+    if not fallback or not os.getenv("LLM_FALLBACK_MODEL"):
+        return primary
+    from app.agent.fallback import FallbackLLM  # 避免循环导入（fallback.py 导入本模块）
+
+    backup = _client_from_env("LLM_FALLBACK_")
+    cooldown = os.getenv("LLM_FALLBACK_COOLDOWN", "60").strip() or "60"
     try:
-        extra_body = json.loads(extra) if extra else None
-    except json.JSONDecodeError as e:
-        raise LLMError(f"LLM_EXTRA_BODY in .env is not valid JSON: {e}") from e
-    if extra_body is not None and not isinstance(extra_body, dict):
-        raise LLMError("LLM_EXTRA_BODY in .env must be a JSON object.")
-    return OpenAICompatibleClient(
-        os.environ["LLM_BASE_URL"],
-        os.environ["LLM_API_KEY"],
-        os.environ["LLM_MODEL"],
-        extra_body=extra_body,
-    )
+        seconds = float(cooldown)
+    except ValueError as e:
+        raise LLMError(
+            "LLM_FALLBACK_COOLDOWN in .env must be a number of seconds."
+        ) from e
+    if seconds < 0:
+        raise LLMError("LLM_FALLBACK_COOLDOWN in .env must not be negative.")
+    return FallbackLLM(primary, backup, cooldown=seconds)
 
 
 class FakeLLM:

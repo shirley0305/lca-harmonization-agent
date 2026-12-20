@@ -982,3 +982,49 @@ uv run scripts/import_factors.py --sources public     # 公开版：只有 SEFR 
 
 12/19：在 Ask 里确认 / 撤销后，背后的 Match & review 表格和侧栏待审数字自动重新读（`App` 的 `askChange` → `ReviewPage` 的 `reloadKey`；审核页自己的操作不触发，免得读两遍）。评估题 `action_propose`：研究里没有可提议的行时（演示研究的高置信度建议早已接受），查审核进度、如实说没有也算对（`Expect.tools` 按数据覆盖题目的工具）
 
+
+## 12/20 模型自动切换（fallback / backup model）
+
+为什么：系统只接一家模型服务，它一出问题（宕机、限流、欠费、网络）分类、匹配、问答就全停了。线上的常见做法是兜底模型：主模型失败，自动换另一家再问。
+
+做法 = 装饰器（同 `TracingLLM`）：`backend/app/agent/fallback.py` 的 `FallbackLLM` 包住主、备两个客户端，接口不变（`complete_json` / `chat`），调用方一行不改。`llm_from_env()` 发现 `.env` 里有 `LLM_FALLBACK_MODEL` 就返回它（同时要 `LLM_FALLBACK_BASE_URL` / `LLM_FALLBACK_API_KEY`，缺一个报错；可选 `LLM_FALLBACK_EXTRA_BODY`、`LLM_FALLBACK_COOLDOWN`）。
+
+    TracingLLM → FallbackLLM ─┬→ 主模型（DeepSeek）
+                               └→ 备用模型（主模型失败时）
+
+规则：
+1. 只有请求失败（`LLMError`，SDK 自己已重试 3 次）才切换；回答不是 JSON（`LLMFormatError`）是这一次答坏了，交给调用方让它重说，不切换
+2. 熔断（circuit breaker）：主模型失败后 `LLM_FALLBACK_COOLDOWN` 秒（默认 60）内直接问备用模型——否则一次匹配几百个请求，每个都要先等主模型重试失败；冷却过了再试主模型，好了就切回
+3. 流式问答已经把主模型的一部分文字发给用户 → 不切换、直接报错（否则用户看到两段不同的回答）；还没发出文字（最常见：连不上）就切换
+4. 两个都失败：报一个错误，写明两边的原因
+5. 追踪：`last_model` / `last_fallback`（按线程存，排序步骤多线程）→ `TracingLLM` 把实际回答的模型记进 `llm_call.model`，切换原因写进 `error` 一栏（状态仍是 ok）；OpenTelemetry span 加 `gen_ai.response.model` 和 `cradle.fallback`。不改表、不迁移
+6. 评估脚本（`evaluate_matching` / `evaluate_ask` / `judge_ask` / `evaluate_classification` / `evaluate_end_to_end`）用 `llm_from_env(fallback=False)`：评估要测一个确定的模型，悄悄换成另一个会让结果和缓存都混在一起；`try_ask.py` 照常切换
+
+测试：`test_fallback.py` 16 个（主模型正常、失败切换、JSON 答坏不切换、两个都失败、熔断冷却后切回、流式没发文字切换 / 发了一半不切换、不流式切换、追踪记实际模型和原因、两个都失败时原因不重复、普通客户端照旧、`.env` 四种情况）
+
+## 12/20 置信度校准和 badcase 自动归因（不调用 LLM）
+
+两个脚本都只读已有的逐条评估结果（`outputs/matching_eval_<模型>.csv`，私有，有活动名）和 `data/private/activities.csv`，输出**只有汇总数字**的 JSON 到 `docs/evaluation/`（没有活动名、编号、客户信息，可以进仓库）。
+
+- `scripts/evaluate_calibration.py` → `calibration.json`：第 1 名按置信度分组（0.6 以下合一组，0.8 以上细分），每组 平均置信度 / 实际准确率 / Wilson 95% 区间；ECE、Brier、AUROC；阈值表（≥ t 的占比和准确率）和“准确率 ≥ 目标的最低阈值”（给审核分流用）。2026-12 结果：DeepSeek AUROC 0.86、ECE 0.15，≥ 0.9 的 94.5% 正确、0.6–0.8 严重过于自信（说约 70%、实际约 30%），达到 90% 的最低阈值 0.88；OpenAI 0.85；Qwen 0.97（0.95 以上只有约 87%）
+- `scripts/analyze_badcases.py` → `badcases.json`：每个答错的第 1 名按流水线环节归因——`retrieval_miss`（检索没找到专家的因子）/ `ranked_out`（找到了没进前 3）/ `near_miss`（前 3 但不是第 1）/ `declined`（说没有合适因子）；另数高置信度（≥ 0.9）却错的；按行业、单位类别、输入输出拆开；三个模型都错的。2026-12 DeepSeek：119 个错，26% / 34% / 40% / 1%；高置信度错 9 个（5.5%）；能源类 98%、按重量 52%；78% 三个模型都错
+- 局限：评估集和排序规则来自同一批专家数据，准确率偏乐观；“专家惯例 / 同一因子不同写法 / 信息不足”要人看（10/21 做过一次手工归类），脚本只归到流水线环节
+
+测试：`test_evaluate_calibration.py` 6 个、`test_analyze_badcases.py` 4 个（含“输出里没有活动名和编号”）→ 后端 579
+
+## 12/20 数据整理脏表格测试、每份合同耗时、学习曲线和跨行业（评估六件的后四件）
+
+- `scripts/evaluate_harmonization.py` → `docs/evaluation/harmonization.json`（不调 LLM；`--llm` 让规则认不出的列标题问 LLM）：从演示文件（数量虚构、可公开）随机生成脏表（固定种子，可复现）——表头 6 种含义各 5–10 种写法（每种都有规则词典里没有的）、可选的过程 / 方向列、文字和数字干扰列、0–4 行标题、合并单元格式的阶段、合计行、空行、数字写成带千分位的文字、单位大小写和空格。量：表头行、每列 正确 / 正确但标出 / 错但标出 / **错且没标出**（危险）、不审核直接导入 vs 只改标出的列后导入的逐字段准确率、每张表要看几列。2026-12（300 张）：表头 100%；错且没标出 0；只改标出的列后 100% 表完全正确；不审核 33%（另 11% 缺必需列被拒）；平均每表看 2.2 列（被标出的列里 ignore 类最多）。`test_evaluate_harmonization.py` 同时是列映射的回归测试：随机脏表上“错且没标出”必须是 0
+- `scripts/llm_trace_report.py --per-run [--json 路径]`：每次成功、有调用记录的分类 / 匹配运行一行（活动数、起止耗时、调用次数、输入 / 输出 token、切换次数、每条活动平均），按类型取中位数，估算一份 70 条活动的合同。只读打开数据库。公开的 `docs/evaluation/run_costs.json` 只用演示库算；费用不算（token × 自己的单价），按约定不写进公开内容。2026-12 演示库：分类 0.52 秒 / 156 token 每条、匹配 2.2 秒 / 1,810 token 每条 → 70 条约 3 分钟、14 万 token
+- `scripts/evaluate_matching.py --learning-curve`：考试题 = 第 0 折（71 条，从不进记忆）；24 份合同按文件名哈希排一个固定的审核顺序，审核过 0 / 1 / 3 / 6 / 12 / 24 份时，记忆 = 其余活动里出现在这些合同中的专家选择（0 / ? / 167 / 210 / … 条）；每一点跑一次系统的匹配流程。`--industry-transfer`：每个行业轮流当新行业（只属于它的活动），记忆只来自完全不属于它的活动，和不带记忆比。两者都写进 `docs/evaluation/memory_generalization.json`（只有数字）。要调用 LLM（用户 12/20 在 Mac 上跑）。结果：学习曲线 Top-1 63.4% → 73.2%（1 份）→ 73.2%（3、6 份）→ 77.5%（12、24 份），Top-3 76.1% → 84.5%；有相似纠正的考试题 0 → 15 → 36 条。跨行业：清洁 59.3 → 61.1、安保 74.8 → 73.9（1 条）、专业服务 59.0 → 65.6（4 条），有相似纠正的只有 13–17 条。结论：提升大多在审核第一份合同时拿到；纠正主要在同行业内迁移（同行业 5 折模拟 66% → 75%），跨行业几乎没用；71 条考试题 1 条 ≈ 1.4 点，只看趋势
+- 测试：`test_evaluate_harmonization.py` 5、`test_llm_trace_report.py` 3、`test_evaluate_matching.py` +5（审核顺序固定、记忆逐步增加且不含考试题、跨行业的活动两边都不放、结果合并进一个文件、失败不进分母）→ 后端 592
+
+## 12/20 AI evaluation 页（11 号计划第 ③ 项）
+
+为什么：审核页显示置信度，但研究员不知道 0.85 意味着什么、哪类活动容易错。这一页用评估结果回答“Agent 的建议能信到什么程度”，讲的是 Agent 本身，和哪份研究无关。
+
+- 后端 `GET /api/v1/ai-evaluation`（`app/api/ai_evaluation.py`，要登录）：只读 `docs/evaluation/*.json`（评估脚本写的汇总数字），原样交给页面；校准只交和错题归因同一个模型的那组；每份合同耗时去掉逐次明细；文件不存在或坏了 → 那一节 null。后端镜像加 `COPY docs/evaluation`。不在请求时现算：评估要专家答案（私有）和调用 LLM，只能本机跑
+- 前端 `AiEvaluationPage.tsx`（侧栏 Emission factors 下，图标 gauge；Guide 有一节）：4 个关键数字 + 5 张卡片，每张同一结构：问题当标题 → 怎么测的 → 图或表 → “What it means”。结论文字由数字算出来（过于自信的区间 = 声称比实际高 20 点以上；按单位只列 ≥ 30 条的组；学习曲线看第一份合同的提升占总提升的比例），重跑评估后文字跟着变。没测过的项显示要跑的命令，不显示假数字。宽屏 4 / 2 / 3 列，窄于 1000 px（container query）2 / 1 / 1 列，图表限最大宽度
+- 为什么展示这几项：①置信度校准 → 支持审核页 0.9 门槛、告诉研究员哪段要细看；②错在哪一步 → 40% 的错在前 3 里，点一下就能改；78% 所有模型都错 → 换模型帮助有限；③按单位 → 告诉研究员把时间花在哪；④脏表格 → 导入时只需看被标出的列；⑤学习曲线 + 跨行业 → 新行业前几份合同要多审
+- 数字一致：`analyze_badcases.py` 比例改存 4 位小数（3 位时 65/66 = 0.985 被页面显示成 99%，实际 98.5% → 98%）
+- 测试：后端 `test_api_ai_evaluation.py` 4（含“仓库里的结果文件没有活动名”）→ 596；前端 `AiEvaluationPage.test.tsx` 4 + App 1 → 169
