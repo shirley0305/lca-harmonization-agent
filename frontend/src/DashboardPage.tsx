@@ -110,13 +110,13 @@ export default function DashboardPage({ onOpen, refreshKey = 0, onDeleted }: Pro
       width: '13%',
       render: (_, r) =>
         r.activities ? (
-          // 10/30：窄的时候 “· 1 file” 换到第二行（只在这里断，不会拆开数字和单位）
-          <span>
-            <span style={{ whiteSpace: 'nowrap' }}>{r.activities} activities</span>{' '}
-            <Typography.Text type="secondary" style={{ whiteSpace: 'nowrap' }}>
-              · {r.files} {r.files === 1 ? 'file' : 'files'}
+          // 12/21 用户：“26 activities · 1 file” 折成两行不好看 → 固定两行：上面活动数，下面小字文件数（和 Datapoint 列一样）
+          <Space orientation="vertical" size={0}>
+            <span style={{ whiteSpace: 'nowrap' }}>{r.activities} activities</span>
+            <Typography.Text type="secondary" style={{ fontSize: 12.5, whiteSpace: 'nowrap' }}>
+              {r.files} {r.files === 1 ? 'file' : 'files'}
             </Typography.Text>
-          </span>
+          </Space>
         ) : (
           <Typography.Text type="secondary">No activities</Typography.Text>
         ),
@@ -132,11 +132,17 @@ export default function DashboardPage({ onOpen, refreshKey = 0, onDeleted }: Pro
         return (
           <Space orientation="vertical" size={0} style={{ width: '100%' }}>
             <Progress percent={share} size="small" aria-label={`${r.datapoint_name} reviewed`} />
-            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+            {/* 12/21 用户：一句话折两行不好看 → 第一行已审核数，其余（待审 / 没匹配）放第二行，每行不断开 */}
+            <Typography.Text type="secondary" style={{ fontSize: 12, whiteSpace: 'nowrap' }}>
               {r.reviewed} of {r.activities} reviewed
-              {r.to_review ? ` · ${r.to_review} to review` : ''}
-              {notMatched ? ` · ${notMatched} not matched` : ''}
             </Typography.Text>
+            {(r.to_review > 0 || notMatched > 0) && (
+              <Typography.Text type="secondary" style={{ fontSize: 12, whiteSpace: 'nowrap' }}>
+                {[r.to_review ? `${r.to_review} to review` : '', notMatched ? `${notMatched} not matched` : '']
+                  .filter(Boolean)
+                  .join(' · ')}
+              </Typography.Text>
+            )}
           </Space>
         )
       },

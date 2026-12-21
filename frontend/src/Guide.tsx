@@ -31,7 +31,7 @@ const GUIDES: Record<Page, Section> = {
     how: [
       'Functional unit: the amount of service a result refers to, e.g. “1 m2 secured for one man-day”.',
       'Reference flow amount: how many functional units the imported data covers. Results per functional unit are the total divided by it.',
-      'System boundary: the life cycle stages, in order. If you import a Matrix next, its stages are used.',
+      'System boundary: the life cycle stages, in order. With a Matrix file, import it first: its stages, the functional-unit conversion and any allocation are filled in here for you to check.',
       'Impact categories: GWP100 is the usual one; SEFR and literature factors only give GWP100.',
       'Allocation: when a stage holds company-wide yearly totals (overhead, organisation level), enter this study’s share, e.g. contract man-days of company man-days per year. The page shows the share counted, e.g. “= 0.083% counted”, and only that share goes into the results. Stage names that look company-wide get a reminder.',
     ],
@@ -56,7 +56,8 @@ const GUIDES: Record<Page, Section> = {
     how: [
       'Match (next to the Suggested factor heading; before any suggestion, the button in the middle of the page): the agent suggests up to three emission factors per activity, with its reasons and confidence. You confirm before it runs; later you can match only the activities without a suggestion.',
       'Each row shows the agent’s first choice. Rows that need a look come first: low confidence, a different unit, or no suitable factor.',
-      'Tick rows and press “Accept suggested factor” to accept them together; “Select all ≥ 90%” ticks every open suggestion at 90% or more with no other issue.',
+      'The card above the table sorts the open suggestions into three groups by confidence: Quick confirm (0.9 or above, usually right), Compare the options (0.8–0.9, often one of the other two suggestions is right) and Careful review (below 0.8 or no suggestion: search the library). The filter buttons show one group at a time, lowest confidence first.',
+      'Tick rows and press “Accept suggested factor” to accept them together; “Select these” under Quick confirm ticks every suggestion at 0.9 or more with no other issue.',
       'Open a row with “Other options” to compare the agent’s top three: “Use this” switches to another one, or search the library and pick a factor.',
       'Rows whose unit needs a conversion are skipped in bulk; open them to add the conversion.',
       'No factor fits? In an open row, “Enter a factor” adds your own to the library (name, unit, region, GWP100 and source) and uses it.',
@@ -69,7 +70,7 @@ const GUIDES: Record<Page, Section> = {
     how: [
       'The total per functional unit comes with a 95% range, written “0.93 to 1.40”: how far it could move given the data quality of each flow.',
       'A note at the top says when the file’s conversion to functional units differs from the reference amount in Goal & Scope, or which stage is only counted in part (allocation). Close a note once you have checked it.',
-      'Breakdown: where the impact comes from. Hotspots by stage, grouped by category (the same view as the expert’s Hotspot sheet), category and use, or GHG scope; then the flows that add the most.',
+      'Breakdown: where the impact comes from. Hotspots by stage, grouped by Category (the same view as the expert’s Hotspot sheet), Use (category split by use) or Scope (GHG scope); then the flows that add the most.',
       'Reliability: how far to trust the total. The 95% range (10,000 simulated runs, wider for flows with poor data quality scores), the data quality of each flow (1 best to 5 worst; click a flow to change a score with a reason), and how much the total would change with the agent’s other suggested factor. “Share of the range width” is how much of the width of the 95% range comes from each flow, not its share of the total.',
       'Raw data: every flow by stage and process, with its quantity, factor and result. “Not counted” lists the flows left out and why; click one to fix it.',
       'Export the dataset (Excel or JSON) with the audit log.',

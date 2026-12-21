@@ -3,13 +3,17 @@ import { Alert, Button, Input, Segmented, Table, message } from 'antd'
 import { addFactor, listFactorSources, searchFactors, type Factor, type ManualFactorInput } from './api'
 import { geographyLabel, sourceLabel } from './format'
 import Icon from './Icon'
-import { C } from './theme'
+import { C, NUM } from './theme'
 import ManualFactorDrawer from './ManualFactorDrawer'
 import { Badge, Card, Mono, PageHeader } from './ui'
 
 // Library → Emission factors：搜索因子库（ecoinvent、SEFR、文献、研究员加的；GET /factors?q=&source=）。
 // 和审核页的“搜索因子库”同一个接口，只是这里不选给活动。
 // 12/15 用户：右上角 Add a factor（同审核页的录入抽屉，存成 M 编号）+ 按来源筛选（只列库里有的来源）；不能修改因子。
+
+const EXAMPLES = ['electricity', 'diesel', 'paper', 'waste incineration']
+// 来源的短名字（筛选按钮用）：文献 / 研究员录入的名字太长
+const shortSource = (s: string) => (s === 'Researcher-entered' ? 'Researcher' : sourceLabel(s))
 
 export default function FactorsPage() {
   const [q, setQ] = useState('')
@@ -108,20 +112,48 @@ export default function FactorsPage() {
                 setSource(v)
                 void search(q, v)
               }}
+              // 12/21 用户：按钮大小不一 → 短名字 + 一样宽，数字浅色（和 Match & review 的筛选一样）
               options={[
-                { value: '', label: 'All sources' },
-                ...sources.map((s) => ({ value: s.name, label: `${sourceLabel(s.name)} ${s.factors.toLocaleString('en')}` })),
-              ]}
+                { value: '', name: 'All', n: sources.reduce((a, s) => a + s.factors, 0) },
+                ...sources.map((s) => ({ value: s.name, name: shortSource(s.name), n: s.factors })),
+              ].map((o) => ({
+                value: o.value,
+                label: (
+                  <span style={{ display: 'inline-flex', justifyContent: 'center', gap: 5, minWidth: 64 }}>
+                    <span>{o.name}</span>
+                    <span style={{ color: C.faint, ...NUM }}>{o.n.toLocaleString('en')}</span>
+                  </span>
+                ),
+              }))}
             />
           </div>
         )}
         {error && <Alert style={{ marginTop: 16 }} type="error" showIcon title={error} />}
         <div style={{ marginTop: 20 }}>
           {results === null ? (
-            <p style={{ color: C.muted, margin: 0, fontSize: 13.5 }}>
-              Every word must appear in the factor name. Up to 30 matches are shown, all regions of a dataset included. Pick a
-              source to list its factors without searching.
-            </p>
+            // 12/21 用户：没搜索时下半页是空的 → 一块居中的提示 + 几个可以直接点的例子
+            <div style={{ padding: '36px 0 28px', textAlign: 'center', color: C.muted, fontSize: 13.5 }}>
+              <div style={{ color: C.faint, display: 'flex', justifyContent: 'center', marginBottom: 10 }}>
+                <Icon name="search" size={26} />
+              </div>
+              <div style={{ color: C.soft, fontSize: 14.5, fontWeight: 500, marginBottom: 4 }}>Search the library or pick a source</div>
+              <div>Every word must appear in the factor name; up to 30 matches are shown.</div>
+              <div style={{ marginTop: 14, display: 'flex', gap: 8, alignItems: 'center', justifyContent: 'center', flexWrap: 'wrap' }}>
+                <span>Try</span>
+                {EXAMPLES.map((ex) => (
+                  <Button
+                    key={ex}
+                    size="small"
+                    onClick={() => {
+                      setQ(ex)
+                      void search(ex)
+                    }}
+                  >
+                    {ex}
+                  </Button>
+                ))}
+              </div>
+            </div>
           ) : (
             <Table<Factor>
               rowKey="id"

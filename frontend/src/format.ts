@@ -1,5 +1,5 @@
 // 预览表格用的小工具函数（单独一个文件：组件文件只导出组件，热更新才正常）
-import type { Cell, DqrDimension, Mapping, MissingReason, NextStep } from './api'
+import type { Calibration, Cell, DqrDimension, Mapping, MissingReason, NextStep } from './api'
 
 // 列名像 Excel 一样用 A、B、…、Z、AA、AB…，方便研究员对照原文件
 export function columnLetter(index: number): string {
@@ -137,6 +137,21 @@ export const LOW_CONFIDENCE = 0.9
 export const isRoutine = (m: Mapping) =>
   m.status === 'suggested' && m.chosen !== null && (m.confidence ?? 0) >= LOW_CONFIDENCE && m.attention.length === 0
 
+// 12/21 审核分流：待审的建议按置信度分三档（依据：docs/evaluation/calibration.json，DeepSeek 362 条活动）
+// - quick（≥ 0.9）：约 95% 和专家一致 → 扫一眼批量接受
+// - compare（0.8–0.9）：约 72% 一致；错的时候正确因子常在第 2、3 个建议里 → 并排比较三个建议
+// - careful（< 0.8，或没有建议）：约 30% 一致；正确因子常常根本不在建议里 → 搜因子库
+// 0.8 是校准里准确率突然掉下去的地方（0.8–0.85 约 78%，0.7–0.8 约 31%）
+export const CHECK_CONFIDENCE = 0.8
+export type Tier = 'quick' | 'compare' | 'careful'
+export function tierOf(m: Mapping): Tier | null {
+  if (m.status !== 'suggested') return null
+  if (m.chosen === null || m.confidence === null) return 'careful'
+  if (m.confidence >= LOW_CONFIDENCE) return 'quick'
+  if (m.confidence >= CHECK_CONFIDENCE) return 'compare'
+  return 'careful'
+}
+
 // 结果的短格式（总览、热点、类别占比）：≥ 1 保留 1 位小数（772.6），≥ 0.01 保留 2 位（0.07），更小的写 <0.01
 export function formatImpact(x: number): string {
   const abs = Math.abs(x)
@@ -201,4 +216,20 @@ export function shareText(amount?: number | null, total?: number | null): string
   if (amount == null || !total) return null
   const pct = (amount / total) * 100
   return `${pct >= 1 ? pct.toFixed(1) : Number(pct.toPrecision(2))}%`
+}
+
+// 评估里每一档的实际准确率（和 AI evaluation 页同一份结果）；没测过 → null，页面就不写
+export function tierAccuracy(cal: Calibration | null): Record<Tier, number | null> {
+  const none = { quick: null, compare: null, careful: null }
+  if (!cal) return none
+  const pooled = (keep: (lo: number, hi: number) => boolean) => {
+    const bins = cal.bins.filter((b) => keep(b.range[0], b.range[1]))
+    const n = bins.reduce((a, b) => a + b.n, 0)
+    return n ? bins.reduce((a, b) => a + b.accuracy * b.n, 0) / n : null
+  }
+  return {
+    quick: cal.thresholds.find((t) => t.threshold === LOW_CONFIDENCE)?.accuracy ?? pooled((lo) => lo >= LOW_CONFIDENCE),
+    compare: pooled((lo, hi) => lo >= CHECK_CONFIDENCE && hi <= LOW_CONFIDENCE + 1e-9),
+    careful: pooled((_, hi) => hi <= CHECK_CONFIDENCE + 1e-9),
+  }
 }

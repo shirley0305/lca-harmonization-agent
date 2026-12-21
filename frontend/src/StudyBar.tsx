@@ -10,6 +10,7 @@ import {
   type Project,
 } from './api'
 import { EditorOnly } from './ui'
+import { lastStudy, rememberStudy } from './remember'
 
 // 侧栏里的“当前研究”：选择 project 和 datapoint；新建时点 “+ New”，在对话框里输入名字。
 // 选中的 datapoint 通过 onSelect 交给 App，后面各步骤都针对它工作。
@@ -20,6 +21,8 @@ interface Props {
   refreshKey?: number
   // 从 Dashboard 打开某个 datapoint（key 每次都不同，同一个也能再打开一次）
   request?: { projectId: number; datapointId: number; key: number } | null
+  // 12/21 用户：新用户不容易发现“先导入”→ 新建 datapoint 后通知 App（App 直接打开 Inventory 的导入）
+  onCreated?: (datapoint: Datapoint) => void
 }
 
 function message(e: unknown) {
@@ -28,7 +31,7 @@ function message(e: unknown) {
 
 type Creating = 'project' | 'datapoint' | null
 
-export default function StudyBar({ onSelect, refreshKey = 0, request = null }: Props) {
+export default function StudyBar({ onSelect, refreshKey = 0, request = null, onCreated }: Props) {
   const [projects, setProjects] = useState<Project[]>([])
   const [projectId, setProjectId] = useState<number | null>(null)
   const [datapoints, setDatapoints] = useState<Datapoint[]>([])
@@ -55,7 +58,9 @@ export default function StudyBar({ onSelect, refreshKey = 0, request = null }: P
     listProjects()
       .then((ps) => {
         setProjects(ps)
-        if (ps.length > 0) setProjectId(ps[0].id)
+        // 12/21：上次看的项目还在就打开它，否则第一个
+        const saved = lastStudy()
+        if (ps.length > 0) setProjectId(saved && ps.some((p) => p.id === saved.projectId) ? saved.projectId : ps[0].id)
       })
       .catch((e) => setError(message(e)))
   }, [])
@@ -67,9 +72,11 @@ export default function StudyBar({ onSelect, refreshKey = 0, request = null }: P
       .then((dps) => {
         setDatapoints(dps)
         // 原来选中的还在就保留，否则选第一个（从 Dashboard 打开的在渲染时再换成那一个）
-        setDatapointId((current) =>
-          dps.some((d) => d.id === current) ? current : (dps[0]?.id ?? null),
-        )
+        setDatapointId((current) => {
+          if (dps.some((d) => d.id === current)) return current
+          const saved = lastStudy()?.datapointId // 12/21：刷新后回到上次的研究
+          return saved != null && dps.some((d) => d.id === saved) ? saved : (dps[0]?.id ?? null)
+        })
       })
       .catch((e) => setError(message(e)))
   }, [projectId, refreshKey])
@@ -77,7 +84,8 @@ export default function StudyBar({ onSelect, refreshKey = 0, request = null }: P
   // 选中的 datapoint 变了 → 告诉 App
   useEffect(() => {
     onSelect(datapoints.find((d) => d.id === datapointId) ?? null)
-  }, [datapointId, datapoints, onSelect])
+    if (projectId !== null && datapointId !== null) rememberStudy(projectId, datapointId)
+  }, [datapointId, datapoints, onSelect, projectId])
 
   function open(what: Creating) {
     setNewName('')
@@ -98,6 +106,7 @@ export default function StudyBar({ onSelect, refreshKey = 0, request = null }: P
         const d = await createDatapoint(projectId, name)
         setDatapoints((ds) => [...ds, d])
         setDatapointId(d.id)
+        onCreated?.(d)
       }
       setCreating(null)
       setError(null)

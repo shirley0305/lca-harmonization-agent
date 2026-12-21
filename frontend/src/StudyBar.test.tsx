@@ -21,6 +21,19 @@ describe('StudyBar', () => {
     await waitFor(() => expect(onSelect).toHaveBeenLastCalledWith(L5))
   })
 
+  // 12/21：刷新后回到上次的研究（记在浏览器里）；记住的那个不在了就选第一个
+  it('reopens the study chosen last time', async () => {
+    const PRO = { id: 8, project_id: 1, name: 'Pro test', goal_scope_complete: true }
+    localStorage.setItem('cradle.last-study', JSON.stringify({ projectId: 1, datapointId: 8 }))
+    fakeBackend({
+      'GET /api/v1/projects': [PROJECT],
+      'GET /api/v1/projects/1/datapoints': [L5, PRO],
+    })
+    const onSelect = vi.fn()
+    render(<StudyBar onSelect={onSelect} />)
+    await waitFor(() => expect(onSelect).toHaveBeenLastCalledWith(PRO))
+  })
+
   it('creates a project and then a datapoint in it', async () => {
     const calls = fakeBackend({
       'GET /api/v1/projects': [],
@@ -29,7 +42,8 @@ describe('StudyBar', () => {
       'POST /api/v1/projects/1/datapoints': L5,
     })
     const onSelect = vi.fn()
-    render(<StudyBar onSelect={onSelect} />)
+    const onCreated = vi.fn()
+    render(<StudyBar onSelect={onSelect} onCreated={onCreated} />)
 
     fireEvent.click(screen.getAllByRole('button', { name: '+ New' })[0])
     fireEvent.change(await screen.findByLabelText('New project name'), {
@@ -43,6 +57,8 @@ describe('StudyBar', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Create' }))
 
     await waitFor(() => expect(onSelect).toHaveBeenLastCalledWith(L5))
+    // 12/21：新建 datapoint 后通知 App（App 直接打开 Inventory 去导入）
+    expect(onCreated).toHaveBeenCalledWith(L5)
     expect(calls.filter((c) => c.method === 'POST').map((c) => c.body)).toEqual([
       { name: 'Security services' },
       { name: 'L5' },

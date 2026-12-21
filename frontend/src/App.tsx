@@ -22,6 +22,8 @@ import { Card, ContinueButton, NoStudy, PageHeader } from './ui'
 import AccountMenu from './AccountMenu'
 import UsersPage from './UsersPage'
 import { useUser } from './user'
+import { lastPage, rememberPage } from './remember'
+import { watchInputs } from './notALogin'
 
 const { Sider, Content } = Layout
 
@@ -236,7 +238,7 @@ const OVERVIEW_SUBTITLE = 'Where the study stands: the next step, the four LCA s
 function App() {
   // state：当前页面、选中的 datapoint、后端状态……state 一变，界面自动重新显示
   const { user } = useUser()
-  const [page, setPage] = useState<Page>('overview')
+  const [page, setPage] = useState<Page>(lastPage) // 12/21：刷新后回到上次的页面
   // Dashboard 点 Open：让 StudyBar 选中那个 datapoint（再切到它的下一步，见 openFromDashboard）
   const [openRequest, setOpenRequest] = useState<{ projectId: number; datapointId: number; key: number } | null>(
     null,
@@ -275,6 +277,10 @@ function App() {
   }, [])
   // useCallback：保证传给 StudyBar 的函数不会每次重新创建（否则它的 useEffect 会反复触发）
   const handleSelect = useCallback((d: Datapoint | null) => setDatapoint(d), [])
+
+  useEffect(() => rememberPage(page), [page])
+  // 12/21：登录后的普通输入框都告诉密码管理器“不是登录框”（见 notALogin.ts）
+  useEffect(() => watchInputs(), [])
 
   // 页面第一次显示时，调用一次后端健康检查
   useEffect(() => {
@@ -324,7 +330,7 @@ function App() {
                 <span style={{ display: 'flex', color: page === 'studies' ? C.leaf : C.faint }}><Icon name="arrow" size={12} /></span>
               </button>
               <StudySwitcher datapoint={datapoint} projectName={row?.project_name}>
-                <StudyBar onSelect={handleSelect} refreshKey={refreshKey} request={openRequest} />
+                <StudyBar onSelect={handleSelect} refreshKey={refreshKey} request={openRequest} onCreated={() => go('inventory')} />
               </StudySwitcher>
             </div>
             <div style={{ height: 10 }} />
@@ -395,7 +401,13 @@ function App() {
                 />
                 {datapoint ? (
                   <Card padding="28px 28px 28px">
-                    <GoalScopePage key={dpKey} datapointId={datapoint.id} onSaved={changed} />
+                    <GoalScopePage
+                      key={dpKey}
+                      datapointId={datapoint.id}
+                      onSaved={changed}
+                      hasActivities={row ? row.activities > 0 : undefined}
+                      onImport={() => go('inventory')}
+                    />
                   </Card>
                 ) : (
                   needStudy

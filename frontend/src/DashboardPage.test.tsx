@@ -61,7 +61,8 @@ describe('DashboardPage', () => {
     const a = (await screen.findByText('Contract A')).closest('tr') as HTMLElement
     expect(within(a).getByText('Set')).toBeInTheDocument()
     expect(within(a).getByText('10 activities')).toBeInTheDocument()
-    expect(within(a).getByText(/6 of 10 reviewed · 2 to review · 2 not matched/)).toBeInTheDocument()
+    expect(within(a).getByText('6 of 10 reviewed')).toBeInTheDocument()
+    expect(within(a).getByText('2 to review · 2 not matched')).toBeInTheDocument()
     expect(within(a).getByText('0.6888')).toBeInTheDocument()
     expect(within(a).getByText(/kg CO2-eq \/ m2\*man-day/)).toBeInTheDocument()
     expect(within(a).getByText('GWP100 · 5 of 10 flows counted')).toBeInTheDocument()

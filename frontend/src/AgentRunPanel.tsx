@@ -55,7 +55,7 @@ export function RunMenu({
           disabled={disabled || running}
           menu={{ items, onClick: ({ key }) => onPick(key === 'missing' ? 'missing' : 'all') }}
         >
-          <Tooltip title={failed ?? (running ? undefined : text.start)}> {/* 12/16 用户：提示只说是什么，不写长说明 */}
+          <Tooltip title={failed ?? (running ? undefined : run ? text.again : text.start)}> {/* 12/16 用户：提示只说是什么，不写长说明 */}
             {/* 12/16 用户：平时只要没有框的小 ✦ 图标；还没分类（或有没分类的）时才写出 “Classify”，告诉用户这里能点 */}
             <Button
               size="small"

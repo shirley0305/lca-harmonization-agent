@@ -69,12 +69,13 @@ describe('ReviewPage', () => {
     backend()
     render(<ReviewPage datapoint={DP} />)
     expect(await screen.findByText('Grid electricity')).toBeInTheDocument()
-    expect(within(row('Electricity')).getByText('Low confidence')).toBeInTheDocument()
+    // 12/21 状态列写档位：60% → 仔细审，95% → 快速确认
+    expect(within(row('Electricity')).getByText('Careful review')).toBeInTheDocument()
     expect(within(row('Electricity')).getByText('60%')).toBeInTheDocument()
-    expect(within(row('Paper')).getByText('To review')).toBeInTheDocument()
+    expect(within(row('Paper')).getByText('Quick confirm')).toBeInTheDocument()
     expect(screen.getByText('0 of 2 reviewed')).toBeInTheDocument()
-    // 筛选：只看要注意的
-    fireEvent.click(screen.getByText('Needs a look 1'))
+    // 筛选：只看要仔细审的
+    fireEvent.click(screen.getByText('Careful'))
     expect(screen.queryByText('Paper')).not.toBeInTheDocument()
   })
 
@@ -108,7 +109,7 @@ describe('ReviewPage', () => {
     })
     render(<ReviewPage datapoint={DP} />)
     // 只有 Paper（95%）算常规；Electricity（60%）要单独看
-    fireEvent.click(await screen.findByRole('button', { name: /Select all ≥ 90% \(1\)/ }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Select these 1' }))
     expect(screen.getByText('1 selected')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: /Accept suggested factor/ }))
     expect(await screen.findByText('Accepted 1 suggestion')).toBeInTheDocument()
@@ -139,7 +140,8 @@ describe('ReviewPage', () => {
     openOptions('Electricity')
     const cards = await screen.findByRole('list', { name: 'Agent suggestions' })
     expect(within(cards).getByText('reason for Grid electricity')).toBeInTheDocument()
-    expect(screen.getByText(/Confidence is below 90%/)).toBeInTheDocument()
+    // 12/21：60% 属于“仔细审”，提示说正确因子可能不在建议里
+    expect(screen.getByText(/Confidence below 80%: the right factor may not be among the suggestions/)).toBeInTheDocument()
     fireEvent.click(within(cards).getByRole('button', { name: 'Accept' }))
     expect(await screen.findByText('Saved: Electricity → Grid electricity')).toBeInTheDocument()
     expect(calls.find((c) => c.method === 'PATCH')?.body).toEqual({ action: 'accept' })
@@ -284,8 +286,8 @@ describe('ReviewPage', () => {
     })
     render(<ReviewPage datapoint={DP} />)
     expect(await screen.findByText('unit differs')).toBeInTheDocument()
-    // 单位不同 → 不算常规：没有可一键勾选的
-    expect(screen.queryByRole('button', { name: /Select all ≥ 90%/ })).not.toBeInTheDocument()
+    // 单位不同 → 不算常规：快速确认这一档的按钮选不了（要先填换算）
+    expect(screen.getByRole('button', { name: 'Select 0' })).toBeDisabled()
     openOptions('Diesel')
     expect(await screen.findByText('l → MJ: add a conversion')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Add conversion' }))
@@ -360,5 +362,91 @@ describe('ReviewPage', () => {
     render(<ReviewPage datapoint={DP} />)
     expect(await screen.findByText(/No activities yet/)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Match emission factors/ })).not.toBeInTheDocument()
+  })
+})
+
+// 12/21 审核分流
+const CALIBRATION = {
+  activities: 361, top1_accuracy: 0.67, auroc: 0.86, ece: 0.15, target: 0.9, lowest_threshold_meeting_target: 0.88,
+  bins: [
+    { range: [0, 0.6], n: 50, mean_confidence: 0.49, accuracy: 0.32, ci95: [0.2, 0.46] },
+    { range: [0.7, 0.8], n: 48, mean_confidence: 0.73, accuracy: 0.31, ci95: [0.2, 0.45] },
+    { range: [0.8, 0.85], n: 18, mean_confidence: 0.82, accuracy: 0.78, ci95: [0.55, 0.91] },
+    { range: [0.85, 0.9], n: 52, mean_confidence: 0.86, accuracy: 0.69, ci95: [0.56, 0.8] },
+  ],
+  thresholds: [{ threshold: 0.9, share: 0.46, n: 165, accuracy: 0.945 }],
+}
+const SUGGESTION = (n: number, f: Factor) => ({ rank: n, confidence: 0.5, reason: `reason ${n}`, factor: f })
+
+describe('ReviewPage triage (12/21)', () => {
+  const three = [
+    mapping(101, 1, GRID, 0.6),
+    { ...mapping(102, 2, PAPER, 0.85), suggestions: [SUGGESTION(1, PAPER), SUGGESTION(2, MARKET), SUGGESTION(3, GRID)] },
+    mapping(103, 3, GRID, 0.95),
+  ]
+  const acts = [...ACTIVITIES, activity(3, 'Lighting', 'kWh')]
+  const triageBackend = (evaluation: unknown) =>
+    fakeBackend({
+      'GET /api/v1/datapoints/3/activities': acts,
+      'GET /api/v1/datapoints/3/mappings?sort=attention': three,
+      'GET /api/v1/datapoints/3/audit-log': [],
+      'GET /api/v1/ai-evaluation': evaluation,
+    })
+
+  it('counts the three groups and shows how often each matched in the evaluation', async () => {
+    triageBackend({ model: 'deepseek', calibration: CALIBRATION, badcases: null, harmonization: null, run_costs: null, memory: null })
+    render(<ReviewPage datapoint={DP} />)
+    const triage = await screen.findByRole('region', { name: 'Review triage' })
+    expect(within(triage).getByRole('button', { name: 'Select these 1' })).toBeInTheDocument()
+    expect(within(triage).getAllByRole('button', { name: 'Show these 1' })).toHaveLength(2) // 比较、仔细审各 1 条
+    // ≥ 0.9：阈值表的 94.5%；0.8–0.9：两个分组按条数合并 (0.78×18 + 0.69×52) / 70 ≈ 71%；< 0.8：(0.32×50 + 0.31×48) / 98 ≈ 32%
+    expect(await within(triage).findByText('≈ 95% right')).toBeInTheDocument()
+    expect(within(triage).getByText('≈ 71% right')).toBeInTheDocument()
+    expect(within(triage).getByText('≈ 32% right')).toBeInTheDocument()
+  })
+
+  it('leaves the accuracy out when the evaluation has not been run', async () => {
+    triageBackend({ model: null, calibration: null, badcases: null, harmonization: null, run_costs: null, memory: null })
+    render(<ReviewPage datapoint={DP} />)
+    await screen.findByRole('region', { name: 'Review triage' })
+    expect(screen.queryByText(/% right$/)).not.toBeInTheDocument()
+  })
+
+  it('opens the compare group with the three suggestions side by side', async () => {
+    triageBackend({ model: null, calibration: null, badcases: null, harmonization: null, run_costs: null, memory: null })
+    render(<ReviewPage datapoint={DP} />)
+    await screen.findByText('Lighting')
+    fireEvent.click(screen.getByText('Compare'))
+    expect(screen.queryByText('Lighting')).not.toBeInTheDocument()
+    expect(screen.getByText(/three suggestions side by side/)).toBeInTheDocument()
+    // 展开了：三个建议都在，提示说比较第 2、3 个
+    expect(await screen.findByText('reason 2')).toBeInTheDocument()
+    expect(screen.getByText(/the right factor is often the second or third suggestion/)).toBeInTheDocument()
+    expect(screen.getByText('reason 3')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Options for Paper' })).toHaveAttribute('aria-expanded', 'true')
+    // 回到 All：收起
+    fireEvent.click(screen.getByText('All'))
+    expect(screen.getByRole('button', { name: 'Options for Paper' })).toHaveAttribute('aria-expanded', 'false')
+  })
+
+  it('shows Done for a group that has nothing left and hides the card when all are reviewed', async () => {
+    const reviewed = three.map((m) => ({ ...m, status: 'approved' as const, attention: [] }))
+    fakeBackend({
+      'GET /api/v1/datapoints/3/activities': acts,
+      'GET /api/v1/datapoints/3/mappings?sort=attention': [three[0], reviewed[1], reviewed[2]],
+      'GET /api/v1/datapoints/3/audit-log': [],
+    })
+    const { unmount } = render(<ReviewPage datapoint={DP} />)
+    const triage = await screen.findByRole('region', { name: 'Review triage' })
+    expect(within(triage).getAllByText('Done')).toHaveLength(2)
+    unmount()
+    fakeBackend({
+      'GET /api/v1/datapoints/3/activities': acts,
+      'GET /api/v1/datapoints/3/mappings?sort=attention': reviewed,
+      'GET /api/v1/datapoints/3/audit-log': [],
+    })
+    render(<ReviewPage datapoint={DP} />)
+    await screen.findByText('Lighting')
+    expect(screen.queryByRole('region', { name: 'Review triage' })).not.toBeInTheDocument()
   })
 })

@@ -1028,3 +1028,28 @@ uv run scripts/import_factors.py --sources public     # 公开版：只有 SEFR 
 - 为什么展示这几项：①置信度校准 → 支持审核页 0.9 门槛、告诉研究员哪段要细看；②错在哪一步 → 40% 的错在前 3 里，点一下就能改；78% 所有模型都错 → 换模型帮助有限；③按单位 → 告诉研究员把时间花在哪；④脏表格 → 导入时只需看被标出的列；⑤学习曲线 + 跨行业 → 新行业前几份合同要多审
 - 数字一致：`analyze_badcases.py` 比例改存 4 位小数（3 位时 65/66 = 0.985 被页面显示成 99%，实际 98.5% → 98%）
 - 测试：后端 `test_api_ai_evaluation.py` 4（含“仓库里的结果文件没有活动名”）→ 596；前端 `AiEvaluationPage.test.tsx` 4 + App 1 → 169
+
+## 12/21 审核分流（Match & review 按置信度分三档）
+
+为什么：审核页以前只按 0.9 一刀切（≥ 0.9 一键全选，其余都叫 Needs a look）。12/20 的置信度校准显示 0.9 以下其实是两种情况：0.8–0.9 约 71% 对，错的时候正确因子常在第 2、3 个建议里（错题里 40% 是“前 3 但不是第 1”）；0.8 以下约 29–31% 对，正确因子常常根本不在建议里。两种该做的事不一样，所以分开。
+
+- `format.ts`：`CHECK_CONFIDENCE = 0.8`、`tierOf(m)` → quick（≥ 0.9）/ compare（0.8–0.9）/ careful（< 0.8 或没有建议）/ null（已审核）。只按置信度分；单位不同等其他提示照旧附在状态后面
+- `ReviewPage.tsx`：表格上方的分流卡（三档并排，窄于 760 px 上下排）：条数、怎么做、按钮（快速确认 = 勾选可批量接受的，代替原来的 “Select all ≥ 90%”，只勾选不换筛选；另两档 = 筛到这一档）、评估里的实际准确率（`GET /ai-evaluation` 的校准：≥ 0.9 用阈值表，另两档把相应分组按条数合并；没测过就不写）。某档空了写 Done；全部审完整张卡不显示。筛选按钮改成 All / 三档 / Reviewed，三档里置信度低的排前面；筛到 compare 时这一档的行直接展开三个建议（只在主动筛这一档时，免得 All 里整张表变长）。状态列写档位（灰实心 / 灰空心 / 琥珀点，不加新颜色）；展开后“置信度低”的提示按档位写该怎么做
+- 后端不改（置信度本来就在接口里）
+- 测试：前端 `ReviewPage.test.tsx` 改 4 处 + 新 4 个（三档条数和准确率、没测过不写准确率、比较档展开 / 回 All 收起、清空的档写 Done 和全部审完不显示）→ 173；e2e 的批量勾选改成点分流卡里的 Select 按钮
+- 同日补（用户试用反馈：新用户不知道表头上的小图标能重跑）：Inventory 和 Match & review 的副标题里画出同一个图标，一句话写明“点它重新分类 / 重新匹配”（用户：字要少）。图标在已经跑过之后，悬停提示从 Classify activities / Match emission factors 改成 Classify again / Match again（无障碍名字不变，测试和 e2e 不用改）。`tierAccuracy` 从 `ReviewPage.tsx` 挪到 `format.ts`（组件文件只导出组件，开发时热更新才正常；oxlint 0 警告）
+- 同日再改（用户：第一次不写 again；分流卡更好看）：副标题只在跑过之后写 “again”（Inventory 没跑过写 “to classify them”）；分流卡每档改成：标题行右边小字 “≈ 95% right”（悬停看意思）、大数字（0 时变浅）、一句短说明（“0.9 and above · a glance is enough” 等）、按钮固定在底部同一高度；表格上方筛选按钮改短名字 All / Quick / Compare / Careful / Reviewed、一样宽（最少 96 px）、数字浅色；第三档改名 Careful review（三档首词 = 筛选名）；状态列两行：第一行档位 / Accepted，第二行小字写其他要注意的（No suitable factor、Unit differs 等），不再用 “ · ” 连成一行折断
+- 12/21 界面逐页检查（用户本机 Edge，只读）后的改动（都在前端）：
+  - **bug**：Goal & Scope 里导入时读出的分摊（A&G C1 Organization Level 0.072%）显示成“没设”的提醒，保存会丢掉分摊。原因：分摊输入框只在 showing 时渲染，`Form.useWatch` 不加 `preserve: true` 读不到没注册字段的初始值 → `StageAllocationFields.tsx` 加 preserve；新测试（不修会失败）
+  - 刷新记住当前研究和页面：`remember.ts`（localStorage：`cradle.last-study`、`cradle.last-page`；读不了就用默认）；`setupTests.ts` 每个测试后清 localStorage
+  - Goal & Scope：字段列 `wrapperCol.flex '1 1 0'` + minWidth 0（多选框、阶段列表不再掉到字段名下面）；Save 和输入框左对齐；阶段的 Up / Down / Remove 改成小图标按钮（悬停写意思，`Icon` 加 chevronUp）
+  - All studies：Inventory 列两行（活动数 / 文件数）；Factors reviewed 第二行写待审 / 没匹配，每行不断开
+  - 因子库：来源筛选短名字一样宽（Researcher-entered → Researcher）；没搜索时居中提示 + 可点的例子
+  - Inventory 因子列：审核过 Accepted（绿）、只是建议 Suggested（灰）、确认没有 No factor (confirmed)，不再都叫 Matched
+  - Overview：每张步骤卡都留出进度条位置（链接对齐）；主要来源的名字列分得更宽
+  - AI evaluation 的说明改成和 Match & review 三档一致（Quick confirm / Careful review）
+  - 结果页 “95% range” 后少空格（自己上一轮引入）已修
+  - 密码管理器误判：Bitwarden 把普通输入框当登录框弹 “Save to Bitwarden” → `notALogin.ts`：App（登录后）里所有 input / textarea 加 `data-bwignore`、`data-1p-ignore`、`data-lpignore`，MutationObserver 给后来出现的框（弹窗、展开行）也加；跳过密码框和 autocomplete 为 username / email / *-password / one-time-code 的框（改密码时照常可用；登录页不在 App 里）。分摊的 man-days（AutoComplete）把属性写在子 `<Input>` 上
+  - 新研究先导入（用户：导入是一开始就做的事）：侧栏仍按 ISO 四步，`dashboard.py` 的下一步改成“没有活动 → upload；有活动但 Goal & Scope 没设完 → goal_scope”，Overview 卡片文字相应改（导入：Its stages fill in Goal & Scope, which you check next；之后：Check the goal and scope），Guide 和 Goal & Scope 的说明写“有 Matrix 就先导入”；后端测试改 1 处 + 新 1 个
+  - 让新用户发现“先导入”（用户：只改卡片文字新用户很难发现）：侧栏新建 datapoint 后直接打开 Inventory（`StudyBar` 的 `onCreated`）；Goal & Scope 在研究还没有活动时顶部提示 “Have an expert Matrix? Import it first.” + Import file 按钮（`hasActivities` / `onImport`）；e2e 新建后先看到 Inventory 再回 All studies 检查列表
+  - 测试：前端 177、后端 597

@@ -533,7 +533,13 @@ export default function UploadPage({ datapoint, onImported, go }: Props) {
   const header = (
     <PageHeader
       title="Inventory"
-      subtitle="The activity data of this study, classified by hotspot category."
+      // 12/21 用户：新用户不知道 Category 旁的 ✦ 能重新分类，副标题里点明（图标和表头上的一样）
+      subtitle={
+        <>
+          Activities by hotspot category. Press{' '}
+          <span style={{ display: 'inline-block', verticalAlign: '-2px', color: C.leaf }}><Icon name="sparkle" size={14} /></span> to classify{classifyRun.run !== null ? ' again' : ' them'}.
+        </>
+      }
       actions={
         <>
           {/* 12/16 用户：Import file 打开的就是文件列表，下面不用再放 Files 按钮；审核人不能导入，给他一个只看文件的 Files */}

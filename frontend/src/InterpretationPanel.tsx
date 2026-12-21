@@ -14,10 +14,11 @@ import { Bar, Mono, SectionLabel } from './ui'
 
 // 热点表的行按什么分组（11/3：原来叫 Tier 1 / Tier 2，用户看不懂 → 改成说清楚的名字，并加 GHG scope，FR-35）
 type Tier = 'tier1' | 'tier2' | 'ghg'
-const GROUP_BY: { value: Tier; label: string; rows: string }[] = [
-  { value: 'tier1', label: 'Category', rows: 'category' },
-  { value: 'tier2', label: 'Category and use', rows: 'category and use' },
-  { value: 'ghg', label: 'GHG scope', rows: 'GHG scope' },
+// 12/21 用户：按钮有大有小不好看 → 短名字 + 一样宽，悬停写全意思（表头仍写 “category and use”）
+const GROUP_BY: { value: Tier; label: string; rows: string; hint: string }[] = [
+  { value: 'tier1', label: 'Category', rows: 'category', hint: 'One row per hotspot category, as in the expert’s Hotspot sheet' },
+  { value: 'tier2', label: 'Use', rows: 'category and use', hint: 'Category split by use, e.g. Electricity · Office' },
+  { value: 'ghg', label: 'Scope', rows: 'GHG scope', hint: 'GHG scope: Scope 1 direct, Scope 2 purchased electricity, Scope 3 value chain' },
 ]
 
 // GHG scope 视图上面一排三个数：Scope 1 / 2 / 3 各占多少（行名以 “Scope N” 开头）
@@ -200,7 +201,14 @@ export default function InterpretationPanel({
               value={tier}
               onChange={setTier}
               aria-label="Group by"
-              options={GROUP_BY.map((g) => ({ value: g.value, label: g.label }))}
+              options={GROUP_BY.map((g) => ({
+                value: g.value,
+                label: (
+                  <Tooltip title={g.hint}>
+                    <span style={{ display: 'inline-block', minWidth: 52, textAlign: 'center' }}>{g.label}</span>
+                  </Tooltip>
+                ),
+              }))}
             />
             <span style={{ fontSize: 13, color: C.muted, whiteSpace: 'nowrap' }}>
               {shortName} · {unit} / FU

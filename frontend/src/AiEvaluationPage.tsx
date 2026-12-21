@@ -219,14 +219,15 @@ function ConfidenceCard({ calibration }: { calibration: Calibration | null }) {
       {atT?.accuracy != null && (
         <>
           At 0.9 and above, {pct(atT.accuracy, 1)} of suggestions match the expert
-          {t != null && t <= 0.9 ? ' – the 0.9 line in Match & review is a safe place to trust them' : ''}.{' '}
+          {/* 12/21：和 Match & review 的三档一致 */}
+          {t != null && t <= 0.9 ? ' – Match & review lists them under Quick confirm' : ''}.{' '}
         </>
       )}
       {over.length > 0 && (
         <>
           Between {over[0].range[0]} and {over[over.length - 1].range[1]} the agent is overconfident (claims about{' '}
-          {pct(avg(over.map((b) => b.mean_confidence)))}, right about {pct(avg(over.map((b) => b.accuracy)))}): check these
-          carefully.
+          {pct(avg(over.map((b) => b.mean_confidence)))}, right about {pct(avg(over.map((b) => b.accuracy)))}): Match & review
+          puts these under Careful review.
         </>
       )}
     </>

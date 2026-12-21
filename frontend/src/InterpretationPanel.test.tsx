@@ -57,7 +57,7 @@ describe('InterpretationPanel', () => {
     expect(row).toHaveTextContent('6')
     expect(row).toHaveTextContent('60%')
     expect(screen.getByText('Share by category')).toBeInTheDocument()
-    fireEvent.click(screen.getByText('Category and use'))
+    fireEvent.click(screen.getByText('Use'))
     // Tier 2 的类别显示成短写法：热点表的行 + 占比图例
     expect(screen.getAllByText('Electricity · Office')).toHaveLength(2)
   })
@@ -73,7 +73,7 @@ describe('InterpretationPanel', () => {
   it('groups the hotspots by GHG scope, with the Scope 1 / 2 / 3 totals', async () => {
     fakeBackend({ 'GET /api/v1/datapoints/3/interpretation?category=gwp100': DATA })
     render(<InterpretationPanel datapointId={3} category="gwp100" shortName="GWP100" show="breakdown" />)
-    fireEvent.click(await screen.findByText('GHG scope'))
+    fireEvent.click(await screen.findByText('Scope'))
     expect(screen.getByRole('columnheader', { name: 'GHG scope' })).toBeInTheDocument()
     expect(screen.getByText('Scope 3 · 7 Employee commuting')).toBeInTheDocument()
     const totals = screen.getByRole('group', { name: 'Totals by GHG scope' })

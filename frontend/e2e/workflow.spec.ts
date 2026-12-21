@@ -38,6 +38,9 @@ test('a study goes through all four steps in the browser', async ({ page }) => {
   await page.getByLabel('New datapoint name').fill('E2E contract')
   await page.getByRole('button', { name: 'Create' }).click()
   await expect(page.getByText('E2E contract').first()).toBeVisible()
+  // 12/21：新建 datapoint 后直接打开 Inventory（先导入）；回到 All studies，列表里要马上有它
+  await expect(page.getByRole('heading', { name: 'Inventory' })).toBeVisible()
+  await page.getByText('All studies', { exact: true }).first().click()
   await expect(page.getByRole('main').getByText('E2E contract')).toBeVisible()
 
   // ---- ① Goal & Scope ----
@@ -66,13 +69,14 @@ test('a study goes through all four steps in the browser', async ({ page }) => {
   await page.getByRole('dialog').getByRole('button', { name: 'Classify', exact: true }).click() // 确认框
   await expect(page.getByText('73/73').first()).toBeVisible()
 
-  // ---- ③ Match & review：匹配因子，勾选所有 ≥ 90% 的，一次接受 ----
+  // ---- ③ Match & review：匹配因子，在分流卡里勾选所有 ≥ 90% 的，一次接受 ----
   await page.getByRole('button', { name: 'Continue to Match & review' }).click()
   // 12/16：还没有建议时空白处有匹配按钮；先确认再运行；匹配完列标题旁显示 N/73
   await page.getByRole('button', { name: /Match emission factors/ }).click()
   await page.getByRole('dialog').getByRole('button', { name: 'Match', exact: true }).click()
   await expect(page.getByText(/^[1-9]\d*\/73$/).first()).toBeVisible()
-  await page.getByRole('button', { name: /Select all ≥ 90%/ }).click()
+  // 12/21 审核分流：表格上方的汇总卡里，“快速确认”一档的 Select 按钮勾选所有 ≥ 90% 的
+  await page.getByRole('region', { name: 'Review triage' }).getByRole('button', { name: /^Select (these )?\d+$/ }).click()
   await page.getByRole('button', { name: /Accept suggested factor/ }).click()
   await expect(page.getByText(/Accepted \d+ suggestions?/)).toBeVisible()
   // 因子库里没有合适的：手动录入一个因子（FR-10），存进因子库并选上

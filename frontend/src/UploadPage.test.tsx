@@ -604,7 +604,7 @@ describe('UploadPage import (#7)', () => {
       ],
     })
     render(<UploadPage datapoint={DP} />)
-    const matched = await screen.findByText('Matched')
+    const matched = await screen.findByText('Suggested')
     expect(screen.getByText('No suitable factor')).toBeInTheDocument()
     expect(screen.getByText('No suggestion')).toBeInTheDocument()
 

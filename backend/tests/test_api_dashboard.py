@@ -77,11 +77,33 @@ def test_next_step_follows_the_four_phases(client, engine):
         )
         s.commit()
     rows = {r["datapoint_name"]: r for r in dashboard(client).values()}
-    assert rows["empty"]["next_step"] == "goal_scope"
+    # 12/21：还没有活动 → 先导入（Matrix 会把阶段等填进 Goal & Scope）
+    assert rows["empty"]["next_step"] == "upload"
     assert rows["empty"]["headline"] is None
-    # 没有阶段和指标 → Goal & Scope 还没设置完
-    assert rows["scoped"]["next_step"] == "goal_scope"
+    assert rows["scoped"]["next_step"] == "upload"
     assert rows["empty"]["activities"] == 0 and rows["empty"]["files"] == 0
+
+
+def test_after_importing_an_unscoped_study_points_to_goal_and_scope(client, engine):
+    # 12/21：先导入了文件、Goal & Scope 还没设完（没选指标等）→ 下一步回 Goal & Scope 检查
+    from app.models import Activity
+
+    with Session(engine) as s:
+        dp = Datapoint(project=Project(name="R"), name="imported first")
+        s.add(dp)
+        s.flush()
+        s.add(
+            Activity(
+                datapoint_id=dp.id,
+                raw_name="Diesel",
+                name_scrubbed="Diesel",
+                quantity=1,
+                unit="l",
+            )
+        )
+        s.commit()
+    rows = {r["datapoint_name"]: r for r in dashboard(client).values()}
+    assert rows["imported first"]["next_step"] == "goal_scope"
 
 
 def test_a_fully_reviewed_datapoint_points_to_results(client, engine):
