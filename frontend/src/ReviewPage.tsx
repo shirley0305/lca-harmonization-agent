@@ -4,6 +4,7 @@ import type { TableColumnsType } from 'antd'
 import {
   confirmMappings,
   enterFactor,
+  getAiEvaluation,
   listActivities,
   listMappings,
   removeConversion,
@@ -19,14 +20,14 @@ import {
   type RunScope,
   type ReviewAction,
 } from './api'
-import { factorLine, formatAmount, formatCell, isRoutine, LOW_CONFIDENCE } from './format'
+import { CHECK_CONFIDENCE, factorLine, formatAmount, formatCell, isRoutine, LOW_CONFIDENCE, tierAccuracy, tierOf, type Tier } from './format'
 import Icon from './Icon'
 import { RunMenu } from './AgentRunPanel'
 import { runConfirmText, useAgentRun } from './agentRun'
 import ManualFactorDrawer from './ManualFactorDrawer'
 import type { Go } from './pages'
 import Status, { type Tone } from './Status'
-import { C } from './theme'
+import { C, CARD, FONT_DISPLAY, NUM } from './theme'
 import { Badge, CalmNote, Card, ContinueButton, Mono, NoStudy, PageHeader, SectionLabel } from './ui'
 import { useCanEdit } from './user'
 
@@ -37,12 +38,22 @@ import { useCanEdit } from './user'
 //   因子库里也没有就 “Enter a factor” 手动录入（FR-10，右侧抽屉），或标没有合适因子
 // - 单位不同又没填换算的行，批量接受时跳过（没有换算算不出结果），展开后填换算
 // 每个操作后端都写审计日志（Overview 的 Recent activity → View all 可以看全部）。
+// 12/21 审核分流：待审的行按置信度分三档（format.ts 的 tierOf，依据见那里）。表格上方一张汇总卡，每档写条数、
+// 建议怎么做和评估里的实际准确率（GET /ai-evaluation，没测过就不写），筛选按钮也按三档分。
+// “比较选项”那一档：筛到它时行直接展开三个建议（只在主动筛这一档时，免得 All 里整张表被卡片撑长）。
 
 const ATTENTION_TEXT: Record<Attention, string> = {
   no_suggestion: 'The request failed: choose a factor below or run the matching again.',
   no_suitable_factor: 'The agent found no suitable factor: confirm it, search the library or enter a factor.',
   low_confidence: `Confidence is below ${LOW_CONFIDENCE * 100}%: check the factor before accepting.`,
   unit_mismatch: 'The factor uses a different unit: add a conversion.',
+}
+
+// 12/21：置信度低的提示按档位说该怎么做（依据同 format.ts 的 tierOf）
+function lowConfidenceText(m: Mapping): string {
+  return tierOf(m) === 'compare'
+    ? `Confidence ${CHECK_CONFIDENCE * 100}–${LOW_CONFIDENCE * 100}%: when the first choice is wrong, the right factor is often the second or third suggestion. Compare them before accepting.`
+    : `Confidence below ${CHECK_CONFIDENCE * 100}%: the right factor may not be among the suggestions. If none fits, search the library below.`
 }
 
 // 左栏每条下面的一行短状态
@@ -56,15 +67,31 @@ const ATTENTION_SHORT: Record<Attention, string> = {
 const unitOf = (a?: Activity) => a?.std_unit ?? a?.unit ?? null
 const percent = (x: number) => `${Math.round(x * 100)}%`
 
-function status(m: Mapping): { tone: Tone; text: string } {
+// 12/21 用户：“Careful review · No suitable factor” 折行不好看 → 第一行只写状态 / 档位，其他要注意的放第二行小字
+function status(m: Mapping): { tone: Tone; text: string; note?: string; hollow?: boolean } {
   if (m.status === 'approved') {
     return m.attention.includes('unit_mismatch')
-      ? { tone: 'attention', text: 'Accepted · unit differs' }
+      ? { tone: 'attention', text: 'Accepted', note: 'Unit differs' }
       : { tone: 'done', text: 'Accepted' }
   }
   if (m.status === 'rejected') return { tone: 'idle', text: 'No factor (confirmed)' }
-  if (m.attention.length > 0) return { tone: 'attention', text: m.attention.map((r) => ATTENTION_SHORT[r]).join(' · ') }
-  return { tone: 'idle', text: 'To review' }
+  // 待审：先写档位，再写其他要注意的（置信度低已经由档位说明，不重复）
+  const tier = tierOf(m) as Tier
+  const extra = m.attention.filter((r) => r !== 'low_confidence').map((r) => ATTENTION_SHORT[r])
+  return {
+    tone: tier === 'careful' || extra.length > 0 ? 'attention' : 'idle',
+    text: TIERS[tier].label,
+    note: extra.length > 0 ? extra.join(' · ') : undefined,
+    hollow: tier === 'compare',
+  }
+}
+
+// 三档的名字和说明（汇总卡、筛选按钮、状态列共用）
+// 12/21 用户：字要少 → 每档一句短说明（完整的意思在 Guide 和展开行的提示里）
+const TIERS: Record<Tier, { label: string; what: string }> = {
+  quick: { label: 'Quick confirm', what: `${LOW_CONFIDENCE} and above · a glance is enough` },
+  compare: { label: 'Compare the options', what: `${CHECK_CONFIDENCE}–${LOW_CONFIDENCE} · often the 2nd or 3rd suggestion` },
+  careful: { label: 'Careful review', what: `Below ${CHECK_CONFIDENCE} · may need a library search` },
 }
 
 // 研究员填换算：1 活动单位 = ? 因子单位，加上来源或假设（必填，导出时可追溯）
@@ -353,7 +380,7 @@ function RowOptions({
       {m.attention.length > 0 && (
         <CalmNote style={{ marginBottom: 14 }}>
           {m.attention.map((r) => (
-            <div key={r}>{ATTENTION_TEXT[r]}</div>
+            <div key={r}>{r === 'low_confidence' ? lowConfidenceText(m) : ATTENTION_TEXT[r]}</div>
           ))}
         </CalmNote>
       )}
@@ -438,7 +465,7 @@ function RowOptions({
   )
 }
 
-type Filter = 'all' | 'open' | 'attention' | 'done'
+type Filter = 'all' | Tier | 'done'
 
 interface Props {
   datapoint: Datapoint | null
@@ -461,6 +488,13 @@ export default function ReviewPage({ datapoint, focusActivityId = null, onChange
   const [busy, setBusy] = useState<number | null>(null) // 正在保存的行
   const [bulkBusy, setBulkBusy] = useState(false)
   const [entering, setEntering] = useState<Mapping | null>(null) // 正在手动录入因子的行（FR-10）
+  const [accuracy, setAccuracy] = useState<Record<Tier, number | null>>(tierAccuracy(null))
+  useEffect(() => {
+    // 评估结果读不到（没跑过、接口出错）只是不写准确率，页面照常
+    getAiEvaluation()
+      .then((e) => setAccuracy(tierAccuracy(e.calibration)))
+      .catch(() => {})
+  }, [])
   const [toast, toastHolder] = message.useMessage()
   const id = datapoint?.id
 
@@ -530,7 +564,9 @@ export default function ReviewPage({ datapoint, focusActivityId = null, onChange
     return {
       all: rows.length,
       open: rows.filter((m) => m.status === 'suggested').length,
-      attention: rows.filter((m) => m.status === 'suggested' && m.attention.length > 0).length,
+      quick: rows.filter((m) => tierOf(m) === 'quick').length,
+      compare: rows.filter((m) => tierOf(m) === 'compare').length,
+      careful: rows.filter((m) => tierOf(m) === 'careful').length,
       done: rows.filter((m) => m.status !== 'suggested').length,
       routine: rows.filter(isRoutine),
     }
@@ -583,15 +619,19 @@ export default function ReviewPage({ datapoint, focusActivityId = null, onChange
   }
 
   const nameOf = (m: Mapping) => activities.get(m.activity_id)?.name ?? `Activity ${m.activity_id}`
-  const shown = mappings.filter((m) =>
-    filter === 'open'
-      ? m.status === 'suggested'
-      : filter === 'attention'
-        ? m.status === 'suggested' && m.attention.length > 0
-        : filter === 'done'
-          ? m.status !== 'suggested'
-          : true,
-  )
+  // 一档里置信度低的排前面（最可能错的先看）；All 和 Reviewed 保持后端的顺序（要注意的在前）
+  const shown =
+    filter === 'all'
+      ? mappings
+      : filter === 'done'
+        ? mappings.filter((m) => m.status !== 'suggested')
+        : mappings.filter((m) => tierOf(m) === filter).sort((a, b) => (a.confidence ?? -1) - (b.confidence ?? -1))
+  const pickFilter = (f: Filter) => {
+    setFilter(f)
+    setSelected([])
+    // “比较选项”：直接展开三个建议；离开这一档就收起
+    setExpanded(f === 'compare' ? mappings.filter((m) => tierOf(m) === 'compare').map((m) => m.id) : [])
+  }
   const replace = (updated: Mapping) => setMappings((rows) => rows?.map((r) => (r.id === updated.id ? updated : r)) ?? null)
   const toggle = (mid: number) => setExpanded((ex) => (ex.includes(mid) ? ex.filter((x) => x !== mid) : [...ex, mid]))
 
@@ -778,12 +818,15 @@ export default function ReviewPage({ datapoint, focusActivityId = null, onChange
     {
       title: 'Status',
       key: 'status',
-      width: 170,
+      width: 140, // 12/21：原因放到第二行后不用 170；窗口 1280 时 Other options 不再被挤出卡片
       render: (_, m) => {
         const st = status(m)
         return (
-          <Status tone={st.tone} weight={500}>
-            {st.text}
+          <Status tone={st.tone} weight={500} hollow={st.hollow}>
+            <span style={{ display: 'flex', flexDirection: 'column' }}>
+              <span>{st.text}</span>
+              {st.note && <span style={{ fontSize: 12, fontWeight: 400, opacity: 0.85 }}>{st.note}</span>}
+            </span>
           </Status>
         )
       },
@@ -816,7 +859,13 @@ export default function ReviewPage({ datapoint, focusActivityId = null, onChange
       )}
       <PageHeader
         title="Match & review"
-        subtitle="Let the agent suggest factors, then accept its first choice in bulk, or open a row to pick another suggestion or search the library."
+        // 12/21 用户：点明表头上的匹配按钮，并按分流说明顺序
+        subtitle={
+          <>
+            Press <span style={{ display: 'inline-block', verticalAlign: '-2px', color: C.leaf }}><Icon name="target" size={14} /></span> to match{matchRun.run !== null ? ' again' : ''}, then
+            work through the groups below.
+          </>
+        }
         actions={
           <>
             <span style={{ color: C.muted, whiteSpace: 'nowrap' }}>
@@ -835,29 +884,47 @@ export default function ReviewPage({ datapoint, focusActivityId = null, onChange
           Suggested factor heading in the table.
         </CalmNote>
       )}
+      {counts.open > 0 && (
+        <Triage
+          counts={counts}
+          accuracy={accuracy}
+          active={filter}
+          // 只勾选，不换筛选：接受完以后这一档就空了，留在原来的视图里接着审
+          onSelectRoutine={() => setSelected(counts.routine.map((m) => m.id))}
+          onShow={pickFilter}
+        />
+      )}
       <Card padding="16px 20px 8px">
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap', marginBottom: 12 }}>
           <Segmented<Filter>
             value={filter}
-            onChange={(f) => {
-              setFilter(f)
-              setSelected([])
-            }}
-            options={[
-              { value: 'all', label: `All ${counts.all}` },
-              { value: 'open', label: `To review ${counts.open}` },
-              { value: 'attention', label: `Needs a look ${counts.attention}` },
-              { value: 'done', label: `Reviewed ${counts.done}` },
-            ]}
+            onChange={pickFilter}
+            // 12/21 用户：按钮有大有小不好看 → 短名字 + 一样宽，数字浅色（三档的全名在上面的分流卡里）
+            options={(
+              [
+                ['all', 'All', counts.all],
+                ['quick', 'Quick', counts.quick],
+                ['compare', 'Compare', counts.compare],
+                ['careful', 'Careful', counts.careful],
+                ['done', 'Reviewed', counts.done],
+              ] as const
+            ).map(([value, name, n]) => ({
+              value,
+              label: (
+                <span style={{ display: 'inline-flex', justifyContent: 'center', gap: 5, minWidth: 64 }}>
+                  <span>{name}</span>
+                  <span style={{ color: C.faint, ...NUM }}>{n}</span>
+                </span>
+              ),
+            }))}
           />
-          {counts.routine.length > 0 && (
-            <Tooltip placement="bottom" title={`Every open suggestion with confidence ≥ ${LOW_CONFIDENCE * 100}% and no other issue`}>
-              <Button icon={<Icon name="sparkle" size={16} />} onClick={() => setSelected(counts.routine.map((m) => m.id))}>
-                Select all ≥ {LOW_CONFIDENCE * 100}% ({counts.routine.length})
-              </Button>
-            </Tooltip>
-          )}
+          {/* 12/21 用户：右边的 “Lowest confidence first” 看不懂有什么用 → 去掉；三档里照旧按置信度从低到高排（Guide 里写明） */}
         </div>
+        {filter === 'compare' && counts.compare > 0 && (
+          <p style={{ margin: '0 0 10px', color: C.soft, fontSize: 13.5 }}>
+            These rows open with the agent's three suggestions side by side: pick the one that fits, or accept the first.
+          </p>
+        )}
 
         <Table<Mapping>
           rowKey="id"
@@ -867,7 +934,7 @@ export default function ReviewPage({ datapoint, focusActivityId = null, onChange
           size="middle"
           // 10/30：固定列宽 + 最小宽度。窗口窄时整表左右滚动，不再把 “Suggested factor” 挤成一列（原来 1024 px 时一个因子名折成 5–6 行）
           tableLayout="fixed"
-          scroll={{ x: 1030 }}
+          scroll={{ x: 880 }} // 12/21：1030 → 880，笔记本（窗口约 1280）上不用横向滚动
           locale={{ emptyText: 'Nothing here.' }}
           rowSelection={{
             selectedRowKeys: selected,
@@ -945,3 +1012,86 @@ export default function ReviewPage({ datapoint, focusActivityId = null, onChange
     </div>
   )
 }
+
+// 12/21 审核分流的汇总卡：三档并排（窄时上下排），每档 条数 · 怎么做 · 按钮 · 评估里的准确率。某档清空了写 Done，不放按钮
+function Triage({
+  counts,
+  accuracy,
+  active,
+  onSelectRoutine,
+  onShow,
+}: {
+  counts: { quick: number; compare: number; careful: number; routine: Mapping[] }
+  accuracy: Record<Tier, number | null>
+  active: Filter
+  onSelectRoutine: () => void
+  onShow: (t: Tier) => void
+}) {
+  const tiers: Tier[] = ['quick', 'compare', 'careful']
+  const routine = counts.routine.length
+  return (
+    <section aria-label="Review triage" className="review-triage" style={{ ...CARD, marginBottom: 16, overflow: 'hidden' }}>
+      <style>{TRIAGE_CSS}</style>
+      <div className="triage-grid">
+      {tiers.map((t) => {
+        const n = counts[t]
+        const acc = accuracy[t]
+        return (
+          <div key={t} className="tier" style={{ background: active === t ? C.canvas : undefined }}>
+            {/* 12/21 用户：更好看 → 标题行右边放准确率（小字，悬停看意思）；大数字 + 一句短说明；按钮固定在底部 */}
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+              <Status tone={t === 'careful' ? 'attention' : 'idle'} weight={600} size={14.5} hollow={t === 'compare'}>
+                <span style={{ color: C.ink }}>{TIERS[t].label}</span>
+              </Status>
+              {acc !== null && (
+                <Tooltip title="Share of suggestions in this group that matched the expert's factor in the evaluation">
+                  <span style={{ fontSize: 12, color: C.muted, whiteSpace: 'nowrap', ...NUM }}>≈ {Math.round(acc * 100)}% right</span>
+                </Tooltip>
+              )}
+            </div>
+            <div style={{ fontFamily: FONT_DISPLAY, fontSize: 30, fontWeight: 600, lineHeight: 1.15, margin: '10px 0 2px', color: n === 0 ? C.faint : C.ink, ...NUM }}>
+              {n}
+            </div>
+            <div style={{ fontSize: 13, color: C.muted, lineHeight: 1.45, flex: 1 }}>{TIERS[t].what}</div>
+            <div style={{ marginTop: 14, minHeight: 24, display: 'flex', alignItems: 'center' }}>
+              {n === 0 ? (
+                <Status tone="done" weight={500}>
+                  Done
+                </Status>
+              ) : t === 'quick' ? (
+                <Tooltip
+                  title={
+                    routine < n
+                      ? `${n - routine} of them need a unit conversion first, so they are not selected`
+                      : 'Ticks them in the table; then press Accept suggested factor'
+                  }
+                >
+                  <Button size="small" disabled={routine === 0} onClick={onSelectRoutine}>
+                    {routine === n ? `Select these ${n}` : `Select ${routine}`}
+                  </Button>
+                </Tooltip>
+              ) : (
+                <Button size="small" onClick={() => onShow(t)}>
+                  Show these {n}
+                </Button>
+              )}
+            </div>
+          </div>
+        )
+      })}
+      </div>
+    </section>
+  )
+}
+
+// 宽：三档一行，中间细线隔开；窄（< 760 px）：上下排
+const TRIAGE_CSS = `
+.review-triage { container-type: inline-size; }
+.review-triage .triage-grid { display: grid; grid-template-columns: repeat(3, 1fr); }
+.review-triage .tier { padding: 18px 24px 18px; display: flex; flex-direction: column; transition: background .15s; }
+.review-triage .tier + .tier { border-left: 1px solid ${C.lineSoft}; }
+@container (max-width: 760px) {
+  .review-triage .triage-grid { grid-template-columns: 1fr; }
+  .review-triage .tier + .tier { border-left: 0; border-top: 1px solid ${C.lineSoft}; }
+}
+`

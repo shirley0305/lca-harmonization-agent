@@ -109,9 +109,11 @@ function IssueNote({ issues }: { issues: DataIssue[] }) {
   )
 }
 
-// 因子：状态（Matched / No factor / Failed / Not matched）；悬停看 Agent 选的因子、Top-3 和理由
+// 因子：状态（Accepted / Suggested / No factor / Failed / Not matched）；悬停看 Agent 选的因子、Top-3 和理由
+// 12/21 用户：没审核的也写 Matched，和 Match & review 的 Accepted 意思不一样 → 审核过的写 Accepted（绿），只是建议的写 Suggested（灰）
 function FactorCell({ mapping }: { mapping?: Mapping }) {
   if (!mapping) return <Status tone="idle" weight={500}>Not matched</Status>
+  if (mapping.status === 'rejected') return <Status tone="idle" weight={500}>No factor (confirmed)</Status>
   if (mapping.no_suggestion) {
     return (
       <Tooltip title="The request failed; run the matching again.">
@@ -121,7 +123,7 @@ function FactorCell({ mapping }: { mapping?: Mapping }) {
       </Tooltip>
     )
   }
-  if (mapping.no_suitable_factor || !mapping.chosen) {
+  if (!mapping.chosen || (mapping.status !== 'approved' && mapping.no_suitable_factor)) {
     return (
       <Tooltip title="None of the candidate factors describes this activity.">
         <span>
@@ -146,7 +148,13 @@ function FactorCell({ mapping }: { mapping?: Mapping }) {
   return (
     <Tooltip title={details} {...card}>
       <span>
-        <Status tone="done">Matched</Status>
+        {mapping.status === 'approved' ? (
+          <Status tone="done">Accepted</Status>
+        ) : (
+          <Status tone="idle" weight={500}>
+            Suggested
+          </Status>
+        )}
       </span>
     </Tooltip>
   )

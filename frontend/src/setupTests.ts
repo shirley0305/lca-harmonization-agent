@@ -37,7 +37,15 @@ window.scrollTo = () => {}
 
 // 每个测试结束后清掉渲染出来的页面（vitest 没开 globals 时 Testing Library 不会自动清理，
 // 否则上一个测试的页面还留着，同一个按钮会找到两个）
-afterEach(() => cleanup())
+afterEach(() => {
+  cleanup()
+  // 12/21：页面和研究记在浏览器里（remember.ts）→ 每个测试从干净的状态开始
+  try {
+    localStorage.clear()
+  } catch {
+    // 没有 localStorage 的环境
+  }
+})
 
 // 每个测试文件结束前多等 50 毫秒：antd 有些组件（表单的错误提示等）在卸载时还留着几毫秒后才执行的定时器。
 // 如果测试文件刚好在这时结束，模拟浏览器已经拆掉，定时器里的 React 更新找不到 window，

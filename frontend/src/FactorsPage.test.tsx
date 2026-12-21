@@ -21,7 +21,7 @@ describe('FactorsPage', () => {
       'GET /api/v1/factors?q=&source=SEFR': [{ id: 1, code: 'S0001', name: 'Grid electricity', unit: 'kWh', geography: 'SG', source: 'SEFR' }],
     })
     render(<FactorsPage />)
-    fireEvent.click(await screen.findByText('SEFR 319'))
+    fireEvent.click(await screen.findByText('SEFR'))
     expect(await screen.findByText('Grid electricity')).toBeInTheDocument()
     expect(calls.some((c) => c.url === '/api/v1/factors?q=&source=SEFR')).toBe(true)
   })

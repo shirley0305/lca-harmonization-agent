@@ -110,7 +110,7 @@ describe('ResultsPage', () => {
     expect(screen.getByText('Breakdown')).toBeInTheDocument()
     expect(screen.getByText('Raw data')).toBeInTheDocument()
     // 没有 go（单独测这一页）时，Resolve in Match & review → Raw data 的 “Not counted”（原 Completeness）
-    fireEvent.click(screen.getByRole('button', { name: /Resolve in Match & review/ }))
+    fireEvent.click(screen.getByRole('button', { name: /Review them/ }))
     expect(await screen.findByText('Every flow has a GWP100 value.')).toBeInTheDocument()
     // Reliability 标签：数据质量 + 不确定性 + 换因子
     fireEvent.click(screen.getByText('Reliability'))
@@ -139,11 +139,11 @@ describe('ResultsPage', () => {
     expect(screen.getAllByText('Operations')).toHaveLength(1)
   })
 
-  it('goes to the review page from “Resolve in Match & review”', async () => {
+  it('goes to the review page from “Review them”', async () => {
     fakeBackend({ 'GET /api/v1/datapoints/3/results': RESULTS, ...INTERPRETATION })
     const go = vi.fn()
     render(<ResultsPage datapoint={DP} go={go} />)
-    fireEvent.click(await screen.findByRole('button', { name: /Resolve in Match & review/ }))
+    fireEvent.click(await screen.findByRole('button', { name: /Review them/ }))
     expect(go).toHaveBeenCalledWith('review')
   })
 

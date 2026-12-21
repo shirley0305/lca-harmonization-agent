@@ -112,10 +112,12 @@ def dashboard(session: SessionDep):
         n_activities = activities.get(dp.id, 0)
         complete = datapoint_out(dp).goal_scope_complete
         headline = _headline(session, dp) if complete and n_activities else None
-        if not complete:
-            step = GOAL_SCOPE
-        elif not n_activities:
+        # 12/21 用户：导入应该是一开始做的事 → 没有活动时先导入（Matrix 会把阶段、功能单位换算、分摊填进
+        # Goal & Scope），导入后再回 Goal & Scope 检查；侧栏仍按 ISO 四步的顺序
+        if not n_activities:
             step = UPLOAD
+        elif not complete:
+            step = GOAL_SCOPE
         elif reviewed + to_review < n_activities:
             step = MATCH  # 还有活动没有匹配结果
         elif to_review:

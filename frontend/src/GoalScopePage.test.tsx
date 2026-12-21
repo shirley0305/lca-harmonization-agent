@@ -141,6 +141,41 @@ describe('GoalScopePage', () => {
     expect(await screen.findByText('stages: stage names must be unique')).toBeInTheDocument()
   })
 
+  // 12/21：还没有活动时，页面顶部提示先导入 Matrix，按钮去 Inventory；有活动就不提示
+  it('suggests importing a Matrix first while the study has no activities', async () => {
+    backend(SAVED)
+    const onImport = vi.fn()
+    const { unmount } = render(<GoalScopePage datapointId={1} hasActivities={false} onImport={onImport} />)
+    expect(await screen.findByText(/Import it first/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Import file' }))
+    expect(onImport).toHaveBeenCalled()
+    unmount()
+    render(<GoalScopePage datapointId={1} hasActivities onImport={onImport} />)
+    await screen.findByRole('button', { name: /Save goal and scope/ })
+    expect(screen.queryByText(/Import it first/)).not.toBeInTheDocument()
+  })
+
+  // 12/21 修：已有分摊（导入时读出的）要显示出来，不能显示成“没设”的提醒；不改就保存时原样带上
+  it('shows an allocation that is already set and keeps it when saving', async () => {
+    const calls = backend({
+      ...SAVED,
+      stages: ['Organisation (company-wide)', 'Contract'],
+      allocations: [{ stage: 'Organisation (company-wide)', amount: 25, total: 1000, basis: 'man-days', share: 0.025 }],
+    })
+    render(<GoalScopePage datapointId={1} />)
+    expect(await screen.findByLabelText('Allocation share for stage 1')).toHaveTextContent('2.5% counted')
+    expect(screen.queryByText(/Looks like company-wide totals/)).not.toBeInTheDocument()
+    // 12/21：密码管理器（Bitwarden 等）不要把分摊的框当成登录框
+    for (const label of ['Allocation amount for stage 1', 'Allocation total for stage 1', 'Allocation basis for stage 1']) {
+      expect(screen.getByLabelText(label), label).toHaveAttribute('data-bwignore', 'true')
+    }
+    fireEvent.click(screen.getByRole('button', { name: /Save goal and scope/ }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true))
+    expect(calls.find((c) => c.method === 'PUT')?.body).toMatchObject({
+      allocations: [{ stage: 'Organisation (company-wide)', amount: 25, total: 1000 }],
+    })
+  })
+
   // 12/15：全公司的阶段（Organisation …）提示设分摊；填两个数自动算份额并保存
   it('hints at an allocation for a company-wide stage and saves the two numbers', async () => {
     const calls = backend({ ...SAVED, stages: ['Contract', 'Organisation (company-wide)'], allocations: [] })

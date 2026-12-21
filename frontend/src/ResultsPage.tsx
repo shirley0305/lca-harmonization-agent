@@ -58,7 +58,10 @@ interface Props {
 const SUMMARY_CSS = `
 .rs-wrap { container-type: inline-size; }
 /* 10/30：第二格多分一点宽度，大数字随卡片宽度在 30–40 px 之间缩放，单位始终和数字同一行（原来窄窗口时单位掉到下一行） */
-.rs-grid { display: grid; grid-template-columns: minmax(250px, 1fr) minmax(0, 1.4fr) minmax(0, 0.85fr) minmax(0, 0.85fr); align-items: stretch; }
+/* 12/21 用户：更美观 → 指标那格窄一点，后三格的大数字同一字体同一大小、单位同一种浅色，第二行（范围 / 进度条 / 链接）对齐在同一高度 */
+.rs-grid { display: grid; grid-template-columns: minmax(200px, 0.8fr) minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 1fr); align-items: stretch; }
+.rs-unit { color: ${C.muted}; font-size: 14.5px; white-space: nowrap; }
+.rs-sub { margin-top: 10px; min-height: 22px; display: flex; align-items: center; gap: 6px; }
 .rs-big { font-size: clamp(30px, 3.2cqi, 40px); }
 .rs-cell { padding: 20px 26px; min-width: 0; border-right: 1px solid ${C.lineSoft}; }
 .rs-cell:last-child { border-right: 0; }
@@ -318,13 +321,14 @@ export default function ResultsPage({ datapoint, onOpenFlow, go }: Props) {
               </span>
               <span
                 title={coverage.with_value === 0 ? undefined : `${scale.unit} / ${fu}`}
-                style={{ color: C.soft, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}
+                className="rs-unit"
+                style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}
               >{/* 连字符换成不断行的连字符：man-day、CO2-eq 不会拆到两行 */}
                 {coverage.with_value === 0 ? 'No flows counted yet' : `${scale.unit} / ${fu}`.replace(/-/g, '\u2011')}</span>
             </div>
             {coverage.with_value > 0 && range && (
               <Tooltip title="95% of 10,000 simulated runs fall in this range, given the data quality of each flow. See Reliability.">
-                <div style={{ marginTop: 6, color: C.soft, fontSize: 13.5, whiteSpace: 'nowrap' }}>
+                <div className="rs-sub" style={{ color: C.soft, fontSize: 13.5, whiteSpace: 'nowrap' }}>
                   95% range{' '}
                   <span data-testid="total-range" style={{ color: C.ink, fontWeight: 500, ...NUM }}>
                     {formatRange(range.low * k, range.high * k)}
@@ -335,11 +339,15 @@ export default function ResultsPage({ datapoint, onOpenFlow, go }: Props) {
           </Cell>
           <Cell label="Coverage">
             <div style={{ display: 'flex', alignItems: 'baseline', gap: 6 }}>
-              <span style={{ fontFamily: FONT_DISPLAY, fontSize: 28, fontWeight: 600, ...NUM }}>{coverage.with_value}</span>
-              <span style={{ color: C.muted, whiteSpace: 'nowrap' }}>of {coverage.flows} flows</span>
+              <span className="rs-big" style={{ fontFamily: FONT_DISPLAY, fontWeight: 600, letterSpacing: -0.6, lineHeight: 1.1, color: C.ink, ...NUM }}>
+                {coverage.with_value}
+              </span>
+              <span className="rs-unit">of {coverage.flows} flows</span>
             </div>
-            <div style={{ marginTop: 8 }}>
-              <Bar share={coverage.share} height={8} color={C.leaf} />
+            <div className="rs-sub">
+              <div style={{ flex: 1 }}>
+                <Bar share={coverage.share} height={6} color={C.leaf} />
+              </div>
             </div>
           </Cell>
           <Cell label="Not counted yet">
@@ -347,14 +355,19 @@ export default function ResultsPage({ datapoint, onOpenFlow, go }: Props) {
               <>
                 <Tooltip title={missingSummary(coverage.missing)}>
                   <div style={{ display: 'flex', alignItems: 'baseline', gap: 6 }}>
-                    <span style={{ fontFamily: FONT_DISPLAY, fontSize: 28, fontWeight: 600, ...NUM }}>{notCounted}</span>
-                    <span>flows</span>
+                    <span className="rs-big" style={{ fontFamily: FONT_DISPLAY, fontWeight: 600, letterSpacing: -0.6, lineHeight: 1.1, color: C.ink, ...NUM }}>
+                      {notCounted}
+                    </span>
+                    <span className="rs-unit">flows</span>
                   </div>
                 </Tooltip>
-                <ArrowLink onClick={() => (go ? go('review') : (setTab('raw'), setRawView('missing')))}>Resolve in Match & review</ArrowLink>
+                <div className="rs-sub">
+                  {/* 12/21 用户：原来的 “Resolve in Match & review” 折成两行 → 短说法，一行 */}
+                  <ArrowLink onClick={() => (go ? go('review') : (setTab('raw'), setRawView('missing')))}>Review them</ArrowLink>
+                </div>
               </>
             ) : (
-              <div style={{ color: C.leaf, fontWeight: 500, marginTop: 8 }}>Every flow is counted</div>
+              <div className="rs-sub" style={{ color: C.leaf, fontWeight: 500 }}>Every flow is counted</div>
             )}
           </Cell>
         </div>

@@ -38,8 +38,9 @@ function nextCard(row: DashboardRow, routine: number): { icon: IconName; title: 
     case 'goal_scope':
       return {
         icon: 'target',
-        title: 'Define the goal and scope',
-        text: 'Set the functional unit, the life cycle stages and the impact categories before importing data.',
+        // 12/21：先导入、后检查 → 这时文件已经填好了阶段（和功能单位的换算），研究员核对并补上其余的
+        title: 'Check the goal and scope',
+        text: 'The stages came from the imported file. Check the functional unit and its reference amount, and choose the impact categories.',
         page: 'goal',
         button: 'Open Goal & Scope',
       }
@@ -47,7 +48,10 @@ function nextCard(row: DashboardRow, routine: number): { icon: IconName; title: 
       return {
         icon: 'upload',
         title: 'Import the activity data',
-        text: 'Add a Matrix or an activity file; the agent then classifies it and suggests emission factors.',
+        // 12/21 用户：导入是一开始就做的事 → 新研究先导入；Matrix 会把阶段、换算、分摊填进 Goal & Scope
+        text: row.goal_scope_complete
+          ? 'Add a Matrix or an activity file; the agent then classifies it and suggests emission factors.'
+          : 'Start here: add a Matrix or an activity file. Its stages fill in Goal & Scope, which you check next.',
         page: 'inventory',
         button: 'Open Inventory',
       }
@@ -132,11 +136,8 @@ function StepCard({
           {value}
         </div>
         <div style={{ color: C.muted, fontSize: 13.5 }}>{text}</div>
-        {progress !== undefined && (
-          <div style={{ marginTop: 10 }}>
-            <Bar share={progress} height={6} />
-          </div>
-        )}
+        {/* 12/21 用户：只有 Match & review 有进度条，它的链接比别的卡片低一截 → 每张卡都留出进度条的位置 */}
+        <div style={{ marginTop: 10, height: 6 }}>{progress !== undefined && <Bar share={progress} height={6} />}</div>
         <div style={{ marginTop: 'auto', paddingTop: 14 }}>
           <ArrowLink onClick={onOpen}>{link}</ArrowLink>
         </div>
@@ -293,7 +294,7 @@ export default function OverviewPage({ datapoint, row, refreshKey, go, onViewAct
                   key={c.activity_id}
                   style={{
                     display: 'grid',
-                    gridTemplateColumns: 'minmax(0, 190px) minmax(0, 1fr) 72px 56px',
+                    gridTemplateColumns: 'minmax(0, 1.3fr) minmax(80px, 1fr) 60px 56px', // 12/21 用户：名字有空间却被截断 → 名字列分得多一些
                     gap: 14,
                     alignItems: 'center',
                     padding: '9px 0',

@@ -86,7 +86,7 @@ describe('AiEvaluationPage', () => {
     render(<AiEvaluationPage />)
     const confidence = await screen.findByRole('region', { name: 'Can the confidence be trusted?' })
     expect(within(confidence).getByText(/Between 0.6 and 0.8 the agent is overconfident/)).toBeInTheDocument()
-    expect(within(confidence).getByText(/safe place to trust them/)).toBeInTheDocument()
+    expect(within(confidence).getByText(/lists them under Quick confirm/)).toBeInTheDocument()
     const misses = screen.getByRole('region', { name: 'Where do the misses come from?' })
     expect(within(misses).getByText(/78% are wrong for every model tested \(3\)/)).toBeInTheDocument()
     const units = screen.getByRole('region', { name: 'Which activities need a closer look?' })

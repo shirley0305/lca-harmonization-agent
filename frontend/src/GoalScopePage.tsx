@@ -3,7 +3,7 @@ import { Alert, Button, Form, Input, InputNumber, Select, Spin, Tooltip } from '
 import Icon from './Icon'
 import Status from './Status'
 import { C, FONT_DISPLAY, HELP_TIP, NUM } from './theme'
-import { Amp, EditorOnly } from './ui'
+import { Amp, ArrowLink, EditorOnly } from './ui'
 import {
   ApiError,
   type GoalScope,
@@ -40,9 +40,12 @@ interface StageRow {
 interface Props {
   datapointId: number
   onSaved?: () => void // 保存成功后通知 App（刷新顶栏的“已设置”状态）
+  // 12/21 用户：新用户不容易发现“先导入”→ 还没有活动时页面顶部提示先导入，按钮去 Inventory
+  hasActivities?: boolean
+  onImport?: () => void
 }
 
-export default function GoalScopePage({ datapointId, onSaved }: Props) {
+export default function GoalScopePage({ datapointId, onSaved, hasActivities, onImport }: Props) {
   const [form] = Form.useForm<FormValues>()
   const [categories, setCategories] = useState<ImpactCategory[]>([])
   const [loading, setLoading] = useState(true)
@@ -118,188 +121,237 @@ export default function GoalScopePage({ datapointId, onSaved }: Props) {
   const required = (label: string) => [{ required: true, whitespace: true, message: `${label} is required` }]
 
   return (
-    <Form<FormValues>
-      form={form}
-      initialValues={initial}
-      // 10/28 用户要“更规整”：每个字段一行——左边一列字段名（同一宽度、左对齐），右边输入框，所有输入框左边对齐；
-      // 每节一个小标题（旁边 ? 点开看说明），节与节之间用分隔线
-      layout="horizontal"
-      labelCol={{ flex: `${LABEL_W}px` }}
-      wrapperCol={{ flex: 1 }}
-      labelAlign="left"
-      labelWrap
-      colon={false}
-      onFinish={save}
-      style={{ maxWidth: 860 }}
-      requiredMark="optional"
-    >
-      <Section
-        first
-        title="Goal"
-        text="The first of the four ISO 14040/44 steps. Everything that follows (inventory, impacts, interpretation) is read against what you set here, and you can come back to change it."
-      >
-        <Form.Item
-          label="Goal of the study"
-          name="goal"
-          tooltip={{ title: "Why the study is done and who will use the results.", ...HELP_TIP, icon: helpIcon }}
+    <>
+      {hasActivities === false && (
+        // 12/21 用户：灰底一行、句子后紧跟链接，不要前面的图标；14px、链接稍粗
+        <div
+          role="note"
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: 10,
+            maxWidth: 860,
+            marginBottom: 22,
+            padding: '12px 16px',
+            background: C.canvas,
+            borderRadius: 10,
+            fontSize: 14,
+            color: C.soft,
+          }}
         >
-          <Input.TextArea rows={2} placeholder="e.g. Find the hotspots of a security service contract for the client" />
-        </Form.Item>
-      </Section>
-
-      <Section
-        title="Functional unit"
-        text="The amount of service every result refers to, so contracts of different sizes can be compared. Results per functional unit are the total divided by the reference flow amount."
-      >
-        <Form.Item label="Functional unit" name="functional_unit" rules={required('Functional unit')}>
-          <Input placeholder="e.g. 1 m2 of site secured for one man-day" />
-        </Form.Item>
-        <Form.Item
-          label="Reference flow amount"
-          name="reference_amount"
-          rules={[
-            { required: true, message: 'Reference flow amount is required' },
-            { type: 'number', min: Number.MIN_VALUE, message: 'Must be greater than 0' },
-          ]}
-          tooltip={{ title: "How many functional units the imported data covers, e.g. 1,000,000 for a contract of 1,000,000 m2 × man-days.", ...HELP_TIP, icon: helpIcon }}
-        >
-          <InputNumber style={{ width: '100%' }} placeholder="e.g. 1000000" />
-        </Form.Item>
-        <Form.Item label="Unit" name="reference_unit" rules={required('Unit')}>
-          <Input placeholder="e.g. m2*man-day" />
-        </Form.Item>
-        {fileRef && (
-          <div
-            style={{
-              marginLeft: LABEL_W,
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              gap: 16,
-              padding: '10px 14px',
-              background: C.canvas,
-              borderLeft: `3px solid ${C.leaf}`,
-              fontSize: 13,
-              color: C.soft,
-              marginBottom: 8,
-            }}
-          >
-            <span style={NUM}>
-              {fileRef.filename}: one {fileRef.flow_name ?? 'reference flow'} ={' '}
-              {fileRef.conversion_factor.toLocaleString('en')} functional units.
-            </span>
-            <Button size="small" onClick={() => form.setFieldValue('reference_amount', fileRef.conversion_factor)}>
-              Use this amount
-            </Button>
-          </div>
-        )}
-      </Section>
-
-      <Section
-        title="System boundary"
-        text="The life cycle stages included, in order. Activities are grouped by stage and the hotspot table has one column per stage. If you import a Matrix next, its stages are used and can be edited here afterwards."
-      >
-        <Form.Item label="Life cycle stages" required>
-          <Form.List name="stages">
-            {(fields, { add, remove, move }, { errors }) => (
-              <>
-                {fields.length > 0 && (
-                  <div style={{ borderTop: `1px solid ${C.lineSoft}`, marginBottom: 12 }}>
-                    {fields.map((field, index) => (
-                      <div key={field.key} style={{ padding: '8px 0', borderBottom: `1px solid ${C.lineSoft}` }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                        <span style={{ ...NUM, width: 18, color: C.muted, fontSize: 13 }}>{index + 1}</span>
-                        <Form.Item name={[field.name, 'name']} rules={required('Stage name')} style={{ marginBottom: 0, flex: 1 }}>
-                          <Input aria-label={`Stage ${index + 1}`} variant="borderless" placeholder="Stage name" style={{ paddingInline: 0 }} />
-                        </Form.Item>
-                        <Button size="small" type="text" disabled={index === 0} onClick={() => move(index, index - 1)}>
-                          Up
-                        </Button>
-                        <Button
-                          size="small"
-                          type="text"
-                          disabled={index === fields.length - 1}
-                          onClick={() => move(index, index + 1)}
-                        >
-                          Down
-                        </Button>
-                        <Button size="small" type="text" onClick={() => remove(field.name)} style={{ color: C.muted }}>
-                          Remove
-                        </Button>
-                      </div>
-                      <StageAllocationFields fieldName={field.name} />
-                      </div>
-                    ))}
-                  </div>
-                )}
-                <Button onClick={() => add({ name: '' })}>Add stage</Button>
-                <Form.ErrorList errors={errors} />
-              </>
+          <span>
+            <b style={{ color: C.ink, fontWeight: 600 }}>Have an expert Matrix? Import it first</b> and its stages fill in here.
+            {onImport && (
+              <span style={{ marginLeft: 12, whiteSpace: 'nowrap', fontWeight: 500 }}>
+                <ArrowLink onClick={onImport}>Import file</ArrowLink>
+              </span>
             )}
-          </Form.List>
-        </Form.Item>
-        <Form.Item
-          label="Cut-off rule"
-          name="cut_off_rule"
-          tooltip={{ title: "Which small flows may be left out and why, so readers know what the total does not include.", ...HELP_TIP, icon: helpIcon }}
-        >
-          <Input placeholder="e.g. Flows below 1% of total mass are excluded" />
-        </Form.Item>
-      </Section>
-
-      <Section
-        title="Time and geography"
-        text="When and where the activities took place. Emission factors depend on both, for example a country's electricity grid in a given year, so the agent and the reviewer use them to judge which factor fits."
+          </span>
+        </div>
+      )}
+      <Form<FormValues>
+        form={form}
+        initialValues={initial}
+        // 10/28 用户要“更规整”：每个字段一行——左边一列字段名（同一宽度、左对齐），右边输入框，所有输入框左边对齐；
+        // 每节一个小标题（旁边 ? 点开看说明），节与节之间用分隔线
+        layout="horizontal"
+        labelCol={{ flex: `${LABEL_W}px` }}
+        // 12/21：minWidth 0 → 内容宽的字段（影响指标多选框）不再被挤到字段名下面，和其他输入框对齐
+        wrapperCol={{ flex: '1 1 0', style: { minWidth: 0 } }}
+        labelAlign="left"
+        labelWrap
+        colon={false}
+        onFinish={save}
+        style={{ maxWidth: 860 }}
+        requiredMark="optional"
       >
-        <Form.Item label="Time period" name="time_period">
-          <Input placeholder="e.g. 2025-01 to 2025-12" />
-        </Form.Item>
-        <Form.Item label="Geography" name="geography">
-          <Input placeholder="e.g. Singapore" />
-        </Form.Item>
-      </Section>
-
-      <Section
-        title="Impact categories"
-        text="The environmental effects to calculate. Singapore (SEFR) and literature factors give GWP100 only, so other categories may cover fewer flows."
-      >
-        <Form.Item
-          label="Categories to report"
-          name="impact_categories"
-          rules={[{ required: true, type: 'array', min: 1, message: 'Choose at least one impact category' }]}
+        <Section
+          first
+          title="Goal"
+          text="The first of the four ISO 14040/44 steps. Everything that follows (inventory, impacts, interpretation) is read against what you set here, and you can come back to change it."
         >
-          <Select
-            mode="multiple"
-            aria-label="Impact categories"
-            options={categories.map((c) => ({
-              value: c.code,
-              label: `${c.name} (${c.unit})`,
-            }))}
-            optionFilterProp="label"
-          />
-        </Form.Item>
-      </Section>
+          <Form.Item
+            label="Goal of the study"
+            name="goal"
+            tooltip={{ title: "Why the study is done and who will use the results.", ...HELP_TIP, icon: helpIcon }}
+          >
+            <Input.TextArea rows={2} placeholder="e.g. Find the hotspots of a security service contract for the client" />
+          </Form.Item>
+        </Section>
 
-      {/* 10/30：分隔线铺满整行（原来左边缩进了字段名那一列的宽度，看起来像缺了一截），保存按钮放在中间 */}
+        <Section
+          title="Functional unit"
+          text="The amount of service every result refers to, so contracts of different sizes can be compared. Results per functional unit are the total divided by the reference flow amount."
+        >
+          <Form.Item label="Functional unit" name="functional_unit" rules={required('Functional unit')}>
+            <Input placeholder="e.g. 1 m2 of site secured for one man-day" />
+          </Form.Item>
+          <Form.Item
+            label="Reference flow amount"
+            name="reference_amount"
+            rules={[
+              { required: true, message: 'Reference flow amount is required' },
+              { type: 'number', min: Number.MIN_VALUE, message: 'Must be greater than 0' },
+            ]}
+            tooltip={{ title: "How many functional units the imported data covers, e.g. 1,000,000 for a contract of 1,000,000 m2 × man-days.", ...HELP_TIP, icon: helpIcon }}
+          >
+            <InputNumber style={{ width: '100%' }} placeholder="e.g. 1000000" />
+          </Form.Item>
+          <Form.Item label="Unit" name="reference_unit" rules={required('Unit')}>
+            <Input placeholder="e.g. m2*man-day" />
+          </Form.Item>
+          {fileRef && (
+            <div
+              style={{
+                marginLeft: LABEL_W,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 16,
+                padding: '10px 14px',
+                background: C.canvas,
+                borderLeft: `3px solid ${C.leaf}`,
+                fontSize: 13,
+                color: C.soft,
+                marginBottom: 8,
+              }}
+            >
+              <span style={NUM}>
+                {fileRef.filename}: one {fileRef.flow_name ?? 'reference flow'} ={' '}
+                {fileRef.conversion_factor.toLocaleString('en')} functional units.
+              </span>
+              <Button size="small" onClick={() => form.setFieldValue('reference_amount', fileRef.conversion_factor)}>
+                Use this amount
+              </Button>
+            </div>
+          )}
+        </Section>
+
+        <Section
+          title="System boundary"
+          text="The life cycle stages included, in order. Activities are grouped by stage and the hotspot table has one column per stage. With a Matrix file, import it first: its stages are filled in here and can be edited afterwards."
+        >
+          <Form.Item label="Life cycle stages" required>
+            <Form.List name="stages">
+              {(fields, { add, remove, move }, { errors }) => (
+                <>
+                  {fields.length > 0 && (
+                    <div style={{ borderTop: `1px solid ${C.lineSoft}`, marginBottom: 12 }}>
+                      {fields.map((field, index) => (
+                        <div key={field.key} style={{ padding: '8px 0', borderBottom: `1px solid ${C.lineSoft}` }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                          <span style={{ ...NUM, width: 18, color: C.muted, fontSize: 13 }}>{index + 1}</span>
+                          <Form.Item name={[field.name, 'name']} rules={required('Stage name')} style={{ marginBottom: 0, flex: 1 }}>
+                            <Input aria-label={`Stage ${index + 1}`} variant="borderless" placeholder="Stage name" style={{ paddingInline: 0 }} />
+                          </Form.Item>
+                          {/* 12/21 用户：Up / Down / Remove 三个字像正文，改成小图标按钮（悬停写意思） */}
+                          <Tooltip title="Move up">
+                            <Button
+                              size="small"
+                              type="text"
+                              aria-label={`Move stage ${index + 1} up`}
+                              disabled={index === 0}
+                              onClick={() => move(index, index - 1)}
+                              icon={<Icon name="chevronUp" size={16} />}
+                            />
+                          </Tooltip>
+                          <Tooltip title="Move down">
+                            <Button
+                              size="small"
+                              type="text"
+                              aria-label={`Move stage ${index + 1} down`}
+                              disabled={index === fields.length - 1}
+                              onClick={() => move(index, index + 1)}
+                              icon={<Icon name="chevron" size={16} />}
+                            />
+                          </Tooltip>
+                          <Tooltip title="Remove stage">
+                            <Button
+                              size="small"
+                              type="text"
+                              aria-label={`Remove stage ${index + 1}`}
+                              onClick={() => remove(field.name)}
+                              icon={<Icon name="x" size={15} />}
+                              style={{ color: C.muted }}
+                            />
+                          </Tooltip>
+                        </div>
+                        <StageAllocationFields fieldName={field.name} />
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  <Button onClick={() => add({ name: '' })}>Add stage</Button>
+                  <Form.ErrorList errors={errors} />
+                </>
+              )}
+            </Form.List>
+          </Form.Item>
+          <Form.Item
+            label="Cut-off rule"
+            name="cut_off_rule"
+            tooltip={{ title: "Which small flows may be left out and why, so readers know what the total does not include.", ...HELP_TIP, icon: helpIcon }}
+          >
+            <Input placeholder="e.g. Flows below 1% of total mass are excluded" />
+          </Form.Item>
+        </Section>
+
+        <Section
+          title="Time and geography"
+          text="When and where the activities took place. Emission factors depend on both, for example a country's electricity grid in a given year, so the agent and the reviewer use them to judge which factor fits."
+        >
+          <Form.Item label="Time period" name="time_period">
+            <Input placeholder="e.g. 2025-01 to 2025-12" />
+          </Form.Item>
+          <Form.Item label="Geography" name="geography">
+            <Input placeholder="e.g. Singapore" />
+          </Form.Item>
+        </Section>
+
+        <Section
+          title="Impact categories"
+          text="The environmental effects to calculate. Singapore (SEFR) and literature factors give GWP100 only, so other categories may cover fewer flows."
+        >
+          <Form.Item
+            label="Categories to report"
+            name="impact_categories"
+            rules={[{ required: true, type: 'array', min: 1, message: 'Choose at least one impact category' }]}
+          >
+            <Select
+              mode="multiple"
+              aria-label="Impact categories"
+              options={categories.map((c) => ({
+                value: c.code,
+                label: `${c.name} (${c.unit})`,
+              }))}
+              optionFilterProp="label"
+            />
+          </Form.Item>
+        </Section>
+
+      </Form>
+      {/* 12/21 用户：表单照旧靠左，只有保存按钮放在白色卡片的正中 → 按钮这一行放到表单外面、铺满卡片，
+          三列（左空 / 按钮 / 保存时间）让按钮始终在正中；表单外的按钮用 form.submit() 提交 */}
       <div
         style={{
-          display: 'flex',
+          display: 'grid',
+          gridTemplateColumns: '1fr auto 1fr',
           alignItems: 'center',
-          justifyContent: 'center',
           gap: 16,
           paddingTop: 24,
           borderTop: `1px solid ${C.line}`,
         }}
       >
+        <span />
         <EditorOnly>
-          <Button type="primary" htmlType="submit" loading={saving}>
+          <Button type="primary" loading={saving} onClick={() => form.submit()}>
             Save goal and scope
           </Button>
         </EditorOnly>
-        {savedAt && <Status tone="done">Saved at {savedAt}</Status>}
+        <span>{savedAt && <Status tone="done">Saved at {savedAt}</Status>}</span>
       </div>
       {error && <Alert type="error" showIcon title={error} style={{ marginTop: 16 }} />}
-    </Form>
+    </>
   )
 }
 
