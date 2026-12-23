@@ -1,0 +1,62 @@
+{
+ "studies": {
+  "demo.db#1": {
+   "runs": 8,
+   "planner_fallbacks": 0,
+   "sections": 59,
+   "section_errors": 0,
+   "first_pass_clean": 0.797,
+   "numbers": 865,
+   "flagged": 1,
+   "flag_rate": 0.001,
+   "repeated": 0.362,
+   "repeated_detail": 0.34,
+   "summary_flagged": 0,
+   "summary_errors": 0,
+   "notes_median": 5.0,
+   "tables": 46,
+   "words_median": 209,
+   "tokens_median": 28760.0,
+   "seconds_median": 29.6,
+   "llm_seconds_median": 63.1,
+   "output_tokens_median": 7985.0,
+   "tokens_by_step": {
+    "edit": 4074,
+    "plan": 1655,
+    "write": 23517
+   },
+   "variant": "full",
+   "model": "deepseek-flash",
+   "date": "2026-12-23"
+  },
+  "app.db#4": {
+   "runs": 8,
+   "planner_fallbacks": 0,
+   "sections": 63,
+   "section_errors": 0,
+   "first_pass_clean": 0.873,
+   "numbers": 871,
+   "flagged": 1,
+   "flag_rate": 0.001,
+   "repeated": 0.414,
+   "repeated_detail": 0.358,
+   "summary_flagged": 0,
+   "summary_errors": 0,
+   "notes_median": 5.0,
+   "tables": 45,
+   "words_median": 197,
+   "tokens_median": 25785.0,
+   "seconds_median": 34.2,
+   "llm_seconds_median": 65.4,
+   "output_tokens_median": 7748.5,
+   "tokens_by_step": {
+    "edit": 3713,
+    "plan": 1593,
+    "write": 21094
+   },
+   "variant": "full",
+   "model": "deepseek-flash",
+   "date": "2026-12-23"
+  }
+ }
+}

@@ -1,0 +1,25 @@
+{
+ "date": "2026-12-23",
+ "study": "demo study",
+ "model": "deepseek-flash",
+ "runs": 8,
+ "settings": {
+  "thinking_on": {
+   "numbers": 772,
+   "flagged": 1,
+   "first_pass_clean": 0.831,
+   "tokens_median": 42139.5,
+   "llm_seconds_median": 165.5,
+   "seconds_median": 74.7
+  },
+  "fast_draft": {
+   "numbers": 865,
+   "flagged": 1,
+   "first_pass_clean": 0.797,
+   "tokens_median": 28760.0,
+   "llm_seconds_median": 63.1,
+   "seconds_median": 29.6
+  }
+ },
+ "current": "fast_draft"
+}

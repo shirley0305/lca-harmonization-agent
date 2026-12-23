@@ -113,4 +113,50 @@ describe('AiEvaluationPage', () => {
     render(<AiEvaluationPage />)
     expect(await screen.findByText('Not found')).toBeInTheDocument()
   })
+
+  it('compares the report drafting settings and says what the current one saves', async () => {
+    // 12/21：报告草稿的三种写作设置（演示研究上的核对结果和花费）
+    fakeBackend({
+      'GET /api/v1/ai-evaluation': {
+        model: null, calibration: null, badcases: null, harmonization: null, run_costs: null, memory: null,
+        report: {
+          runs: 3,
+          study: 'demo study',
+          current: 'fast_draft',
+          settings: {
+            thinking_on: { numbers: 281, flagged: 0, tokens_median: 32033, llm_seconds_median: 67.7 },
+            thinking_off: { numbers: 251, flagged: 5, tokens_median: 22441, llm_seconds_median: 19.3 },
+            fast_draft: { numbers: 260, flagged: 0, tokens_median: 23423, llm_seconds_median: 26.6 },
+          },
+        },
+      },
+    })
+    render(<AiEvaluationPage />)
+    const card = await screen.findByRole('region', { name: 'Report drafts: are the numbers right, and at what cost?' })
+    expect(within(card).getByText('5 of 251')).toBeInTheDocument()
+    expect(within(card).getByText('· current')).toBeInTheDocument()
+    expect(within(card).getByText(/uses 27% fewer tokens and 61% less LLM time than reasoning throughout/)).toBeInTheDocument()
+    expect(within(card).getByText(/every number was found in the results/)).toBeInTheDocument()
+  })
+
+  it('says how many report numbers could not be found when there are some', async () => {
+    fakeBackend({
+      'GET /api/v1/ai-evaluation': {
+        model: null, calibration: null, badcases: null, harmonization: null, run_costs: null, memory: null,
+        report: {
+          runs: 8,
+          current: 'fast_draft',
+          settings: {
+            thinking_on: { numbers: 751, flagged: 1, tokens_median: 37852, llm_seconds_median: 76.1 },
+            fast_draft: { numbers: 663, flagged: 1, tokens_median: 24273.5, llm_seconds_median: 33 },
+          },
+        },
+      },
+    })
+    render(<AiEvaluationPage />)
+    const card = await screen.findByRole('region', { name: 'Report drafts: are the numbers right, and at what cost?' })
+    expect(within(card).getByText(/36% fewer tokens and 57% less LLM time/)).toBeInTheDocument()
+    expect(within(card).getByText(/1 of 663 numbers could not be found \(reasoning throughout: 1 of 751\)/)).toBeInTheDocument()
+    expect(within(card).getByText('24,274')).toBeInTheDocument()
+  })
 })

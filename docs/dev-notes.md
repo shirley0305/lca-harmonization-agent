@@ -1053,3 +1053,44 @@ uv run scripts/import_factors.py --sources public     # 公开版：只有 SEFR 
   - 新研究先导入（用户：导入是一开始就做的事）：侧栏仍按 ISO 四步，`dashboard.py` 的下一步改成“没有活动 → upload；有活动但 Goal & Scope 没设完 → goal_scope”，Overview 卡片文字相应改（导入：Its stages fill in Goal & Scope, which you check next；之后：Check the goal and scope），Guide 和 Goal & Scope 的说明写“有 Matrix 就先导入”；后端测试改 1 处 + 新 1 个
   - 让新用户发现“先导入”（用户：只改卡片文字新用户很难发现）：侧栏新建 datapoint 后直接打开 Inventory（`StudyBar` 的 `onCreated`）；Goal & Scope 在研究还没有活动时顶部提示 “Have an expert Matrix? Import it first.” + Import file 按钮（`hasActivities` / `onImport`）；e2e 新建后先看到 Inventory 再回 All studies 检查列表
   - 测试：前端 177、后端 597
+
+## 12/21 报告草稿（11 号计划第 ⑤ 项：LangGraph checkpoint + interrupt + 多 agent）
+
+为什么：求职岗位常问 LangGraph 的 checkpoint、human-in-the-loop（interrupt）和多 agent；ISO 14044 第 5 章也要求写报告。用户：不单独开页面 → Results 页 Export 旁边 **Draft report** 按钮，打开右侧宽抽屉，关掉不丢进度。
+
+- 图（`backend/app/agent/report.py`）：gather（代码一次取完数据，复用问答 agent 的只读工具；取不到写 not_available）→ plan（LLM 提大纲；失败或不合格用 6 节默认大纲）→ review（`interrupt()`，等研究员改大纲后 `Command(resume=...)`）→ `Send` 每节一个 writer 并行 → 每个 writer 只拿自己那节的数据，写完用 `grounding.ungrounded` 查数字，查不到的带着这些数字重写一次，仍查不到就标黄；一节失败只丢这一节
+- checkpoint（`backend/app/agent/checkpoint.py`）：本地 SqliteSaver，单独文件 `data/checkpoints.db`（和业务库分开，免得抢写锁）；部署时 `DATABASE_URL` 是 PostgreSQL 就用 PostgresSaver。每个 datapoint 一个 thread（`report-{id}`），不加新表。服务器中途重启 → 状态 stopped → Continue 从断点接着写（`invoke(None)`）；重写一节用 `update_state(as_node="write")`
+- 接口（`backend/app/api/report.py`）：GET / POST（202，后台跑）/ PUT outline / POST sections/{i}/redraft / POST continue / DELETE / GET export（Word，python-docx）。写操作要 editor，调 LLM 的限流；批准大纲和丢弃写审计日志；LLM 调用照常 trace（步骤 report_plan / report_write）
+- 前端：`ReportDrawer.tsx`（步骤条、大纲编辑、写作进度、草稿：查过的数字虚下划线、查不到的标黄、“Checked X of Y numbers”）；Guide 的 Results 加一句
+- 依赖：python-docx、langgraph-checkpoint-sqlite、langgraph-checkpoint-postgres（**拉下来后先 `uv sync`**）。python-docx 带来 lxml，openpyxl 装了 lxml 后空的公式结果写成 `<v></v>` 而不是 `<v/>` → `test_derivation.py` 造测试文件的正则两种都认（产品代码不受影响）
+- `.gitignore` 加 `*.db-wal`、`*.db-shm`
+- 测试：后端 +19（图 12：审核后批准、默认大纲、查数字重写、一节失败、从 checkpoint 接着跑、重写一节、writer 只拿自己的数据、SqliteSaver 重启后还在等；接口 7）→ 616；前端 +3 → 180
+- 同日用户试用：“The 95% uncertainty range” 里的 95 被标成没出处（方法固定的数，不是结果）→ `report.py` 的 `METHOD_TERMS` 当作已知（和问答里问题带 “95% range” 同理），+1 测试 → 617
+- 同日用户试用：一节读起来像把数据表念一遍 → 写作提示加写法规则（先说结论、只挑 2–3 个重要的数、单位每段说一次、约等于 0 的变化不写、同类数字同样位数、最多 3 段）
+- 同日再改（用户选 1 + 4）：① 并行的 writer 互相看不到，几节会重复讲同一个发现 → 每个 writer（含重写一节）多拿到别的节的标题和要点（`others_of`，不给它们的数据），提示词写明别人的主题一句带过；④ 变化写百分比，给绝对值就带单位；长因子名第一次写全、之后用简短说法（活动名仍照 DATA）。+1 测试 → 618
+- 还没测：PostgresSaver 只在部署环境用，本地和 CI 都没跑到；第一次部署后在线上试一次
+
+### 12/21 下午：报告草稿 Agent 继续优化（评估 → 并行上限 → editor）
+
+- **评估** `scripts/evaluate_report.py`：演示库 data/demo.db 研究 1 跑整份报告 N 次（默认 3），统计 planner 回退、第一次就干净的节、最终标黄比例、节间重复的数字比例、每节词数、每份报告 token / 耗时（分 plan / write / edit），存基线 `scripts/report_eval_baseline.json`，`--check` 变差就失败。`--variant no-others` 是对照组（writer 不知道别的节写什么），用来证明 12/21 的改动有没有减少重复。缓存按“第几次 + 提示词”存。只读：库先复制，进度存内存
+- **并行上限**：`REPORT_MAX_PARALLEL`（默认 4）→ LangGraph 的 `max_concurrency`，同一步里最多 4 个 writer 同时调 LLM，避免被限流（429）
+- **planner 只看查得到数据的来源**（`available` / `fit_to_data`）：not_available 的来源不给 planner 看；选了的去掉，整节没数据的节去掉
+- **editor agent**（map-reduce 的 reduce）：所有 writer 写完后跑一次 `edit` 节点，读全部已核对的正文 → Executive summary（数字只能来自各节正文，同样过 checker、对不上退回一次）+ 最多 5 条给研究员的全文提示（重复、矛盾、叫法不一，只留真实节名）。editor 出错不影响各节；重写一节后接着重跑 editor（`update_state(as_node="write")` 后 `invoke(None)`）。Word 导出把摘要放最前面，提示不进 Word。tracing 步骤 `report_edit`
+- 前端显示摘要和提示：效果图已给用户（`Report_editor_1_summary.png`、`_2_writing.png`），确认后再做
+- 测试：后端 +8 → 626
+- 用户跑评估（demo.db#1，3 次，同一批大纲）：只告诉 writer 别的节写什么，细节数字的节间重复 39% → 35%（只少约 4 个百分点，3 次波动 31–49%，分不出来）→ 重复主要来自几节拿到同一份数据 → `shared_of`：共用的数据由大纲里最早用到它的节主讲，后面的节在 SHARED DATA 里被告知“只提一两个数、指向那一节”（overview 不分配）。评估加 `repeated_detail`（不算概况里的主数字）、`--variant no-shared`、`llm_seconds`（读缓存时用当时记下的耗时）。后端 627
+- 三组对照（demo.db#1，各 3 次，同一批大纲）：细节数字节间重复 第一版 34%（上一轮 39%）→ 告诉 writer 别的节写什么 26% → 再加“共用数据由最早的节主讲” 28%；标黄 0–0.4%，第一次就干净 86–91%。**“主讲”没有可测出的好处（差距小于同一组两次的波动）→ 删掉 `shared_of`**，只保留“别的节写什么”。后端 626。基线用 `full`（= 只告诉别的节写什么）重跑后存
+- **更正（16:15）**：存基线时 31 个回答全来自缓存，结果和第一次跑 full 一模一样（细节重复 35.4%）——删掉 `shared_of` 后写作提示正好回到那一版。于是同一设置测得 35%，而只多一行“最多用一两个数”规则的 no-shared 是 26%。汇总：不告诉别的节 39% / 34%；告诉 35%；告诉 + 那行规则 26% / 28%（数字总数也从约 296 降到约 230）。**“告诉 writer 别的节写什么”看不出效果**；那行规则可能让 writer 少引数字，但 3 次一组分不清。README 里的效果数字已删。要下结论：每组 `--runs 8` 以上
+- editor 前端（照用户确认的效果图）：抽屉目录第一项 Summary（写完默认打开）：执行摘要（数字对照各节核对，点线 / 琥珀同正文）、“Written by the editor after reading all N sections · Checked X of Y numbers against the sections”、Notes on the whole draft（For you only: not in the Word file；节名可点跳过去）；选中 Summary 时不显示 Redraft；写作进度最后一行 Summary（Waiting / Writing…）。Guide 的 Results 加一句。前端 +2 → 182
+- 效率（16:30）：评估显示每份报告约 3.5–3.9 万 token，输入数据其实很小（全部约 1.5 万字符），差额主要是 DeepSeek 思考模式的输出。① `REPORT_LLM_EXTRA_BODY`（.env，JSON）只加在 writer / editor 的请求上（`llm.provider_options`：ContextVar，只影响当前调用；FallbackLLM 切到备用模型时去掉，备用服务商不认识 thinking 参数）；planner 和其他 Agent 不受影响。默认不设，等评估结果定。② 发给 writer 的数据去掉数据库编号（`_without_ids`）：省一点 token，并且编号不再能让 checker 把碰巧等于编号的数当成有出处。③ 评估加 `--variant no-thinking`、`output_tokens_median`（输出含思考），缓存 key 在设了参数时带上参数。后端 629
+- 评估（16:16，各 3 次）：关掉 writer / editor 的思考模式 → 实际等待 27.5 → 7.5 秒（约 3.7 倍快）、token 32.0k → 22.4k（−30%）、输出 token 14.8k → 3.4k（−77%）；但标黄 0/281 → 5/251（2%），第一次就干净 91% → 86%，重复 27% vs 31%（波动内）。→ **按需升级**：第一遍用快的设置，checker 退回的那次重写用平常设置（思考开着）（`write_text(fast=False)`）。评估缓存 key 改为读请求实际带的参数（`llm._OPTIONS`）
+- 按需升级的评估（16:22，3 次）：标黄 0/260（全程关思考 5/251，全程开 0/281）、token 23.4k（全程开 32.0k，−27%）、输出 token 4.5k（−70%）、LLM 耗时之和 26.6 秒（全程开 67.7 秒，−61%）、细节重复 27%（不变）→ 设为默认：`.env.example` / `.env.prod.example` 写上 `REPORT_LLM_EXTRA_BODY={"thinking": {"type": "disabled"}}`（只适用于 DeepSeek；别的服务商留空），两个 docker-compose 文件把 `REPORT_MAX_PARALLEL`、`REPORT_LLM_EXTRA_BODY` 传进后端容器（以前漏了，Docker 里不生效）
+
+### 12/23 报告 Agent：评估更扎实、试了“数字写错地方”的检查、AI evaluation 页加卡片
+
+- 评估脚本支持多份研究（`--study data/demo.db#1 --study data/app.db#4`，可重复；真实库只在本机、只出汇总数字），基线按研究存（`{"studies": {...}}`，兼容旧格式）
+- **试了又删**：“数字有没有写在对的活动 / 阶段名下”的代码检查（一句话提到的行名 → 这句的数要来自这些行）。在缓存里 3 份报告上跑：查出 7 个，逐条看**全是误报**（文中写 “employee commuting”，数据行名是 “Scope 3 Category 7: Employee commuting”；164 是 writer 自己加出来的和，碰巧等于别处的数；33 是已计入活动数），约 260 个数里没有一个真正挂错。靠名字子串匹配查准率接近 0，要防的问题也没出现 → 不接进 checker，代码删掉。这类“语义上属不属于”的判断更适合 LLM 裁判，以后需要再做
+- AI evaluation 页加一张卡片 “Report drafts: are the numbers right, and at what cost?”：三种写作设置（一直推理 / 一直快写 / 快写 + 退回时推理）的“对不上的数”、每份报告 token、LLM 耗时，结论由数字算出（当前设置比一直推理少百分之几的 token 和时间）。数据 `docs/evaluation/report_draft.json`（12/21 实测，演示研究各 3 次）；`evaluate_report.py --publish` 更新（只写演示研究的结果；`--variant thinking-on` 是一直推理的对照组）。后端 631、前端 183
+- 8 次 × 2 份研究（演示研究 / 本机真实研究 #4，12/23）：一直推理 vs 现在（快写 + 退回时推理）——对不上的数 1/751 vs 1/663、0/751 vs 1/684；token 37.9k → 24.3k（−36%）、33.6k → 23.2k（−31%）；LLM 耗时 76.1 → 33.0 秒（−57%）、92.8 → 43.5 秒（−53%）；节间细节重复两种设置都约 32%。**新问题**：真实研究上快写有 2/63 节回的不是合法 JSON → 整节失败（一直推理 0 节）→ 同样按需升级：快写抛 LLMError 时用平常设置再写一次（writer 和 editor 都是；没开快写就不重试）。AI evaluation 页数据换成 8 次的结果，去掉 3 次的“一直快写”行（旧代码、样本不同，放一起不公平）；结论句写出对不上的个数。后端 632、前端 184
+- 12/23 用户确认效果图后：④ 重写时写一句要求——`POST .../redraft` 可带 `{"instruction"}`（≤300 字，放在用户消息里的 REQUEST FROM THE RESEARCHER，规则照旧；审计 redraft_section）；抽屉里 Redraft 弹小框（Popover：输入框 + Shorter / Fewer numbers / More plain-language，不写直接 Redraft = 和以前一样、不带请求体）。⑤ 节里的小表——写作提示允许附带 `table`（2–4 列、最多 6 行，单元格取自 DATA；正文写结论不重复各行），`clean_table` 不合格就丢掉（这一节照常）；checker、editor、评估都看“正文 + 表格”（`section_body`）；抽屉里显示 Table N.1（数字点线 / 琥珀同正文），Word 里是真表格（Table Grid）。写作提示改了 → 评估缓存失效，要重跑。后端 635、前端 185
+- 12/23 下午最终评估（加表格后，8 次 × 2 份研究）：DeepSeek 余额中途用完（402），真实研究的“一直推理”组作废；有效结果——演示研究一直推理 1/772、42.1k token、LLM 165.5 秒；现在的设置 1/865、28.8k（−32%）、63.1 秒（−62%），46 张表；真实研究现在的设置 1/871、25.8k、0 节失败（之前 2 节 JSON 失败已解决）。**bug**：“快写出错就用平常设置重写”原来对所有 LLMError 都重试，余额不足时退回推理模式、又正好命中缓存里推理模式的旧回答 → 第二次运行的数字和一直推理一模一样（假的）。改为只对格式问题重试（`FORMAT_ERRORS` = LLMFormatError + DraftFormatError）；评估脚本遇到 401 / 402 立刻停。基线直接用最后一次有效结果写入（不用再跑）。后端 636

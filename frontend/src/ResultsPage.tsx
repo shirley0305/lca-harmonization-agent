@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Alert, Segmented, Select, Spin, Table, Tooltip, Typography } from 'antd'
+import { Alert, Button, Segmented, Select, Spin, Table, Tooltip, Typography } from 'antd'
 import type { TableColumnsType } from 'antd'
 import {
   ApiError,
@@ -13,6 +13,8 @@ import {
 } from './api'
 import { formatNumber, formatRange, impactScale, LONG_NAMES, MISSING_TEXT, perUnit, shareText, SHORT_NAMES } from './format'
 import ExportButtons from './ExportButtons'
+import Icon from './Icon'
+import ReportDrawer from './ReportDrawer'
 import InterpretationPanel, { type FixStep, type View } from './InterpretationPanel'
 import type { Go } from './pages'
 import ReliabilityPanel from './ReliabilityPanel'
@@ -86,6 +88,7 @@ const DISMISS_KEY = 'cradle.dismissed-notes'
 export default function ResultsPage({ datapoint, onOpenFlow, go }: Props) {
   const [results, setResults] = useState<Results | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [reportOpen, setReportOpen] = useState(false) // 12/21 报告草稿（11 的 ⑤）：右侧抽屉
   const [code, setCode] = useState<string | null>(null)
   const [tab, setTab] = useState<Tab>('breakdown')
   const [rawView, setRawView] = useState<RawView>('all')
@@ -285,7 +288,16 @@ export default function ResultsPage({ datapoint, onOpenFlow, go }: Props) {
 
   return (
     <div>
-      {header(<ExportButtons datapointId={results.datapoint_id} />)}
+      {header(
+        // 12/21 用户：报告不单独开页面 → Export 旁边一个按钮，打开右侧抽屉
+        <span style={{ display: 'flex', gap: 10 }}>
+          <Button onClick={() => setReportOpen(true)} icon={<Icon name="book" size={16} />}>
+            Draft report
+          </Button>
+          <ExportButtons datapointId={results.datapoint_id} />
+        </span>,
+      )}
+      <ReportDrawer datapointId={results.datapoint_id} open={reportOpen} onClose={() => setReportOpen(false)} />
 
       {/* 四格：指标 / 每功能单位 / 覆盖率 / 还没算进去的 */}
       <Card padding={0} style={{ marginBottom: 18 }}>

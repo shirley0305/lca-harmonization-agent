@@ -27,7 +27,13 @@ import threading
 import time
 from collections.abc import Callable
 
-from app.agent.llm import ChatReply, LLMError, LLMFormatError, OnDelta
+from app.agent.llm import (
+    ChatReply,
+    LLMError,
+    LLMFormatError,
+    OnDelta,
+    provider_options,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -107,7 +113,9 @@ class FallbackLLM:
                 f"{self.primary.model} skipped (failed in the last {self.cooldown:g}s)"
             )
         try:
-            result = ask(self.backup)
+            # 临时参数是给主模型服务商的（如 DeepSeek 的 thinking），备用模型不认识，去掉
+            with provider_options(None):
+                result = ask(self.backup)
         except LLMFormatError:
             self._served(self.backup, reason)
             raise

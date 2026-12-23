@@ -49,3 +49,10 @@ def fresh_rate_limits():
     limiter.reset()
     yield
     limiter.reset()
+
+
+@pytest.fixture(autouse=True)
+def no_report_fast_drafting(monkeypatch):
+    """12/23：本机 .env 里设了 REPORT_LLM_EXTRA_BODY（快写）时，测试结果不能跟着变。
+    默认都不开；要测快写的测试自己 setenv。"""
+    monkeypatch.delenv("REPORT_LLM_EXTRA_BODY", raising=False)

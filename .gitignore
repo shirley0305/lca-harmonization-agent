@@ -27,6 +27,9 @@ data/public/
 # 本地数据库文件（SQLite，开发用）；-journal 是 SQLite 写到一半时的临时文件
 *.db
 *.db-journal
+# WAL 模式下 SQLite 的两个临时文件（报告草稿的 data/checkpoints.db 可能产生）
+*.db-wal
+*.db-shm
 
 # 登录 token 的签名密钥（本机自动生成；部署时用环境变量 SESSION_SECRET）
 data/session_secret
