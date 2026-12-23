@@ -32,7 +32,7 @@ from typing import Any
 
 from opentelemetry import trace
 from opentelemetry.context import Context
-from opentelemetry.trace import Span, SpanKind, Status, StatusCode, Tracer
+from opentelemetry.trace import Link, Span, SpanKind, Status, StatusCode, Tracer
 
 logger = logging.getLogger(__name__)
 
@@ -116,9 +116,17 @@ def start_root(name: str, attributes: dict[str, Any]) -> tuple[Span, Context]:
 
     为什么显式传上下文、不用“当前 span”：匹配的排序步骤在多个线程里同时调用 LLM，
     线程之间不会自动继承“当前 span”；把父上下文存起来、每次显式传，所有调用都挂在同一棵树上。
+
+    12/23：永远是一棵新 trace 的根（context=Context()），发起它的 HTTP 请求只记成 link。
+    原因：新版 FastAPI 设了 OTLP 地址就自动给每个请求记 span；报告在请求返回后还在后台跑几十秒，
+    挂在请求下面会让 trace 名字变成那个请求、瀑布图里请求只占开头一小段。后台任务按 OTel 惯例用 link。
     """
+    current = trace.get_current_span().get_span_context()
     span = tracer().start_span(
-        name, attributes={k: v for k, v in attributes.items() if v is not None}
+        name,
+        context=Context(),
+        attributes={k: v for k, v in attributes.items() if v is not None},
+        links=[Link(current)] if current.is_valid else None,
     )
     return span, trace.set_span_in_context(span)
 
@@ -158,6 +166,44 @@ def tool_span(llm: Any, name: str) -> Iterator[Span]:
         set_status_on_exception=True,
     ) as span:
         yield span
+
+
+@contextmanager
+def step_span(
+    llm: Any, name: str, attributes: dict[str, Any] | None = None
+) -> Iterator[Span]:
+    """Agent 的一步（12/23，报告草稿的 gather / plan / write / edit），挂在这次运行的根 span 下。
+
+    步骤里的 LLM 调用会挂在这一步下面（TracingLLM._span 看“当前 span”），瀑布图就成了三层：
+    运行 → 每一步（能看出哪几节在同时写）→ 这一步里的 LLM 调用（被 checker 退回的一节有两次）。
+    llm 不是 TracingLLM（测试的假 LLM）→ 没有父上下文，没装 provider 时是空操作。
+    """
+    parent = getattr(llm, "otel_context", None)
+    parent = parent() if callable(parent) else None
+    with tracer().start_as_current_span(
+        name,
+        context=parent,
+        kind=SpanKind.INTERNAL,
+        attributes={k: v for k, v in (attributes or {}).items() if v is not None},
+        record_exception=True,
+        set_status_on_exception=True,
+    ) as span:
+        yield span
+
+
+def parent_for(root: Span | None, root_ctx: Context | None) -> Context | None:
+    """LLM span 挂在哪：当前 span（一个步骤）属于同一棵树 → 挂在它下面（返回 None = 用当前上下文）；
+    否则挂在根上。为什么要比 trace_id：别的线程 / 别的运行留下的“当前 span”不能把调用挂错树。
+    """
+    current = trace.get_current_span()
+    if (
+        root is not None
+        and current.is_recording()
+        and current is not root
+        and current.get_span_context().trace_id == root.get_span_context().trace_id
+    ):
+        return None
+    return root_ctx
 
 
 def mark_error(span: Span, message: str) -> None:

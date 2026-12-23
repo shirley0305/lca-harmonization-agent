@@ -23,6 +23,7 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command, Send, interrupt
 from sqlalchemy.orm import Session
 
+from app.agent import otel
 from app.agent.ask import TOOLS, Context, ToolError, load_results
 from app.agent.grounding import ungrounded
 from app.agent.llm import LLMClient, LLMError, LLMFormatError, provider_options
@@ -378,6 +379,27 @@ def write_section(
 
     LLM 出错不让整份报告失败：这一节写成说明，研究员可以单独重写。
     """
+    # 12/23 追踪：每节一个 span，这一节的 LLM 调用（被退回时两次）挂在它下面
+    with otel.step_span(
+        llm,
+        "report.write",
+        {"cradle.section.title": section.get("title"), "cradle.redraft": bool(request)},
+    ) as span:
+        out = _write_section(llm, section, data, others, request)
+        span.set_attribute("cradle.section.rewritten", bool(out.get("rewritten")))
+        span.set_attribute("cradle.section.flags", len(out.get("flags") or []))
+        if out.get("error"):
+            otel.mark_error(span, str(out["error"]))
+        return out
+
+
+def _write_section(
+    llm: LLMClient,
+    section: dict,
+    data: dict,
+    others: list[dict] | None,
+    request: str | None,
+) -> dict:
     try:
         try:
             text, table = write_text(llm, section, data, others=others, request=request)
@@ -538,13 +560,20 @@ def build_graph(
     """每次请求编译一次（很快）：节点用闭包拿到 LLM 和数据库会话工厂；状态由 checkpointer 存。"""
 
     def gather_node(state: State) -> dict:
-        with session_factory() as session:
+        with otel.step_span(llm, "report.gather"), session_factory() as session:
             dp = session.get(Datapoint, state["datapoint_id"])
             if dp is None:
                 raise ValueError(f"Datapoint {state['datapoint_id']} not found.")
             return {"data": gather(session, dp)}
 
     def plan_node(state: State) -> dict:
+        with otel.step_span(llm, "report.plan") as span:
+            out = _plan(state)
+            span.set_attribute("cradle.planned_by", out["planned_by"])
+            span.set_attribute("cradle.sections", len(out["outline"]))
+            return out
+
+    def _plan(state: State) -> dict:
         try:
             answer, _ = llm.complete_json(PLAN_PROMPT, plan_prompt(state["data"]))
             outline = clean_outline(
@@ -586,9 +615,12 @@ def build_graph(
         return {"sections": {str(task["index"]): out}}
 
     def edit_node(state: State) -> dict:
-        return {
-            "summary": edit_report(llm, state["outline"], state.get("sections") or {})
-        }
+        with otel.step_span(llm, "report.edit"):
+            return {
+                "summary": edit_report(
+                    llm, state["outline"], state.get("sections") or {}
+                )
+            }
 
     g = StateGraph(State)
     g.add_node("gather", gather_node)

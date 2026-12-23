@@ -125,7 +125,7 @@ Demo data with fictitious quantities and the public factor library (SEFR and lit
 
 ## Engineering
 
-- **Tests:** 825 automated tests: 636 backend (96% coverage), 185 frontend and 4 browser end-to-end tests (Playwright)
+- **Tests:** 827 automated tests: 638 backend (96% coverage), 185 frontend and 4 browser end-to-end tests (Playwright)
 - **CI:** linting, tests, coverage, security scanning (dependencies, code, container images), Docker smoke test and browser tests on every pull request
 - **CD:** every merge to `main` is deployed to AWS automatically through GitHub Actions → OIDC → SSM, with no stored cloud keys and no SSH port
 - **Operations:** health and security-header checks after each deployment, database backups with a restore check, daily disk snapshots

@@ -130,7 +130,9 @@ class TracingLLM:
             return self._root_ctx
 
     def _span(self, step: str):
-        return otel.llm_span(self.otel_context(), self.model, step)
+        root_ctx = self.otel_context()
+        # 12/23：在一个步骤 span 里调用（报告的“写一节”）→ 挂在那一步下面；否则挂在根上
+        return otel.llm_span(otel.parent_for(self._root, root_ctx), self.model, step)
 
     def _annotate(self, span, status, tokens: int, request: str, response: str | None):
         """给 LLM span 加上结果：token、状态；开了内容采集才放原文。"""
