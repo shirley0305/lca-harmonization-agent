@@ -1094,3 +1094,35 @@ uv run scripts/import_factors.py --sources public     # 公开版：只有 SEFR 
 - 8 次 × 2 份研究（演示研究 / 本机真实研究 #4，12/23）：一直推理 vs 现在（快写 + 退回时推理）——对不上的数 1/751 vs 1/663、0/751 vs 1/684；token 37.9k → 24.3k（−36%）、33.6k → 23.2k（−31%）；LLM 耗时 76.1 → 33.0 秒（−57%）、92.8 → 43.5 秒（−53%）；节间细节重复两种设置都约 32%。**新问题**：真实研究上快写有 2/63 节回的不是合法 JSON → 整节失败（一直推理 0 节）→ 同样按需升级：快写抛 LLMError 时用平常设置再写一次（writer 和 editor 都是；没开快写就不重试）。AI evaluation 页数据换成 8 次的结果，去掉 3 次的“一直快写”行（旧代码、样本不同，放一起不公平）；结论句写出对不上的个数。后端 632、前端 184
 - 12/23 用户确认效果图后：④ 重写时写一句要求——`POST .../redraft` 可带 `{"instruction"}`（≤300 字，放在用户消息里的 REQUEST FROM THE RESEARCHER，规则照旧；审计 redraft_section）；抽屉里 Redraft 弹小框（Popover：输入框 + Shorter / Fewer numbers / More plain-language，不写直接 Redraft = 和以前一样、不带请求体）。⑤ 节里的小表——写作提示允许附带 `table`（2–4 列、最多 6 行，单元格取自 DATA；正文写结论不重复各行），`clean_table` 不合格就丢掉（这一节照常）；checker、editor、评估都看“正文 + 表格”（`section_body`）；抽屉里显示 Table N.1（数字点线 / 琥珀同正文），Word 里是真表格（Table Grid）。写作提示改了 → 评估缓存失效，要重跑。后端 635、前端 185
 - 12/23 下午最终评估（加表格后，8 次 × 2 份研究）：DeepSeek 余额中途用完（402），真实研究的“一直推理”组作废；有效结果——演示研究一直推理 1/772、42.1k token、LLM 165.5 秒；现在的设置 1/865、28.8k（−32%）、63.1 秒（−62%），46 张表；真实研究现在的设置 1/871、25.8k、0 节失败（之前 2 节 JSON 失败已解决）。**bug**：“快写出错就用平常设置重写”原来对所有 LLMError 都重试，余额不足时退回推理模式、又正好命中缓存里推理模式的旧回答 → 第二次运行的数字和一直推理一模一样（假的）。改为只对格式问题重试（`FORMAT_ERRORS` = LLMFormatError + DraftFormatError）；评估脚本遇到 401 / 402 立刻停。基线直接用最后一次有效结果写入（不用再跑）。后端 636
+
+### 12/23 报告草稿的 Jaeger 瀑布图（OpenTelemetry 加一层“步骤” span）
+
+原来报告草稿的 trace 只有两层：根 `cradle.report` → 一串平铺的 `chat <模型>`，看不出哪次调用属于哪一节、哪一节被 checker 退回重写。现在是三层：
+
+```
+cradle.report（起草大纲，一次请求）        cradle.report（确认后写，另一次请求）
+├─ report.gather                            ├─ report.write  Results      ← 并行，横条叠在一起
+└─ report.plan                              │   ├─ chat deepseek-...        （快写）
+    └─ chat deepseek-...                    │   └─ chat deepseek-...        （被退回，推理模式重写）
+                                            ├─ report.write  Limitations
+                                            │   └─ chat ...
+                                            └─ report.edit
+                                                └─ chat ...
+```
+- `otel.step_span(llm, name, attrs)`：一步一个 span，挂在这次运行的根下；`write` 带节标题、是否重写（`cradle.section.rewritten`）、对不上的数个数、是否是“带要求重写”（`cradle.redraft`）；`plan` 带 planned_by 和节数
+- LLM 调用挂在哪：`otel.parent_for` —— 当前 span（这一步）和根是同一棵树 → 挂在这一步下面；否则照旧挂在根上（匹配的排序线程、问答都不变）。比 trace_id 是为了不被别的线程 / 别的运行留下的“当前 span”挂错树
+- span 加在 `write_section` 里（不是 write 节点）：单独重写一节也有 span
+- 第一次实测：trace 名字是 `unknown_service:python`——新版 FastAPI 设了 OTLP 地址就**自动给每个 HTTP 请求记 span**（全局 provider，没设 `OTEL_SERVICE_NAME` 就叫 unknown_service），我们的根 span 用了“当前 span”当父 → 挂在请求下面。改为：根 span 永远另起一棵树（`context=Context()`），发起它的请求记成 **link**（后台任务的 OTel 惯例：请求几毫秒就返回，工作还要跑几十秒）；命令里加 `OTEL_SERVICE_NAME=cradle`，请求的 span 也叫 cradle。+1 测试
+- FastAPI 还会把指标、日志发到同一地址，Jaeger 只收 trace → 终端一直打印 `Failed to export metrics batch code: 404`（不影响 trace）→ `OTEL_METRICS_EXPORTER=none`、`OTEL_LOGS_EXPORTER=none`（docker-compose 默认就是 none；接 Grafana 等收指标的平台时再打开）
+- 起草大纲和确认后写是两次请求 → 两棵 trace（中间研究员审核，可能隔几天，放一棵树里没意义）
+- 测试：`test_otel.py` 加 2 个（被退回的一节下面 2 次调用、其余 1 次，全部挂对父 span；运行另起一棵树、link 指回请求）。后端 638
+- 本机看（Docker Desktop 开着）：
+```bash
+docker run -d --name jaeger -p 16686:16686 -p 4318:4318 jaegertracing/jaeger:latest
+# 后端用演示库 + 打开追踪（只这一次生效，不改 .env）：
+DATABASE_URL=sqlite:///$PWD/data/demo.db OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318 OTEL_SERVICE_NAME=cradle \
+  OTEL_METRICS_EXPORTER=none OTEL_LOGS_EXPORTER=none \
+  uv run uvicorn app.main:app --reload --app-dir backend
+# 前端 npm run dev → 演示研究 → Results → Draft report → 确认大纲 → 等写完
+# http://localhost:16686 → Service: cradle → Operation: cradle.report → Find Traces → 点开 span 多的那条
+```

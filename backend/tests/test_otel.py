@@ -213,3 +213,81 @@ def test_without_otel_ask_still_works_with_a_plain_client(ctx):
         ChatReply(tool_calls=[ToolCall("c2", "answer", answer)], tokens=50),
     )
     assert ask(ctx.session, ctx.dp, ctx.result, "q", llm).answer == "Fine."
+
+
+def test_report_draft_waterfall_has_a_span_per_step_with_its_llm_calls(spans):
+    # 12/23：报告草稿在 Jaeger 里是三层：运行 → 每一步（gather / plan / write / edit）→ 这一步的 LLM 调用。
+    # 和接口一样：起草大纲、确认后写，是两次请求 → 两棵 trace。
+    from langgraph.checkpoint.memory import InMemorySaver
+    from sqlalchemy.orm import Session
+    from test_report import build, fake, first_number
+
+    from app.agent import report
+
+    tries: dict[str, int] = {}
+
+    def write(title, user):  # “Results” 第一遍编了一个数 → checker 退回 → 重写
+        tries[title] = tries.get(title, 0) + 1
+        if title == "Results" and tries[title] == 1:
+            return {"paragraphs": ["Results: the value is 987654."]}
+        return {"paragraphs": [f"{title}: the value is {first_number(user)}."]}
+
+    engine = make_engine(  # 自己建库：本文件的 engine fixture 是问答测试的，和 build() 要的不是同一个
+        "sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool
+    )
+    Base.metadata.create_all(engine)
+    dp = build(engine)
+    saver = InMemorySaver()
+    plan_llm = TracingLLM(
+        fake(write=write), lambda: Session(engine), dp, None, "cradle.report"
+    )
+    report.start(report.build_graph(plan_llm, lambda: Session(engine), saver), dp)
+    plan_llm.save()
+    write_llm = TracingLLM(
+        fake(write=write), lambda: Session(engine), dp, None, "cradle.report"
+    )
+    g = report.build_graph(write_llm, lambda: Session(engine), saver)
+    report.approve(g, dp, report.snapshot(g, dp, False)["outline"])
+    write_llm.save()
+
+    got = by_name(spans)
+    roots = got["cradle.report"]
+    assert len(roots) == 2
+    first, second = sorted(roots, key=lambda s: s.start_time)
+    for name in ("report.gather", "report.plan"):
+        (s,) = got[name]
+        assert s.parent.span_id == first.context.span_id
+    assert got["report.plan"][0].attributes["cradle.planned_by"] == "planner"
+
+    writes = {s.attributes["cradle.section.title"]: s for s in got["report.write"]}
+    assert set(writes) == {"Results", "Limitations"}
+    for s in writes.values():
+        assert s.parent.span_id == second.context.span_id
+    assert writes["Results"].attributes["cradle.section.rewritten"] is True
+    assert writes["Limitations"].attributes["cradle.section.rewritten"] is False
+    (edit,) = got["report.edit"]
+    assert edit.parent.span_id == second.context.span_id
+
+    # 每次 LLM 调用挂在它那一步下面：退回的那一节有两次
+    under: dict[int, int] = {}
+    for c in got["chat fake"]:
+        under[c.parent.span_id] = under.get(c.parent.span_id, 0) + 1
+    assert under[writes["Results"].context.span_id] == 2
+    assert under[writes["Limitations"].context.span_id] == 1
+    assert under[got["report.plan"][0].context.span_id] == 1
+    assert under[edit.context.span_id] == 1
+    assert first.context.span_id not in under and second.context.span_id not in under
+
+
+def test_a_run_is_its_own_trace_linked_to_the_request_that_started_it(spans, factory):
+    # 12/23：新版 FastAPI 会给每个 HTTP 请求记 span；运行不挂在请求下面（另起一棵树），只用 link 指回请求
+    llm = TracingLLM(FakeLLM(lambda s, u: {"ok": True}), factory, 7, 3)
+    with otel.tracer().start_as_current_span("POST /api/v1/report") as request:
+        llm.complete_json(SYSTEM_PROMPT, "first")
+    llm.save()
+    (root,) = by_name(spans)["cradle.agent_run"]
+    assert root.parent is None
+    assert root.context.trace_id != request.get_span_context().trace_id
+    assert [link.context.span_id for link in root.links] == [
+        request.get_span_context().span_id
+    ]
