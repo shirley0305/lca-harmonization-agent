@@ -8,11 +8,32 @@ openai SDK 一个函数就够了（DeepSeek 和 OpenAI 用同一套接口，改 
 import json
 import os
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Protocol
 
 from dotenv import load_dotenv
+
+# 12/21：某几步临时加的服务商参数（如报告写作关掉 DeepSeek 思考模式），合并到 .env 的 LLM_EXTRA_BODY 上。
+# 用 ContextVar：只影响当前线程 / 当前调用里发出的请求，分类、匹配、问答照旧
+_OPTIONS: ContextVar[dict | None] = ContextVar("llm_provider_options", default=None)
+
+
+@contextmanager
+def provider_options(extra: dict | None) -> Iterator[None]:
+    """with provider_options({...}): 里面发出的请求临时加上这些服务商参数；None = 不加。"""
+    token = _OPTIONS.set(extra)
+    try:
+        yield
+    finally:
+        _OPTIONS.reset(token)
+
+
+def _extra_body(own: dict | None) -> dict | None:
+    over = _OPTIONS.get()
+    return {**(own or {}), **over} if over else own
 
 
 class LLMError(Exception):
@@ -109,7 +130,11 @@ class OpenAICompatibleClient:
                     if self.temperature is None
                     else {"temperature": self.temperature}
                 ),
-                **({"extra_body": self.extra_body} if self.extra_body else {}),
+                **(
+                    {"extra_body": extra}
+                    if (extra := _extra_body(self.extra_body))
+                    else {}
+                ),
                 response_format={"type": "json_object"},
                 messages=[
                     {"role": "system", "content": system},
@@ -146,7 +171,9 @@ class OpenAICompatibleClient:
             "messages": messages,
             **({"tools": tools} if tools else {}),
             **({} if self.temperature is None else {"temperature": self.temperature}),
-            **({"extra_body": self.extra_body} if self.extra_body else {}),
+            **(
+                {"extra_body": extra} if (extra := _extra_body(self.extra_body)) else {}
+            ),
         }
         try:
             if on_delta is None:

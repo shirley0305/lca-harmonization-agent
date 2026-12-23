@@ -1203,6 +1203,24 @@ export interface MemoryGeneralization {
   // 行业名 → 结果；另有一个 date 键（字符串），所以值的类型写 unknown，页面里按形状挑出行业
   industry_transfer?: Record<string, unknown>
 }
+// 12/21 报告草稿：三种写作设置在演示研究上的核对结果和花费（scripts/evaluate_report.py --publish）
+export interface ReportSetting {
+  numbers: number
+  flagged: number
+  first_pass_clean?: number
+  tokens_median: number
+  llm_seconds_median?: number
+  seconds_median?: number
+}
+export interface ReportEvaluation {
+  date?: string
+  study?: string
+  model?: string
+  runs: number
+  settings: Partial<Record<'thinking_on' | 'thinking_off' | 'fast_draft', ReportSetting>>
+  current?: 'thinking_on' | 'thinking_off' | 'fast_draft'
+}
+
 export interface AiEvaluation {
   model: string | null
   calibration: Calibration | null
@@ -1210,5 +1228,83 @@ export interface AiEvaluation {
   harmonization: Harmonization | null
   run_costs: RunCosts | null
   memory: MemoryGeneralization | null
+  report?: ReportEvaluation | null
 }
 export const getAiEvaluation = () => requestJson<AiEvaluation>('/api/v1/ai-evaluation')
+
+// ---- 报告草稿（12/21，11 的 ⑤）：/datapoints/{id}/report ----
+// planner 出大纲 → 停下等研究员确认（status=review）→ writer 并行写、checker 核对 → done
+
+export type ReportStatus = 'none' | 'planning' | 'review' | 'writing' | 'stopped' | 'done'
+
+export interface ReportSectionPlan {
+  title: string
+  brief: string
+  sources: string[]
+}
+
+export interface ReportSection {
+  index: number
+  title: string
+  text: string
+  flags: number[] // 正文里在结果中找不到的数（checker 标出）
+  rewritten: boolean // checker 退回过一次
+  error: string | null // 这一节没写成的原因
+  table?: ReportTable | null // 12/23：writer 附带的小表（表里的数也核对）
+}
+
+export interface ReportTable {
+  title: string
+  columns: string[]
+  rows: string[][]
+}
+
+// 12/21 editor：所有节写完后读全文，写执行摘要（数字只能来自已核对的各节）+ 给研究员的全文提示（不进 Word）
+export interface ReportSummary {
+  text: string
+  flags: number[]
+  rewritten: boolean
+  notes: { sections: string[]; note: string }[]
+  error: string | null
+}
+
+export interface ReportState {
+  status: ReportStatus
+  planned_by: 'planner' | 'default' | null
+  outline: ReportSectionPlan[]
+  sections: ReportSection[]
+  summary?: ReportSummary | null
+  written: number
+  error: string | null
+  sources: { name: string; description: string }[]
+}
+
+const reportUrl = (id: number, tail = '') => `/api/v1/datapoints/${id}/report${tail}`
+export const getReport = (id: number) => requestJson<ReportState>(reportUrl(id))
+export const startReport = (id: number) => requestJson<ReportState>(reportUrl(id), { method: 'POST' })
+export const approveOutline = (id: number, sections: ReportSectionPlan[]) =>
+  requestJson<ReportState>(reportUrl(id, '/outline'), { method: 'PUT', body: JSON.stringify({ sections }) })
+// instruction：研究员给 writer 的一句要求（可选，12/23）
+export const redraftSection = (id: number, index: number, instruction = '') =>
+  requestJson<ReportState>(reportUrl(id, `/sections/${index}/redraft`), {
+    method: 'POST',
+    ...(instruction.trim() ? { body: JSON.stringify({ instruction: instruction.trim() }) } : {}),
+  })
+export const continueReport = (id: number) => requestJson<ReportState>(reportUrl(id, '/continue'), { method: 'POST' })
+export const discardReport = (id: number) => requestJson<ReportState>(reportUrl(id), { method: 'DELETE' })
+
+export async function downloadReport(id: number): Promise<{ blob: Blob; filename: string }> {
+  let response: Response
+  try {
+    response = await fetch(reportUrl(id, '/export'))
+  } catch {
+    throw new ApiError('network_error', 'Backend not reachable.')
+  }
+  if (!response.ok) {
+    const body = await response.json().catch(() => null)
+    noticeSignedOut(response.status, body?.code)
+    throw new ApiError(body?.code ?? 'http_error', body?.message ?? `Export failed (HTTP ${response.status}).`)
+  }
+  const match = /filename="([^"]+)"/.exec(response.headers.get('Content-Disposition') ?? '')
+  return { blob: await response.blob(), filename: match?.[1] ?? 'lca_report.docx' }
+}

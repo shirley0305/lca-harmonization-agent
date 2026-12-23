@@ -33,6 +33,9 @@ from app.agent.ask import SYSTEM as ASK_PROMPT
 from app.agent.classify import SYSTEM_PROMPT as CLASSIFY_PROMPT
 from app.agent.llm import ChatReply, LLMClient, LLMError, LLMFormatError, OnDelta
 from app.agent.match import EXPAND_PROMPT, RANK_PROMPT, REVIEW_PROMPT
+from app.agent.report import EDIT_PROMPT as REPORT_EDIT_PROMPT
+from app.agent.report import PLAN_PROMPT as REPORT_PLAN_PROMPT
+from app.agent.report import WRITE_PROMPT as REPORT_WRITE_PROMPT
 from app.column_mapping import LLM_SYSTEM as COLUMNS_PROMPT
 from app.models import CallStatus, LlmCall
 
@@ -49,6 +52,9 @@ STEPS = {
     "review": REVIEW_PROMPT,
     "ask": ASK_PROMPT,
     "columns": COLUMNS_PROMPT,
+    "report_plan": REPORT_PLAN_PROMPT,  # 12/21 报告草稿：planner
+    "report_write": REPORT_WRITE_PROMPT,  # 12/21 报告草稿：writer（每节一次，checker 退回时再一次）
+    "report_edit": REPORT_EDIT_PROMPT,  # 12/21 报告草稿：editor（摘要 + 全文提示）
 }
 PREFIX = 80  # 比较开头多少个字
 

@@ -29,6 +29,7 @@ from app.api import (
     memory,
     process_map,
     projects,
+    report,
     results,
     runs,
     sensitivity,
@@ -83,6 +84,7 @@ for module in (
     memory,
     ask,
     ai_evaluation,
+    report,
 ):
     app.include_router(module.router, dependencies=SIGNED_IN)
 

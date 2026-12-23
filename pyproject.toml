@@ -21,6 +21,9 @@ dependencies = [
     "mcp>=2.3",            # MCP server：把问答 Agent 的工具开放给 Claude Desktop 等 AI 客户端（backend/app/mcp_server.py）
     "opentelemetry-sdk>=1.30",   # 12/18 标准追踪：LLM 调用 / 工具调用记成 OpenTelemetry span（backend/app/agent/otel.py）
     "opentelemetry-exporter-otlp-proto-http>=1.30",   # 按 OTLP 发给 Jaeger / Langfuse / Grafana 等；没配地址时不发、不开销
+    "python-docx>=1.2.0",
+    "langgraph-checkpoint-sqlite>=3.2.0",
+    "langgraph-checkpoint-postgres>=3.3.0",
 ]
 
 [project.optional-dependencies]

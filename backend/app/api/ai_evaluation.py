@@ -1,7 +1,8 @@
 """AI evaluation 页（12/20，11 号计划第 ③ 项）：把评估脚本的结果交给页面——Agent 的建议能信到什么程度。
 
 数据从哪来：评估脚本（scripts/evaluate_calibration.py、analyze_badcases.py、evaluate_harmonization.py、
-llm_trace_report.py --per-run、evaluate_matching.py --learning-curve / --industry-transfer）把**只有汇总数字**的
+llm_trace_report.py --per-run、evaluate_matching.py --learning-curve / --industry-transfer、
+evaluate_report.py --publish）把**只有汇总数字**的
 结果写进 docs/evaluation/*.json（没有活动名、客户信息，可以公开，也随仓库和镜像发布）。
 这里只读这些文件、原样交给页面；页面负责挑出要展示的部分。重新跑评估 → 文件变了 → 页面跟着变，不用改代码。
 
@@ -29,6 +30,7 @@ FILES = {
     "harmonization": "harmonization.json",
     "run_costs": "run_costs.json",
     "memory": "memory_generalization.json",
+    "report": "report_draft.json",  # 12/21 报告草稿：三种写作设置的核对结果和花费（scripts/evaluate_report.py --publish）
 }
 
 
@@ -40,6 +42,7 @@ class AiEvaluationOut(BaseModel):
     harmonization: dict | None
     run_costs: dict | None
     memory: dict | None
+    report: dict | None = None
 
 
 def _read(name: str) -> dict | None:
@@ -79,4 +82,5 @@ def ai_evaluation() -> AiEvaluationOut:
         harmonization=data["harmonization"],
         run_costs=run_costs,
         memory=data["memory"],
+        report=data["report"],
     )

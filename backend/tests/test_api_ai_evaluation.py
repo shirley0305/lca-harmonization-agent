@@ -28,12 +28,14 @@ def test_reads_every_result_and_picks_the_same_model_for_calibration(client, eva
     write(eval_dir, "harmonization.json", {"tables": 300})
     write(eval_dir, "run_costs.json", {"runs": 2, "run_rows": [{"seconds": 1}]})
     write(eval_dir, "memory_generalization.json", {"learning_curve": {"points": []}})
+    write(eval_dir, "report_draft.json", {"current": "fast_draft", "settings": {}})
     r = client.get("/api/v1/ai-evaluation")
     assert r.status_code == 200
     body = r.json()
     assert body["model"] == "openai"
     assert body["calibration"] == {"date": "2026-12-20", "model": "openai", "ece": 0.13}
     assert body["harmonization"]["tables"] == 300
+    assert body["report"]["current"] == "fast_draft"
     assert "run_rows" not in body["run_costs"]  # 每次运行的明细页面用不上
     assert body["memory"]["learning_curve"] == {"points": []}
 
@@ -53,7 +55,7 @@ def test_nothing_measured_yet(client, eval_dir):
     body = client.get("/api/v1/ai-evaluation").json()
     assert body == {
         "model": None, "calibration": None, "badcases": None,
-        "harmonization": None, "run_costs": None, "memory": None,
+        "harmonization": None, "run_costs": None, "memory": None, "report": None,
     }  # fmt: skip
 
 

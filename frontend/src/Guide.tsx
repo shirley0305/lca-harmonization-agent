@@ -74,6 +74,7 @@ const GUIDES: Record<Page, Section> = {
       'Reliability: how far to trust the total. The 95% range (10,000 simulated runs, wider for flows with poor data quality scores), the data quality of each flow (1 best to 5 worst; click a flow to change a score with a reason), and how much the total would change with the agent’s other suggested factor. “Share of the range width” is how much of the width of the 95% range comes from each flow, not its share of the total.',
       'Raw data: every flow by stage and process, with its quantity, factor and result. “Not counted” lists the flows left out and why; click one to fix it.',
       'Export the dataset (Excel or JSON) with the audit log.',
+      'Draft report: agents write a first draft of the LCA report from these results. You check and edit the proposed outline first; then each section is written and every number in it is checked against the results (numbers that could not be checked are highlighted). Then an editor agent reads the whole draft and writes an executive summary (its numbers are checked against the sections) and notes for you on the draft as a whole, such as a finding repeated in two sections; the notes are not in the Word file. A section that compares several items may include a small table; its numbers are checked too. Redraft any section, optionally with a short request such as “shorter”, then export to Word and edit it there. Closing the panel keeps the draft.',
     ],
   },
   factors: {

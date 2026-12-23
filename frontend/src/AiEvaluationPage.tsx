@@ -8,6 +8,7 @@ import {
   type Harmonization,
   type IndustryTransfer,
   type MemoryGeneralization,
+  type ReportEvaluation,
   type RunCosts,
 } from './api'
 import { C, CARD, FONT_DISPLAY, FONT_MONO, NUM, SHADES } from './theme'
@@ -82,7 +83,7 @@ export default function AiEvaluationPage() {
 }
 
 function Body({ data }: { data: AiEvaluation }) {
-  const { calibration, badcases, harmonization, run_costs, memory } = data
+  const { calibration, badcases, harmonization, run_costs, memory, report } = data
   return (
     <div className="ai-eval">
       <style>{LAYOUT_CSS}</style>
@@ -96,6 +97,7 @@ function Body({ data }: { data: AiEvaluation }) {
         <SpreadsheetCard harmonization={harmonization} />
         <LearningCard memory={memory} />
       </div>
+      <ReportCard report={report ?? null} />
       <p style={{ color: C.faint, fontSize: 12.5, margin: '4px 2px 0', lineHeight: 1.5 }}>
         From the evaluation scripts in the repository (results in docs/evaluation). Some ranking rules were written after
         seeing the same expert data, so accuracy may be optimistic; groups with few activities move a lot when one answer
@@ -478,6 +480,84 @@ function SpreadsheetCard({ harmonization: h }: { harmonization: Harmonization | 
               <td style={{ textAlign: 'right', ...NUM }}>{value}</td>
             </tr>
           ))}
+        </tbody>
+      </table>
+    </Section>
+  )
+}
+
+// ---------- 报告草稿：数字对不对、花多少（12/21） ----------
+
+const REPORT_SETTINGS: [keyof ReportEvaluation['settings'], string][] = [
+  ['thinking_on', 'Reasoning throughout'],
+  ['thinking_off', 'Fast throughout'],
+  ['fast_draft', 'Fast draft, reasoning only for sections sent back'],
+]
+
+function ReportCard({ report }: { report: ReportEvaluation | null }) {
+  const title = 'Report drafts: are the numbers right, and at what cost?'
+  if (!report || !Object.keys(report.settings).length) {
+    return (
+      <Section title={title} how="Whole reports drafted on the demo study; every number checked by code against the results.">
+        <NotMeasured command="uv run scripts/evaluate_report.py --publish" />
+      </Section>
+    )
+  }
+  const cur = report.current ? report.settings[report.current] : undefined
+  const base = report.settings.thinking_on
+  const fast = report.settings.thinking_off
+  const less = (a?: number, b?: number) => (a != null && b ? Math.round((1 - a / b) * 100) : null)
+  const tokens = less(cur?.tokens_median, base?.tokens_median)
+  const time = less(cur?.llm_seconds_median, base?.llm_seconds_median)
+  const cell = { padding: '7px 0', textAlign: 'right' as const, ...NUM }
+  return (
+    <Section
+      title={title}
+      how={`Whole report drafted ${report.runs} times per setting on the ${report.study ?? 'demo study'}; every number in the text is checked by code against the results.`}
+      meaning={
+        cur &&
+        report.current !== 'thinking_on' &&
+        tokens != null && (
+          <>
+            The current setting uses {tokens}% fewer tokens{time != null ? ` and ${time}% less LLM time` : ''} than reasoning throughout,
+            and{' '}
+            {cur.flagged === 0
+              ? 'every number was found in the results'
+              : `${cur.flagged} of ${cur.numbers} numbers could not be found${base ? ` (reasoning throughout: ${base.flagged} of ${base.numbers})` : ''}`}
+            .
+            {fast && fast.flagged > cur.flagged ? ' Drafting fast throughout is cheaper still but left numbers that could not be found.' : ''}{' '}
+            Few runs per setting, so treat the size of the gaps as approximate.
+          </>
+        )
+      }
+    >
+      <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 14 }}>
+        <thead>
+          <tr style={{ color: C.muted, fontSize: 13, textAlign: 'right' }}>
+            <th style={{ textAlign: 'left', fontWeight: 500, paddingBottom: 6 }}>Setting</th>
+            <th style={{ fontWeight: 500 }}>Numbers not found</th>
+            <th style={{ fontWeight: 500 }}>Tokens per report</th>
+            <th style={{ fontWeight: 500 }}>LLM time per report</th>
+          </tr>
+        </thead>
+        <tbody>
+          {REPORT_SETTINGS.filter(([key]) => report.settings[key]).map(([key, label]) => {
+            const r = report.settings[key]!
+            const now = key === report.current
+            return (
+              <tr key={key} style={{ borderTop: `1px solid ${C.lineSoft}`, fontWeight: now ? 600 : undefined }}>
+                <td style={{ padding: '7px 0' }}>
+                  {label}
+                  {now && <span style={{ color: C.muted, fontWeight: 400 }}> · current</span>}
+                </td>
+                <td style={{ ...cell, color: r.flagged ? C.amber : undefined }}>
+                  {r.flagged} of {r.numbers}
+                </td>
+                <td style={cell}>{Math.round(r.tokens_median).toLocaleString('en')}</td>
+                <td style={cell}>{r.llm_seconds_median != null ? `${r.llm_seconds_median} s` : '–'}</td>
+              </tr>
+            )
+          })}
         </tbody>
       </table>
     </Section>

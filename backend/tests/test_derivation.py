@@ -128,7 +128,8 @@ def with_saved_values(data: bytes, values: dict[str, float]) -> bytes:
                 text = content.decode()
                 for addr, v in values.items():
                     text = re.sub(
-                        rf'(<c r="{addr}"[^>]*><f>[^<]*</f>)<v ?/>',
+                        # 装了 lxml（python-docx 带来的）时 openpyxl 写 <v></v>，否则写 <v/>
+                        rf'(<c r="{addr}"[^>]*><f>[^<]*</f>)(?:<v ?/>|<v></v>)',
                         rf"\g<1><v>{v!r}</v>",
                         text,
                     )
