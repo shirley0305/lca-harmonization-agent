@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react'
+import { cleanup, render, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import AiEvaluationPage from './AiEvaluationPage'
 import { fakeBackend } from './testUtils'
@@ -87,12 +87,14 @@ describe('AiEvaluationPage', () => {
     const confidence = await screen.findByRole('region', { name: 'Can the confidence be trusted?' })
     expect(within(confidence).getByText(/Between 0.6 and 0.8 the agent is overconfident/)).toBeInTheDocument()
     expect(within(confidence).getByText(/lists them under Quick confirm/)).toBeInTheDocument()
-    const misses = screen.getByRole('region', { name: 'Where do the misses come from?' })
-    expect(within(misses).getByText(/78% are wrong for every model tested \(3\)/)).toBeInTheDocument()
-    const units = screen.getByRole('region', { name: 'Which activities need a closer look?' })
-    expect(within(units).getByText('Weight (kg)')).toBeInTheDocument()
-    expect(within(units).queryByText('Money (USD, SGD)')).not.toBeInTheDocument() // 少于 30 条的组不列
-    expect(within(units).getByText(/look harder at weight \(kg\) \(52%\)/)).toBeInTheDocument()
+    // 12/23 合并成一张：错在哪一步 + 按单位
+    const errors = screen.getByRole('region', { name: 'Where does it go wrong?' })
+    expect(within(errors).getByText(/78% of the misses are wrong for every model tested \(3\)/)).toBeInTheDocument()
+    expect(within(errors).getByText('Weight (kg)')).toBeInTheDocument()
+    expect(within(errors).queryByText('Money (USD, SGD)')).not.toBeInTheDocument() // 少于 30 条的组不列
+    expect(within(errors).getByText(/Look harder at weight \(kg\) \(52%\)/)).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Are messy spreadsheets read correctly?' })).not.toBeInTheDocument()
+    expect(screen.getByText('in 300 messy test tables; check the ~2 flagged per table')).toBeInTheDocument()
     const learning = screen.getByRole('region', { name: 'Does it learn from your corrections?' })
     expect(within(learning).getByText(/Most of the gain comes after the first reviewed contract/)).toBeInTheDocument()
     expect(within(learning).getByText('Cleaning')).toBeInTheDocument()
@@ -158,5 +160,58 @@ describe('AiEvaluationPage', () => {
     expect(within(card).getByText(/36% fewer tokens and 57% less LLM time/)).toBeInTheDocument()
     expect(within(card).getByText(/1 of 663 numbers could not be found \(reasoning throughout: 1 of 751\)/)).toBeInTheDocument()
     expect(within(card).getByText('24,274')).toBeInTheDocument()
+  })
+
+  it('shows how the suggestions are used on this system, live, and holds back with few rows', async () => {
+    // 12/23 使用指标：现算（Live），按结果四类、按审核分组三档；行太少时不下结论
+    const usage = {
+      decided_rows: 214, studies: 3, waiting_rows: 20,
+      outcomes: { kept_first: 167, picked_other: 24, searched_or_entered: 15, no_suitable: 8 },
+      by_group: { quick: { rows: 120, kept_first: 115 }, compare: { rows: 52, kept_first: 32 }, careful: { rows: 42, kept_first: 20 } },
+      decisions: 230, in_batches: 133, reopened: 3, seconds_per_single_row: 25, timed_rows: 80,
+    }
+    const none = { model: null, calibration: null, badcases: null, harmonization: null, run_costs: null, memory: null }
+    fakeBackend({ 'GET /api/v1/ai-evaluation': none, 'GET /api/v1/ai-evaluation/usage': usage })
+    const { unmount } = render(<AiEvaluationPage />)
+    const card = await screen.findByRole('region', { name: 'How are the suggestions used on this system?' })
+    expect(within(card).getByText('● Live.')).toBeInTheDocument()
+    expect(within(card).getByText('78%')).toBeInTheDocument() // 167 / 214
+    expect(within(card).getByText('96% · 120 rows')).toBeInTheDocument()
+    expect(within(card).getByText('~25 s')).toBeInTheDocument()
+    expect(within(card).getByText(/kept 96% of the Quick confirm suggestions/)).toBeInTheDocument()
+    expect(within(card).getByText(/Most changes come from the other two groups/)).toBeInTheDocument()
+    unmount()
+
+    fakeBackend({
+      'GET /api/v1/ai-evaluation': none,
+      'GET /api/v1/ai-evaluation/usage': { ...usage, decided_rows: 11, seconds_per_single_row: null },
+    })
+    render(<AiEvaluationPage />)
+    const few = await screen.findByRole('region', { name: 'How are the suggestions used on this system?' })
+    expect(within(few).getByText(/Only 11 reviewed rows so far. Review at least 30 \(19 more\), with rows in all three/)).toBeInTheDocument()
+    expect(within(few).getByText('Time per row: not enough one-by-one decisions yet')).toBeInTheDocument()
+    cleanup()
+
+    // 够 30 行但全在快速确认档（演示库就是这样）：只说快速确认，另外两档说还太少
+    fakeBackend({
+      'GET /api/v1/ai-evaluation': none,
+      'GET /api/v1/ai-evaluation/usage': {
+        ...usage,
+        decided_rows: 33,
+        by_group: { quick: { rows: 33, kept_first: 33 }, compare: { rows: 0, kept_first: 0 }, careful: { rows: 0, kept_first: 0 } },
+      },
+    })
+    render(<AiEvaluationPage />)
+    const one = await screen.findByRole('region', { name: 'How are the suggestions used on this system?' })
+    expect(within(one).getByText(/kept 100% of the Quick confirm/)).toBeInTheDocument()
+    expect(within(one).getByText(/Compare the options and Careful review have fewer than 10 reviewed rows/)).toBeInTheDocument()
+    cleanup()
+
+    // 还没人审核：说去哪里审，不写 “0 studies, 0 rows”
+    fakeBackend({ 'GET /api/v1/ai-evaluation': none, 'GET /api/v1/ai-evaluation/usage': { ...usage, decided_rows: 0, studies: 0 } })
+    render(<AiEvaluationPage />)
+    const empty = await screen.findByRole('region', { name: 'How are the suggestions used on this system?' })
+    expect(within(empty).getByText(/No factor suggestions have been reviewed yet. Accept, change or reject suggestions in Match & review/)).toBeInTheDocument()
+    expect(within(empty).queryByText(/0 studies/)).not.toBeInTheDocument()
   })
 })

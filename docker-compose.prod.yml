@@ -7,6 +7,7 @@
 #   2. 密码和密钥不写在文件里：从 .env 读，没填就拒绝启动（${变量:?提示}）
 #   3. HTTPS：proxy 用 Caddy，SITE_ADDRESS 填域名时自动申请并续期证书
 #   4. 容器意外退出或服务器重启后自动拉起（restart: unless-stopped）
+#   6. 12/23：Redis（任务队列、限流计数、模型回答缓存）和 worker（跑 Agent 运行）也不开端口
 #   5. 因子库只挂公开版（data/public/，由 scripts/import_factors.py --export-public 生成）；ecoinvent 不上服务器
 
 name: cradle   # 项目名：容器、卷都以 cradle- 开头，不会和开发配置的混在一起
@@ -26,12 +27,23 @@ services:
       interval: 5s
       retries: 30
 
+  redis:
+    image: redis:8-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "128mb", "--maxmemory-policy", "volatile-lru"]
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      retries: 30
+
   backend:
     build:
       context: .
       dockerfile: backend/Dockerfile
     restart: unless-stopped
-    environment:
+    environment: &backend-env   # worker 用同一份
       DATABASE_URL: postgresql+psycopg://lca:${POSTGRES_PASSWORD}@db:5432/lca
       SESSION_SECRET: ${SESSION_SECRET:?set SESSION_SECRET in .env}
       COOKIE_SECURE: ${COOKIE_SECURE:-1}          # 1 = 登录 cookie 只在 https 下发送；用 http 试跑时设 0
@@ -48,6 +60,8 @@ services:
       REPORT_LLM_EXTRA_BODY: ${REPORT_LLM_EXTRA_BODY:-}     # 报告草稿第一遍写作的服务商参数（见 .env.example）
       OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
       OTEL_EXPORTER_OTLP_HEADERS: ${OTEL_EXPORTER_OTLP_HEADERS:-}
+      REDIS_URL: redis://redis:6379/0
+      LLM_CACHE_TTL_HOURS: ${LLM_CACHE_TTL_HOURS:-24}   # 分类、匹配的模型回答缓存多久（0 = 不缓存）
       OTEL_SERVICE_NAME: ${OTEL_SERVICE_NAME:-cradle}
       OTEL_METRICS_EXPORTER: ${OTEL_METRICS_EXPORTER:-none}
       OTEL_LOGS_EXPORTER: ${OTEL_LOGS_EXPORTER:-none}
@@ -62,10 +76,25 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      redis:
+        condition: service_healthy
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/v1/health')"]
       interval: 5s
       retries: 30
+
+  worker:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    restart: unless-stopped
+    command: ["rq", "worker", "--with-scheduler", "--path", "backend", "--url", "redis://redis:6379/0", "cradle"]
+    environment: *backend-env
+    depends_on:
+      backend:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
 
   frontend:
     build: ./frontend
@@ -92,5 +121,6 @@ services:
 
 volumes:
   db-data:
+  redis-data:
   caddy-data:
   caddy-config:

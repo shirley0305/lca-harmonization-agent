@@ -84,9 +84,12 @@ def _execute(
             session.commit()
 
 
-def fail_interrupted_runs(session: Session) -> None:
-    """服务器重启时，上次没跑完的运行不会再继续：标为失败，免得一直挡住新的运行。"""
+def fail_interrupted_runs(session: Session, keep: set[int] = frozenset()) -> None:
+    """服务器重启时，上次没跑完的运行不会再继续：标为失败，免得一直挡住新的运行。
+    12/23：用 Redis 队列时，keep = 队列里还在排 / 正在跑的运行（由 worker 跑，后端重启不影响它们），不动。"""
     for run in session.scalars(select(AgentRun).where(AgentRun.status.in_(ACTIVE))):
+        if run.id in keep:
+            continue
         run.status = RunStatus.FAILED
         run.error = "Interrupted: the server restarted before the run finished."
         run.finished_at = datetime.now(UTC)

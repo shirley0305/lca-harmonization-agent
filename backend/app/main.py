@@ -4,6 +4,7 @@
     uv run uvicorn app.main:app --reload --app-dir backend
 """
 
+import logging
 from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI, Request
@@ -39,7 +40,22 @@ from app.api import (
 from app.api.errors import api_error, validation_error_handler
 from app.auth import AuthError, current_user
 from app.db import SessionLocal
+from app.jobs import live_run_ids
 from app.rate_limit import RateLimited
+
+logger = logging.getLogger(__name__)
+
+
+def _queued_runs() -> set[int]:
+    """12/23：Redis 队列里还在排 / 正在跑的运行（worker 在跑，不算被打断）。Redis 连不上就当没有。"""
+    try:
+        return live_run_ids()
+    except Exception:
+        logger.warning(
+            "Could not read the job queue; treating queued runs as interrupted",
+            exc_info=True,
+        )
+        return set()
 
 
 @asynccontextmanager
@@ -47,7 +63,7 @@ async def lifespan(_app: FastAPI):
     """服务器启动时执行一次：上次没跑完的 Agent 运行标为失败（不会自己继续）；
     设了 OTLP 地址就开标准追踪（12/18，app/agent/otel.py），关服务器时把剩下的 span 发完。"""
     with SessionLocal() as session:
-        fail_interrupted_runs(session)
+        fail_interrupted_runs(session, keep=_queued_runs())
     otel.configure()
     yield
     otel.shutdown()

@@ -56,3 +56,15 @@ def no_report_fast_drafting(monkeypatch):
     """12/23：本机 .env 里设了 REPORT_LLM_EXTRA_BODY（快写）时，测试结果不能跟着变。
     默认都不开；要测快写的测试自己 setenv。"""
     monkeypatch.delenv("REPORT_LLM_EXTRA_BODY", raising=False)
+
+
+@pytest.fixture(autouse=True)
+def no_redis(monkeypatch):
+    """12/23：本机 .env 里设了 REDIS_URL 时，测试也不能连真的 Redis；要用的测试自己换成 fakeredis（use_redis）。"""
+    from app.redis_conn import use_redis
+
+    monkeypatch.delenv("REDIS_URL", raising=False)
+    monkeypatch.delenv("LLM_CACHE_TTL_HOURS", raising=False)
+    use_redis(None)
+    yield
+    use_redis(None)

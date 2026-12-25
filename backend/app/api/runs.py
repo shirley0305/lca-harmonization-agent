@@ -7,11 +7,13 @@ GET  /api/v1/categories                  合法的类别名
 PATCH /api/v1/activities/{id}            研究员手动改一条活动的类别（写审计日志）
 """
 
+import logging
 from collections.abc import Callable
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, BackgroundTasks, Depends
 from pydantic import BaseModel
+from redis.exceptions import RedisError
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
@@ -26,9 +28,11 @@ from app.audit import record
 from app.auth import require_editor
 from app.db import SessionDep, SessionLocal
 from app.ghg_scope import ghg_scope
+from app.jobs import enqueue_run
 from app.models import Activity, AgentRun, Datapoint, QualityFlag, RunStatus
 from app.rate_limit import rate_limit
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1", tags=["agent"])
 
 
@@ -124,6 +128,16 @@ def start_run(
     run = AgentRun(datapoint_id=datapoint_id, kind=body.kind, status=RunStatus.QUEUED)
     session.add(run)
     session.commit()
+    # 12/23：设了 REDIS_URL → 放进队列，由 worker 进程跑（app/jobs.py）；没设 → 照旧在后端进程里跑
+    try:
+        if enqueue_run(run.id, body.scope == "missing"):
+            return run_out(run)
+    except RedisError:  # Redis 连不上：照旧在后端进程里跑，不让运行起不来
+        logger.warning(
+            "Redis unavailable; running agent run %s in the backend",
+            run.id,
+            exc_info=True,
+        )
     background.add_task(
         execute_run,
         run.id,

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Alert, Spin } from 'antd'
 import {
   getAiEvaluation,
+  getUsage,
   type AiEvaluation,
   type Badcases,
   type Calibration,
@@ -10,8 +11,10 @@ import {
   type MemoryGeneralization,
   type ReportEvaluation,
   type RunCosts,
+  type Usage,
 } from './api'
 import { C, CARD, FONT_DISPLAY, FONT_MONO, NUM, SHADES } from './theme'
+import { CHECK_CONFIDENCE, LOW_CONFIDENCE } from './format'
 import { Bar, Card, PageHeader } from './ui'
 
 // Library → AI evaluation（12/20，11 号计划第 ③ 项）：Agent 的建议能信到什么程度——给研究员决定“哪些要细看”。
@@ -32,15 +35,19 @@ const UNIT_LABELS: Record<string, string> = {
   volume_or_length: 'Volume or length',
   missing_or_unclear: 'Unit missing or unclear',
 }
-// 版面：页面宽时 4 个指标一行、下面三张卡一行；窄时 2 个一行、卡片一张一行（不留 3+1、2+1 的孤卡）
+// 版面：页面宽时 4 个指标一行、卡片两张一行；窄时 2 个一行、卡片一张一行。
+// 12/23 用户：东西太多 → 8 张卡并成 5 张（脏表格并进关键数字；“错在哪一步”“哪类要细看”合成一张）
 const LAYOUT_CSS = `
 .ai-eval { container-type: inline-size; display: grid; gap: 16px; }
 .ai-eval .kpis { display: grid; gap: 16px; grid-template-columns: repeat(4, 1fr); }
 .ai-eval .pair { display: grid; gap: 16px; grid-template-columns: repeat(2, 1fr); }
-.ai-eval .trio { display: grid; gap: 16px; grid-template-columns: repeat(3, 1fr); }
+.ai-eval .two-col { display: grid; gap: 24px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
 @container (max-width: 1000px) {
   .ai-eval .kpis { grid-template-columns: repeat(2, 1fr); }
-  .ai-eval .pair, .ai-eval .trio { grid-template-columns: 1fr; }
+  .ai-eval .pair { grid-template-columns: 1fr; }
+}
+@container (max-width: 1300px) {
+  .ai-eval .pair .two-col { grid-template-columns: 1fr; }
 }
 `
 // 评估脚本用的模型标签 → 给人看的名字
@@ -50,7 +57,12 @@ const INDUSTRY_LABELS: Record<string, string> = { cleaning: 'Cleaning', security
 export default function AiEvaluationPage() {
   const [data, setData] = useState<AiEvaluation | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [usage, setUsage] = useState<Usage | null>(null)
   useEffect(() => {
+    // 使用指标另取：取不到只少一张卡片，不影响整页
+    getUsage()
+      .then(setUsage)
+      .catch(() => setUsage(null))
     getAiEvaluation()
       .then(setData)
       .catch((e: Error) => setError(e.message))
@@ -77,12 +89,12 @@ export default function AiEvaluationPage() {
       />
       {error && <Alert type="error" showIcon title={error} style={{ marginBottom: 16 }} />}
       {!data && !error && <Spin />}
-      {data && <Body data={data} />}
+      {data && <Body data={data} usage={usage} />}
     </>
   )
 }
 
-function Body({ data }: { data: AiEvaluation }) {
+function Body({ data, usage }: { data: AiEvaluation; usage: Usage | null }) {
   const { calibration, badcases, harmonization, run_costs, memory, report } = data
   return (
     <div className="ai-eval">
@@ -90,16 +102,15 @@ function Body({ data }: { data: AiEvaluation }) {
       <Headline calibration={calibration} badcases={badcases} harmonization={harmonization} runCosts={run_costs} />
       <div className="pair">
         <ConfidenceCard calibration={calibration} />
-        <MissesCard badcases={badcases} />
+        <ErrorsCard badcases={badcases} />
       </div>
-      <div className="trio">
-        <UnitsCard badcases={badcases} />
-        <SpreadsheetCard harmonization={harmonization} />
+      <div className="pair">
         <LearningCard memory={memory} />
+        <ReportCard report={report ?? null} />
       </div>
-      <ReportCard report={report ?? null} />
+      {usage && <UsageCard usage={usage} />}
       <p style={{ color: C.faint, fontSize: 12.5, margin: '4px 2px 0', lineHeight: 1.5 }}>
-        From the evaluation scripts in the repository (results in docs/evaluation). Some ranking rules were written after
+        Apart from the Live card, from the evaluation scripts in the repository (results in docs/evaluation). Some ranking rules were written after
         seeing the same expert data, so accuracy may be optimistic; groups with few activities move a lot when one answer
         changes.
       </p>
@@ -140,7 +151,9 @@ function Headline({
     {
       label: 'Spreadsheet columns read wrongly without a warning',
       value: harmonization ? String(Math.round(harmonization.columns.wrong_and_not_flagged * harmonization.columns.total)) : '–',
-      note: harmonization ? `in ${harmonization.tables} messy test tables` : undefined,
+      note: harmonization
+        ? `in ${harmonization.tables} messy test tables; check the ~${Math.round(harmonization.columns_to_check_per_table)} flagged per table`
+        : undefined,
     },
     {
       label: 'Agent time for a 70-activity contract',
@@ -172,7 +185,7 @@ function Section({
   children,
 }: {
   title: string
-  how: string
+  how: React.ReactNode
   meaning?: React.ReactNode
   children: React.ReactNode
 }) {
@@ -324,164 +337,99 @@ const CAUSES: { key: keyof Badcases['causes']; label: string; color: string }[] 
   { key: 'declined', label: 'Said no suitable factor exists', color: C.lineSoft },
 ]
 
-function MissesCard({ badcases }: { badcases: Badcases | null }) {
-  const title = 'Where do the misses come from?'
+// 12/23 合并：“错在哪一步”和“哪类活动要细看”回答的是同一个问题——它在哪里会出错 → 一张卡片两栏
+function ErrorsCard({ badcases }: { badcases: Badcases | null }) {
+  const title = 'Where does it go wrong?'
   if (!badcases) {
     return (
-      <Section title={title} how="First suggestions that differ from the expert, by the step where they went wrong.">
+      <Section title={title} how="First suggestions that differ from the expert: by the step where they went wrong, and by the kind of unit.">
         <NotMeasured command="uv run scripts/analyze_badcases.py" />
       </Section>
     )
   }
   const hard = badcases.hard_for_all_models
   const near = badcases.causes.near_miss
+  const units = Object.entries(badcases.by_unit)
+    .filter(([, g]) => g.activities >= MIN_GROUP && g.top1_accuracy != null)
+    .sort((a, b) => (b[1].top1_accuracy ?? 0) - (a[1].top1_accuracy ?? 0))
+  const weakest = units[units.length - 1]
   const meaning = (
     <>
       {near.n > 0 && <>{pct(near.share_of_wrong)} of the misses have the expert's factor among the other two suggestions. </>}
+      {units.length > 1 && (
+        <>
+          Look harder at {(UNIT_LABELS[weakest[0]] ?? weakest[0]).toLowerCase()} ({pct(weakest[1].top1_accuracy)}), where the expert
+          often picks a material or a proxy product.{' '}
+        </>
+      )}
       {hard && hard.share_of_wrong != null && (
         <>
-          {pct(hard.share_of_wrong)} are wrong for every model tested ({hard.models.length + 1}), so they come from the
-          expert's own conventions or thin activity descriptions rather than from the model – switching models helps little.
+          {pct(hard.share_of_wrong)} of the misses are wrong for every model tested ({hard.models.length + 1}), so switching models
+          helps little.
         </>
       )}
     </>
   )
+  const head = { fontSize: 13, color: C.muted, margin: '0 0 8px' }
   return (
     <Section
       title={title}
-      how={`The ${badcases.wrong_top1} first suggestions (of ${badcases.activities}) that differ from the expert, by the step where they went wrong.`}
+      how={`The ${badcases.wrong_top1} first suggestions (of ${badcases.activities}) that differ from the expert: by the step where they went wrong, and accuracy by the kind of unit.`}
       meaning={meaning}
     >
-      <div style={{ display: 'flex', height: 26, borderRadius: 8, overflow: 'hidden', marginBottom: 10 }} aria-hidden>
-        {CAUSES.filter((c) => (badcases.causes[c.key].share_of_wrong ?? 0) >= 0.05).map((c) => (
-          <div
-            key={c.key}
-            style={{
-              width: pct(badcases.causes[c.key].share_of_wrong, 1),
-              background: c.color,
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              fontSize: 12,
-              fontWeight: 600,
-              color: C.pine,
-            }}
-          >
-            {pct(badcases.causes[c.key].share_of_wrong)}
+      <div className="two-col">
+        <div>
+          <p style={head}>By step</p>
+          <div style={{ display: 'flex', height: 22, borderRadius: 7, overflow: 'hidden', marginBottom: 8 }} aria-hidden>
+            {CAUSES.filter((c) => (badcases.causes[c.key].share_of_wrong ?? 0) >= 0.05).map((c) => (
+              <div
+                key={c.key}
+                style={{
+                  width: pct(badcases.causes[c.key].share_of_wrong, 1),
+                  background: c.color,
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  fontSize: 11.5,
+                  fontWeight: 600,
+                  color: C.pine,
+                }}
+              >
+                {pct(badcases.causes[c.key].share_of_wrong)}
+              </div>
+            ))}
           </div>
-        ))}
+          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13.5 }}>
+            <tbody>
+              {CAUSES.map((c) => (
+                <tr key={c.key} style={{ borderBottom: `1px solid ${C.lineSoft}` }}>
+                  <td style={{ padding: '6px 0', color: c.key === 'declined' ? C.muted : C.ink }}>
+                    <span style={{ display: 'inline-block', width: 10, height: 10, borderRadius: 3, background: c.color, marginRight: 8 }} />
+                    {c.label}
+                  </td>
+                  <td style={{ textAlign: 'right', ...NUM }}>{badcases.causes[c.key].n}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <div>
+          <p style={head}>First suggestion right, by unit ({MIN_GROUP}+ activities)</p>
+          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13.5 }}>
+            <tbody>
+              {units.map(([key, g]) => (
+                <tr key={key} style={{ borderBottom: `1px solid ${C.lineSoft}` }}>
+                  <td style={{ padding: '6px 0', whiteSpace: 'nowrap' }}>{UNIT_LABELS[key] ?? key}</td>
+                  <td style={{ padding: '0 10px', width: '35%' }}>
+                    <Bar share={g.top1_accuracy ?? 0} color={(g.top1_accuracy ?? 0) < 0.6 ? C.amber : C.leafSoft} height={8} />
+                  </td>
+                  <td style={{ textAlign: 'right', ...NUM }}>{pct(g.top1_accuracy)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       </div>
-      <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 14 }}>
-        <tbody>
-          {CAUSES.map((c) => (
-            <tr key={c.key} style={{ borderBottom: `1px solid ${C.lineSoft}` }}>
-              <td style={{ padding: '7px 0', color: c.key === 'declined' ? C.muted : C.ink }}>
-                <span style={{ display: 'inline-block', width: 10, height: 10, borderRadius: 3, background: c.color, marginRight: 8 }} />
-                {c.label}
-              </td>
-              <td style={{ textAlign: 'right', ...NUM }}>{badcases.causes[c.key].n}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </Section>
-  )
-}
-
-// ---------- 按单位类别 ----------
-
-function UnitsCard({ badcases }: { badcases: Badcases | null }) {
-  const title = 'Which activities need a closer look?'
-  const how = `First suggestion matches the expert, by the kind of unit (groups of ${MIN_GROUP}+ activities).`
-  if (!badcases) {
-    return (
-      <Section title={title} how={how}>
-        <NotMeasured command="uv run scripts/analyze_badcases.py" />
-      </Section>
-    )
-  }
-  const rows = Object.entries(badcases.by_unit)
-    .filter(([, g]) => g.activities >= MIN_GROUP && g.top1_accuracy != null)
-    .sort((a, b) => (b[1].top1_accuracy ?? 0) - (a[1].top1_accuracy ?? 0))
-  const weakest = rows[rows.length - 1]
-  const best = rows[0]
-  const meaning =
-    rows.length > 1 ? (
-      <>
-        {UNIT_LABELS[best[0]] ?? best[0]} is the safest ({pct(best[1].top1_accuracy)}); look harder at{' '}
-        {(UNIT_LABELS[weakest[0]] ?? weakest[0]).toLowerCase()} ({pct(weakest[1].top1_accuracy)}), where the expert often picks a
-        material or a proxy product.
-      </>
-    ) : undefined
-  return (
-    <Section title={title} how={how} meaning={meaning}>
-      <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 14 }}>
-        <thead>
-          <tr style={{ color: C.muted, fontSize: 12.5, textAlign: 'left' }}>
-            <th style={{ fontWeight: 500, padding: '0 0 6px' }}>Unit</th>
-            <th style={{ fontWeight: 500, textAlign: 'right' }}>Activities</th>
-            <th style={{ width: '38%' }} />
-            <th style={{ fontWeight: 500, textAlign: 'right' }}>Match</th>
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map(([key, g]) => (
-            <tr key={key} style={{ borderTop: `1px solid ${C.lineSoft}` }}>
-              <td style={{ padding: '7px 0', whiteSpace: 'nowrap' }}>{UNIT_LABELS[key] ?? key}</td>
-              <td style={{ textAlign: 'right', ...NUM }}>{g.activities}</td>
-              <td style={{ padding: '0 10px' }}>
-                <Bar share={g.top1_accuracy ?? 0} color={(g.top1_accuracy ?? 0) < 0.6 ? C.amber : C.leafSoft} height={8} />
-              </td>
-              <td style={{ textAlign: 'right', ...NUM }}>{pct(g.top1_accuracy)}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </Section>
-  )
-}
-
-// ---------- 脏表格 ----------
-
-function SpreadsheetCard({ harmonization: h }: { harmonization: Harmonization | null }) {
-  const title = 'Are messy spreadsheets read correctly?'
-  if (!h) {
-    return (
-      <Section title={title} how="Generated tables with odd headers, extra columns, numbers as text, merged cells and total rows.">
-        <NotMeasured command="uv run scripts/evaluate_harmonization.py" />
-      </Section>
-    )
-  }
-  const silent = Math.round(h.columns.wrong_and_not_flagged * h.columns.total)
-  const rows: [string, string, boolean?][] = [
-    ['Header row found', pct(h.header_row_found)],
-    ['Columns wrong and not flagged', String(silent)],
-    ['Columns flagged for you, per table', h.columns_to_check_per_table.toFixed(1)],
-    ['Tables fully correct after fixing the flagged columns', pct(h.import_after_fixing_flagged_columns.tables_fully_correct)],
-    ['… if imported without looking', pct(h.import_without_any_review.tables_fully_correct), true],
-  ]
-  return (
-    <Section
-      title={title}
-      how={`${h.tables} generated tables: odd headers, extra columns, numbers as text, merged cells, total and blank rows.`}
-      meaning={
-        silent === 0 ? (
-          <>Every uncertain column is flagged on the import page: check those few and the whole table is read correctly.</>
-        ) : (
-          <>Some columns were read wrongly without a flag: check the column mapping on import.</>
-        )
-      }
-    >
-      <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 14 }}>
-        <tbody>
-          {rows.map(([label, value, muted]) => (
-            <tr key={label} style={{ borderBottom: `1px solid ${C.lineSoft}`, color: muted ? C.muted : undefined }}>
-              <td style={{ padding: '7px 0' }}>{label}</td>
-              <td style={{ textAlign: 'right', ...NUM }}>{value}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
     </Section>
   )
 }
@@ -560,6 +508,132 @@ function ReportCard({ report }: { report: ReportEvaluation | null }) {
           })}
         </tbody>
       </table>
+    </Section>
+  )
+}
+
+// ---------- 实际用得怎样（12/23，现算） ----------
+// 其他卡片是评估脚本和专家比（固定数字）；这张从这个系统的审核决定现算，随审核变化，所以标 Live、放最后。
+// 做过决定的行太少时不下结论：MIN_USAGE 行以下只列数字，“What it means”说还太少。
+
+const MIN_USAGE = 30
+const MIN_GROUP_ROWS = 10 // 一档少于 10 行：不拿它和别的档比
+const USAGE_OUTCOMES: [keyof Usage['outcomes'], string][] = [
+  ['kept_first', 'Kept the first suggestion'],
+  ['picked_other', 'Picked the 2nd or 3rd'],
+  ['searched_or_entered', 'Searched or entered another'],
+  ['no_suitable', 'No suitable factor'],
+]
+const USAGE_GROUPS: [keyof Usage['by_group'], string][] = [
+  ['quick', 'Quick confirm'],
+  ['compare', 'Compare the options'],
+  ['careful', 'Careful review'],
+]
+
+function UsageCard({ usage: u }: { usage: Usage }) {
+  const title = 'How are the suggestions used on this system?'
+  const how = (
+    <>
+      <span style={{ color: C.leaf, fontWeight: 600 }}>● Live.</span> Counted from the review decisions saved here (
+      {u.studies} {u.studies === 1 ? 'study' : 'studies'}, {u.decided_rows} decided {u.decided_rows === 1 ? 'row' : 'rows'}), not from the
+      expert evaluation; it changes as researchers review.
+    </>
+  )
+  if (u.decided_rows === 0) {
+    return (
+      <Section
+        title={title}
+        how={
+          <>
+            <span style={{ color: C.leaf, fontWeight: 600 }}>● Live.</span> Counted from the review decisions saved here, not from the
+            expert evaluation.
+          </>
+        }
+      >
+        <p style={{ margin: 0, color: C.soft, fontSize: 14 }}>
+          No factor suggestions have been reviewed yet. Accept, change or reject suggestions in Match & review and the figures appear
+          here; after about {MIN_USAGE} rows across the three review groups they show whether the groups hold.
+        </p>
+      </Section>
+    )
+  }
+  const share = (n: number, of: number) => (of ? n / of : null)
+  const quick = u.by_group.quick
+  const quickKept = share(quick.kept_first, quick.rows)
+  const changed = u.decided_rows - u.outcomes.kept_first
+  const outside = u.by_group.compare.rows + u.by_group.careful.rows - u.by_group.compare.kept_first - u.by_group.careful.kept_first
+  // 12/23 用户：行少时要告诉用户“再审多少行、三档都要有”才能看出规律，不只说“太少”
+  const thin = USAGE_GROUPS.filter(([key]) => u.by_group[key].rows < MIN_GROUP_ROWS).map(([, label]) => label)
+  const meaning =
+    u.decided_rows < MIN_USAGE ? (
+      <>
+        Only {u.decided_rows} reviewed {u.decided_rows === 1 ? 'row' : 'rows'} so far. Review at least {MIN_USAGE} (
+        {MIN_USAGE - u.decided_rows} more), with rows in all three review groups, to see whether the groups hold in real use.
+      </>
+    ) : (
+      <>
+        {quickKept != null && quick.rows >= MIN_GROUP_ROWS && (
+          <>Reviewers kept {pct(quickKept)} of the Quick confirm suggestions, so a glance is usually enough there. </>
+        )}
+        {thin.length === 0
+          ? changed > 0 &&
+            (outside > changed / 2
+              ? 'Most changes come from the other two groups, which is where the review time goes.'
+              : 'Changes are spread across the groups.')
+          : `${thin.join(' and ')} ${thin.length === 1 ? 'has' : 'have'} fewer than ${MIN_GROUP_ROWS} reviewed rows, too few to compare yet.`}
+      </>
+    )
+  const stat = { color: C.ink, fontWeight: 600, ...NUM }
+  return (
+    <Section title={title} how={how} meaning={meaning}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 12, marginBottom: 18 }}>
+        {USAGE_OUTCOMES.map(([key, label]) => (
+          <div key={key} style={{ background: C.canvas, borderRadius: 12, padding: '10px 14px' }}>
+            <div style={{ fontSize: 13, color: C.muted }}>{label}</div>
+            <div style={{ fontFamily: FONT_DISPLAY, fontSize: 24, fontWeight: 600, color: C.ink, ...NUM }}>
+              {pct(share(u.outcomes[key], u.decided_rows))}
+            </div>
+            <div style={{ fontSize: 12.5, color: C.soft, ...NUM }}>{u.outcomes[key]} rows</div>
+          </div>
+        ))}
+      </div>
+      <div style={{ fontSize: 13, color: C.muted, marginBottom: 8 }}>First suggestion kept, by review group</div>
+      <div style={{ display: 'grid', gridTemplateColumns: 'max-content minmax(0, 1fr) max-content', gap: '8px 14px', alignItems: 'center', fontSize: 14 }}>
+        {USAGE_GROUPS.map(([key, label]) => {
+          const g = u.by_group[key]
+          const s = share(g.kept_first, g.rows)
+          return (
+            <div key={key} style={{ display: 'contents' }} aria-label={`${label}: ${g.rows ? pct(s) : 'no rows'}`}>
+              <span>
+                {label}
+                <span style={{ color: C.muted, fontSize: 12.5, whiteSpace: 'nowrap' }}>
+                  {' '}
+                  {key === 'quick' ? `≥ ${LOW_CONFIDENCE}` : key === 'compare' ? `${CHECK_CONFIDENCE}–${LOW_CONFIDENCE}` : `< ${CHECK_CONFIDENCE}`}
+                </span>
+              </span>
+              <Bar share={s ?? 0} />
+              <span style={{ color: C.soft, ...NUM }}>{g.rows ? `${pct(s)} · ${g.rows} rows` : 'no rows yet'}</span>
+            </div>
+          )
+        })}
+      </div>
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px 28px', marginTop: 16, paddingTop: 12, borderTop: `1px solid ${C.lineSoft}`, fontSize: 13.5, color: C.soft }}>
+        <span>
+          <span style={stat}>{pct(share(u.in_batches, u.decisions))}</span> of decisions confirmed in batches
+        </span>
+        <span>
+          {u.seconds_per_single_row != null ? (
+            <>
+              <span style={stat}>~{u.seconds_per_single_row} s</span> per row reviewed one by one (median of {u.timed_rows})
+            </>
+          ) : (
+            'Time per row: not enough one-by-one decisions yet'
+          )}
+        </span>
+        <span>
+          <span style={stat}>{u.reopened}</span> {u.reopened === 1 ? 'decision' : 'decisions'} reopened
+        </span>
+      </div>
     </Section>
   )
 }
