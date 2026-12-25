@@ -5,7 +5,9 @@
 
 services:
   db:
-    image: postgres:17-alpine
+    # 12/25 官方 postgres:17-alpine + pgvector 扩展（deploy/postgres/Dockerfile）
+    build: deploy/postgres
+    image: cradle-postgres:17-pgvector
     environment:
       POSTGRES_USER: lca
       POSTGRES_PASSWORD: lca

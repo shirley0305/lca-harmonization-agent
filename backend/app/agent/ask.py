@@ -31,6 +31,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.agent import actions, otel
+from app.agent.conversation import summary_message
 from app.agent.grounding import ungrounded
 from app.agent.llm import ChatClient
 from app.data_checks import CHECKS, find_issues
@@ -38,7 +39,15 @@ from app.dqr import DIMENSIONS
 from app.ghg_scope import ghg_scope, label
 from app.interpretation import interpret
 from app.lcia import FlowImpact, GoalScopeIncomplete, LciaResult, calculate
-from app.models import Activity, Datapoint, EfMapping, EmissionFactor, MappingStatus
+from app.models import (
+    Activity,
+    Datapoint,
+    EfMapping,
+    EmissionFactor,
+    MappingStatus,
+    Scenario,
+)
+from app.scenarios import Measure, ScenarioError, evaluate
 from app.sensitivity import flow_sensitivity, most_sensitive
 from app.uncertainty import analyse
 
@@ -741,6 +750,110 @@ def ghg_scopes(ctx: Context, args: dict) -> dict:
     }
 
 
+def _describe(m: Measure, factors: dict[int, str], session: Session) -> str:
+    """一条措施的简短说明（给 LLM 看）：“Electricity: use 20% less”。"""
+    if m.target.kind == "category":
+        what = m.target.category
+    else:
+        names = session.scalars(
+            select(Activity.name_scrubbed).where(Activity.id.in_(m.target.activity_ids))
+        ).all()
+        what = ", ".join(_clip(n) for n in names) or "activities no longer in the study"
+    pct = f"{m.change.percent:g}%"
+    if m.change.kind == "reduce":
+        return f"{what}: use {pct} less"
+    return (
+        f"{what}: switch {pct} to {factors.get(m.change.factor_id, 'another factor')}"
+    )
+
+
+def what_if(ctx: Context, args: dict) -> dict:
+    """12/25 减排情景（11 的 ⑦）：少用一个类别或一条活动 X% 后总量变多少；同时列出研究员存的情景。"""
+    code = ctx.code(args)
+    result = ctx.results()
+    current = next(c for c in result.categories if c.category.code == code)
+    out: dict[str, Any] = {
+        "category": code,
+        "unit": ctx.unit(code),
+        "current_total_per_functional_unit": _r(current.per_fu),
+    }
+    percent = args.get("reduce_percent")
+    if percent is not None:
+        try:
+            percent = float(percent)
+        except (TypeError, ValueError) as e:
+            raise ToolError("reduce_percent must be a number from 1 to 100.") from e
+        if not 0 < percent <= 100:
+            raise ToolError("reduce_percent must be a number from 1 to 100.")
+        if args.get("activity_id") is not None:
+            flow = ctx.flow(args["activity_id"])
+            target: dict[str, Any] = {
+                "kind": "activities",
+                "activity_ids": [flow.activity.id],
+            }
+            out["applies_to"] = ctx.cite(flow)
+        elif args.get("target_category"):
+            target = {"kind": "category", "category": str(args["target_category"])}
+            out["applies_to"] = target["category"]
+        else:
+            raise ToolError("Give target_category or activity_id, with reduce_percent.")
+        measure = Measure.model_validate(
+            {"target": target, "change": {"kind": "reduce", "percent": percent}}
+        )
+        row = next(
+            r for r in evaluate(ctx.session, result, [measure]) if r.code == code
+        )
+        out["what_if"] = {
+            "change": f"use {percent:g}% less",
+            "activities_changed": row.measures[0].flows,
+            "total_per_functional_unit_after": _r(row.scenario),
+            "change_in_total_amount": _r(row.change),
+            "change_in_total": _pct(row.share, sign=True),
+        }
+        if row.measures[0].flows == 0:
+            out["what_if"]["note"] = (
+                "No counted activity matches; categories look like 'Electricity' or "
+                "'Electricity (Office)'."
+            )
+    saved = []
+    for s in ctx.session.scalars(
+        select(Scenario).where(Scenario.datapoint_id == ctx.dp.id).order_by(Scenario.id)
+    ):
+        measures = [Measure.model_validate(m) for m in s.measures]
+        factors = dict(
+            ctx.session.execute(
+                select(EmissionFactor.id, EmissionFactor.name).where(
+                    EmissionFactor.id.in_(
+                        {m.change.factor_id for m in measures if m.change.factor_id}
+                    )
+                )
+            ).all()
+        )
+        try:
+            row = next(
+                r for r in evaluate(ctx.session, result, measures) if r.code == code
+            )
+        except ScenarioError:
+            continue
+        saved.append(
+            {
+                "name": _clip(s.name),
+                "measures": [
+                    {
+                        "measure": _describe(m, factors, ctx.session),
+                        "change_in_total_amount": _r(mr.delta),
+                    }
+                    for m, mr in zip(measures, row.measures, strict=True)
+                ],
+                "total_per_functional_unit_after": _r(row.scenario),
+                "change_in_total_amount": _r(row.change),
+                "change_in_total": _pct(row.share, sign=True),
+            }
+        )
+    out["saved_scenarios"] = saved
+    return out
+
+
 @dataclass
 class Tool:
     run: Callable[[Context, dict], dict]
@@ -787,6 +900,7 @@ TOOLS: dict[str, Tool] = {
     "sensitivity": Tool(sensitivity, "Results: how the total changes if an activity's factor is replaced by the agent's other suggestions; without activity_id, the activities whose factor choice matters most.", {**_CATEGORY, **_ACTIVITY, "n": {"type": "integer", "minimum": 1, "maximum": 10}}),
     "uncertainty": Tool(uncertainty, "Results: the 95% range of the total from the data quality of each activity, and the activities that widen it most.", _CATEGORY),
     "ghg_scopes": Tool(ghg_scopes, "Results: totals by GHG scope (Scope 1 direct, Scope 2 purchased electricity, Scope 3 value chain and its categories) with the largest activity in each, and activities whose scope needs checking.", _CATEGORY),
+    "what_if": Tool(what_if, "Results: how much the total falls if the company used less of a category (e.g. 'Electricity', 'Transport (Employee Commute)') or of one activity, and the reduction scenarios saved on the Results page with each measure's saving.", {**_CATEGORY, **_ACTIVITY, "target_category": {"type": "string", "description": "Category, e.g. 'Electricity' or 'Electricity (Office)'."}, "reduce_percent": {"type": "number", "minimum": 1, "maximum": 100}}),
     "completeness": Tool(completeness, "Results: activities not counted in the result and why.", _CATEGORY),
     "methodology": Tool(methodology, "CRADLE's method notes: how something is calculated or decided and why (e.g. the 95% range, data quality scores, GHG scope rules, factor matching and review, unit conversion, allocation, licensing, limitations). Not for this study's numbers.", {"question": {"type": "string", "description": "What to look up, in a few words."}}, ("question",)),
 }  # fmt: skip
@@ -1175,6 +1289,7 @@ def ask(
     no_results: str = "",
     history: list[tuple[str, str]] | tuple = (),
     on_event: Callable[[str, Any], None] | None = None,
+    summary: str | None = None,
 ) -> Answer:
     """问一个问题。on_event 不为空时流式：("step", Step) 开始查一个工具、("text", 片段) 回答的文字、
     ("reset", None) 之前吐出的文字不是回答（模型边说边又去查工具了），页面清掉重来。"""
@@ -1192,6 +1307,10 @@ def ask(
         ),
     )
     messages: list[dict] = [{"role": "system", "content": system}]
+    if (
+        summary
+    ):  # 12/25 长对话：更早几轮的摘要（app/agent/conversation.py），放在最近几轮前面
+        messages.append(summary_message(summary))
     messages += _history_messages(history)
     messages.append({"role": "user", "content": question})
     specs = [t.spec(n) for n, t in TOOLS.items()] + [actions.SPEC, ANSWER_SPEC]

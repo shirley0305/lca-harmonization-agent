@@ -1,0 +1,27 @@
+{
+  "model": "Xenova/ms-marco-MiniLM-L-12-v2",
+  "activities": 362,
+  "recall_at_40": {
+    "system": 0.912,
+    "take_80_rerank": 0.782,
+    "take_120_rerank": 0.724,
+    "take_80_rerank_keywords": 0.82,
+    "take_120_rerank_keywords": 0.771,
+    "system_top30_plus_80_reranked": 0.89,
+    "system_top30_plus_120_reranked": 0.887,
+    "ceiling_80": 0.928,
+    "ceiling_120": 0.956
+  },
+  "recall_at_20": {
+    "system": 0.735,
+    "take_80_rerank": 0.624,
+    "take_120_rerank": 0.616,
+    "take_80_rerank_keywords": 0.657,
+    "take_120_rerank_keywords": 0.635
+  },
+  "reranker_alone": {
+    "top1": 0.224,
+    "top3": 0.32
+  },
+  "seconds": 562
+}

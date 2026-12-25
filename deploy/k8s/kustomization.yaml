@@ -1,0 +1,54 @@
+# 12/26 Kubernetes 部署配置（kustomize）：和 docker-compose 同样的 5 个服务，换成 K8s 的写法
+#   kubectl apply -k deploy/k8s        （先照 secrets.env.example 写好 secrets.env，它不进 Git）
+# CI 的 “Kubernetes (kind)” job 每次都在一个临时的 kind 集群里真的部署一遍并做冒烟测试。
+#
+# compose 和 K8s 的对应（类比：compose 是“一台机器上的排班表”，K8s 是“一个车队的调度中心”）：
+#   service（一个容器）  → Deployment（几个一样的 Pod，挂了自动重建）+ Service（固定的名字和地址）
+#   数据库卷              → StatefulSet + PersistentVolumeClaim（Pod 换了，数据盘跟着走）
+#   healthcheck          → readinessProbe（好了才接流量）/ livenessProbe（卡死了就重启）
+#   .env 里的密码         → Secret（secretGenerator 从 secrets.env 生成）
+#   启动时 alembic 升级   → backend 的 initContainer（先升级、成功了才启动后端；后端开几个副本也只升级一次）
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: cradle
+
+resources:
+  - namespace.yaml
+  - db.yaml
+  - redis.yaml
+  - backend.yaml
+  - worker.yaml
+  - frontend.yaml
+
+# 不是密码的设置（改了这里重新 apply，Pod 会自动换成新的）
+configMapGenerator:
+  - name: cradle-config
+    literals:
+      - APP_URL=http://localhost:8080
+      - ALLOW_SIGN_UP=0
+      - COOKIE_SECURE=0          # 1 = 只在 https 下发登录 cookie；前面有 HTTPS Ingress 时改成 1
+      - FACTOR_SOURCES=public
+      - REDIS_URL=redis://redis:6379/0
+      - RATE_LIMIT_ASK_PER_HOUR=60
+      - RATE_LIMIT_AGENT_PER_HOUR=20
+      - LLM_CACHE_TTL_HOURS=24
+      - KB_RETRIEVAL=bm25        # 镜像里没装向量模型（要的话构建时 UV_EXTRAS="--extra rag"，这里改成 hybrid）
+
+# 密码：从不进 Git 的 secrets.env 生成（名字带内容指纹：密码改了，Pod 会重建拿到新的）
+secretGenerator:
+  - name: cradle-secrets
+    envs:
+      - secrets.env
+
+# 镜像：本地 / CI 用 kind 载入的 :local；用镜像仓库时在这里改 newName / newTag
+images:
+  - name: cradle-backend
+    newTag: local
+  - name: cradle-frontend
+    newTag: local
+  - name: cradle-postgres
+    newTag: local
+
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: cradle

@@ -9,21 +9,23 @@
 - 两种检索：BM25（关键词，同因子检索）和向量（bge-small，fastembed，本地 ONNX 小模型，不调 API、不花钱）
 - 混合：两种排名用 RRF 合并（排名第 r 的得 1 / (60 + r)），和 12/2 检索实验同一方法
 - 向量是可选的：没装 fastembed（`uv sync --extra rag`）或模型下载失败 → 自动只用 BM25，功能照常
+- 12/25：向量存进数据库（PostgreSQL 用 pgvector + HNSW），不用每次启动重算，见 vector_store.py
 - 用哪种由 KB_RETRIEVAL 决定（bm25 / dense / hybrid，默认 hybrid）；scripts/evaluate_knowledge.py 用 20 道题比较三种
 """
 
 from __future__ import annotations
 
 import logging
-import math
 import os
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 from typing import Protocol
 
 from app.agent.retrieve import BM25
+from app.agent.vector_store import MemoryStore, VectorStore, make_store
 
 log = logging.getLogger(__name__)
 
@@ -93,15 +95,6 @@ class FastEmbedder:
         return [list(map(float, v)) for v in self._model.query_embed(texts)]
 
 
-def _unit(v: list[float]) -> list[float]:
-    n = math.sqrt(sum(x * x for x in v)) or 1.0
-    return [x / n for x in v]
-
-
-def _dot(a: list[float], b: list[float]) -> float:
-    return sum(x * y for x, y in zip(a, b, strict=True))
-
-
 @dataclass(frozen=True)
 class Hit:
     chunk: Chunk
@@ -114,6 +107,7 @@ class KnowledgeBase:
         chunks: list[Chunk],
         embedder: Embedder | None = None,
         mode: str = "hybrid",
+        store_factory: Callable[[list[Chunk], Embedder], VectorStore] | None = None,
     ):
         if mode not in MODES:
             raise ValueError(f"KB_RETRIEVAL must be one of {', '.join(MODES)}")
@@ -122,21 +116,21 @@ class KnowledgeBase:
         # 没有向量模型时只能用 BM25：记下实际用的模式，接口和评估里如实报告
         self.mode = mode if embedder is not None else "bm25"
         self._bm25 = BM25([f"{c.title} {c.section} {c.text}" for c in chunks])
-        self._vectors: list[list[float]] | None = None
+        # 12/25 向量存在哪由 store_factory 决定（默认内存；正式运行用数据库，见 vector_store.py）
+        self._store_factory = store_factory or MemoryStore
+        self._store: VectorStore | None = None
+
+    @property
+    def store(self) -> str:
+        """实际用的向量存储（memory / sqlite / pgvector）；还没用过向量时为 none。"""
+        return self._store.name if self._store else "none"
 
     def _dense_rank(self, query: str) -> list[int]:
         if self.embedder is None:  # 不用 assert：python -O 会把它去掉（Bandit B101）
             raise RuntimeError("No embedding model: use BM25.")
-        if self._vectors is None:  # 第一次用时才算（几十块，一两秒）
-            self._vectors = [
-                _unit(v)
-                for v in self.embedder.passages(
-                    [f"{c.section}. {c.text}" for c in self.chunks]
-                )
-            ]
-        q = _unit(self.embedder.queries([query])[0])
-        sims = [(_dot(q, v), i) for i, v in enumerate(self._vectors)]
-        return [i for _, i in sorted(sims, reverse=True)]
+        if self._store is None:  # 第一次用时才准备（读数据库里的向量，缺的才算）
+            self._store = self._store_factory(self.chunks, self.embedder)
+        return self._store.rank(self.embedder.queries([query])[0])
 
     def ranking(self, query: str, mode: str | None = None) -> list[tuple[int, float]]:
         """返回 (块编号, 分数)，分数高的在前。"""
@@ -177,5 +171,8 @@ def make_embedder() -> Embedder | None:
 def knowledge_base() -> KnowledgeBase:
     """整个进程共用一个（文档只在启动后第一次用时读）。"""
     return KnowledgeBase(
-        load_chunks(), make_embedder(), os.getenv("KB_RETRIEVAL", "hybrid")
+        load_chunks(),
+        make_embedder(),
+        os.getenv("KB_RETRIEVAL", "hybrid"),
+        store_factory=make_store,  # 12/25 向量存进数据库（PostgreSQL 用 pgvector）
     )

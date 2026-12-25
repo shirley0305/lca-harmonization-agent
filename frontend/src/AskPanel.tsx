@@ -1,7 +1,22 @@
 import { useEffect, useRef, useState } from 'react'
-import { Alert, Button, Input, Spin, Tooltip, Typography } from 'antd'
-import { ApiError, askQuestionStream, type AskAnswer, type AskChart, type AskTurn, type Datapoint } from './api'
+import { Alert, Button, Input, Popconfirm, Spin, Tooltip, Typography } from 'antd'
+import {
+  ApiError,
+  askQuestionStream,
+  deleteAskConversation,
+  getAskConversation,
+  listAskConversations,
+  rateAnswer,
+  type AskAnswer,
+  type AskConversation,
+  type AskChart,
+  type AskTurn,
+  type Datapoint,
+  type FeedbackReason,
+} from './api'
+import Icon from './Icon'
 import type { Page } from './pages'
+import { whenText } from './format'
 import { C } from './theme'
 import ProposalCard from './ProposalCard'
 import { Bar, Mono } from './ui'
@@ -12,6 +27,8 @@ import { Bar, Mono } from './ui'
 // 后端见 backend/app/agent/ask.py（planner + tools，数字只来自工具）。
 // 12/11：流式（SSE）——等回答时显示 Agent 正在查什么，回答一段段出现；可以追问。
 // 12/14：带最近 10 轮问答（后端再按字数截），用户一直在一个对话里问也行；“Start over” 只是可选的清空。
+// 12/25：对话存在服务器（照用户确认的效果图）——打开面板接着上次的对话；History 里翻以前的、删掉不要的；
+// New chat 开新对话（取代 Start over）。长对话最早几轮由后端压缩成摘要，顶上一行灰字说明。
 
 // 页面 → 后端认的 page 代码
 const PAGE_CODE: Partial<Record<Page, string>> = {
@@ -107,9 +124,79 @@ interface Turn {
   partial?: string // 等回答时：已经到达的回答文字
 }
 
+const REASONS: [FeedbackReason, string][] = [
+  ['wrong_number', 'A number is wrong'],
+  ['wrong_activity', 'Wrong activity'],
+  ['not_answered', 'Did not answer the question'],
+  ['other', 'Something else'],
+]
+
+// 12/25 回答右下角的 👍 / 👎：选中的那个变色（👍 绿、👎 琥珀）
+function Thumbs({ value, onChange, disabled }: { value: 'up' | 'down' | null; onChange: (v: 'up' | 'down') => void; disabled: boolean }) {
+  const one = (v: 'up' | 'down', label: string) => {
+    const on = value === v
+    return (
+      <Tooltip title={label}>
+        <Button
+          type="text"
+          size="small"
+          aria-label={label}
+          aria-pressed={on}
+          disabled={disabled}
+          onClick={() => onChange(v)}
+          icon={<Icon name={v === 'up' ? 'thumbUp' : 'thumbDown'} size={15} />}
+          style={{
+            color: on ? (v === 'up' ? C.leaf : C.amber) : C.muted,
+            background: on ? (v === 'up' ? C.leafTint : C.amberTint) : undefined,
+          }}
+        />
+      </Tooltip>
+    )
+  }
+  return (
+    <span style={{ display: 'inline-flex', gap: 2 }}>
+      {one('up', 'Helpful')}
+      {one('down', 'Not helpful')}
+    </span>
+  )
+}
+
 function Answer({ turn, datapointId, onChanged }: { turn: Turn; datapointId: number; onChanged?: () => void }) {
   const [open, setOpen] = useState(false)
+  // 12/25 回答的 👍 / 👎：👍 直接存；👎 先问哪里错了（可选写一句），点 Send 才存
+  const [rating, setRating] = useState<'up' | 'down' | null>(null)
+  const [reason, setReason] = useState<FeedbackReason | null>(null)
+  const [comment, setComment] = useState('')
+  const [saved, setSaved] = useState<'up' | 'down' | null>(null)
+  const [sending, setSending] = useState(false)
+  const [feedbackError, setFeedbackError] = useState<string | null>(null)
   const a = turn.answer
+  async function send(value: 'up' | 'down') {
+    if (!a) return
+    setSending(true)
+    setFeedbackError(null)
+    try {
+      await rateAnswer(datapointId, {
+        question: turn.question,
+        answer: a.answer,
+        tools: a.steps.map((s) => s.tool),
+        activity_ids: a.activities.map((x) => x.activity_id),
+        rating: value,
+        reason: value === 'down' ? reason : null,
+        comment: value === 'down' ? comment : null,
+      })
+      setSaved(value)
+    } catch (e: unknown) {
+      setFeedbackError(e instanceof ApiError ? e.message : 'Could not save the rating.')
+    } finally {
+      setSending(false)
+    }
+  }
+  function rate(value: 'up' | 'down') {
+    if (saved) return // 一条回答只评一次
+    setRating(value)
+    if (value === 'up') void send('up')
+  }
   return (
     <div style={{ marginBottom: 22 }}>
       <div
@@ -170,21 +257,68 @@ function Answer({ turn, datapointId, onChanged }: { turn: Turn; datapointId: num
               ))}
             </div>
           )}
-          {a.steps.length > 0 && (
-            <div style={{ marginTop: 8 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginTop: 8 }}>
+            {a.steps.length > 0 ? (
               <Button type="link" size="small" style={{ padding: 0, height: 'auto', fontSize: 12.5 }} onClick={() => setOpen((v) => !v)}>
                 {open ? '▾' : '▸'} How this was found · {a.steps.length} look-up{a.steps.length === 1 ? '' : 's'}
               </Button>
-              {open && (
-                <ol style={{ margin: '8px 0 0', padding: '10px 14px 10px 32px', background: C.canvas, borderRadius: 9, fontSize: 13, color: C.soft, lineHeight: 1.8 }}>
-                  {a.steps.map((s, i) => (
-                    <li key={i}>
-                      {describeStep(s)}
-                      {s.error && <span style={{ color: C.muted }}> — not available: {s.error}</span>}
-                    </li>
-                  ))}
-                </ol>
-              )}
+            ) : (
+              <span />
+            )}
+            <Thumbs value={rating} onChange={rate} disabled={sending} />
+          </div>
+          {open && a.steps.length > 0 && (
+            <ol style={{ margin: '8px 0 0', padding: '10px 14px 10px 32px', background: C.canvas, borderRadius: 9, fontSize: 13, color: C.soft, lineHeight: 1.8 }}>
+              {a.steps.map((s, i) => (
+                <li key={i}>
+                  {describeStep(s)}
+                  {s.error && <span style={{ color: C.muted }}> — not available: {s.error}</span>}
+                </li>
+              ))}
+            </ol>
+          )}
+          {saved && (
+            <div style={{ textAlign: 'right', fontSize: 12, color: C.muted, marginTop: 2 }}>
+              {saved === 'up' ? 'Thanks — saved as helpful' : 'Thanks — saved for review'}
+            </div>
+          )}
+          {feedbackError && <div style={{ textAlign: 'right', fontSize: 12, color: C.red, marginTop: 2 }}>{feedbackError}</div>}
+          {rating === 'down' && !saved && (
+            <div style={{ marginTop: 10, background: C.canvas, borderRadius: 10, padding: '12px 14px', fontSize: 13.5 }}>
+              <b>What was wrong?</b>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 6 }}>
+                {REASONS.map(([key, label]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    className={`ask-chip${reason === key ? ' on' : ''}`}
+                    aria-pressed={reason === key}
+                    onClick={() => setReason(key)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <Input.TextArea
+                aria-label="What the right answer should say"
+                placeholder="Optional: what the right answer should say"
+                autoSize={{ minRows: 2, maxRows: 5 }}
+                maxLength={2000}
+                value={comment}
+                onChange={(e) => setComment(e.target.value)}
+                style={{ marginTop: 10 }}
+              />
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 10 }}>
+                <Button size="small" onClick={() => setRating(null)} disabled={sending}>
+                  Cancel
+                </Button>
+                <Button size="small" type="primary" loading={sending} onClick={() => send('down')}>
+                  Send
+                </Button>
+              </div>
+              <div style={{ fontSize: 12, color: C.muted, marginTop: 8 }}>
+                The question and answer are kept for your team to review; nothing is sent outside CRADLE.
+              </div>
             </div>
           )}
         </>
@@ -204,6 +338,10 @@ const ASK_CSS = `
   background: ${C.leafTint}; border-color: ${C.leafPale}; color: ${C.leaf}; outline: none;
 }
 .ask-chip:disabled { opacity: 0.5; cursor: default; }
+.ask-chip.on { border-color: ${C.leaf}; color: ${C.leaf}; background: ${C.leafTint}; }
+.ask-row { flex: 1; min-width: 0; text-align: left; border: 0; background: none; padding: 0; font-family: inherit; cursor: pointer; }
+.ask-row:hover .ant-typography, .ask-row:focus-visible .ant-typography { color: ${C.leaf}; }
+.ask-row:focus-visible { outline: none; }
 `
 
 export default function AskPanel({
@@ -217,12 +355,78 @@ export default function AskPanel({
 }) {
   const [turns, setTurns] = useState<Turn[]>([])
   const [text, setText] = useState('')
+  const [conversationId, setConversationId] = useState<number | null>(null)
+  const [summarized, setSummarized] = useState(0)
+  const [view, setView] = useState<'chat' | 'history'>('chat')
+  const [history, setHistory] = useState<AskConversation[] | null>(null)
   const busy = turns.some((t) => !t.answer && !t.error)
   const end = useRef<HTMLDivElement>(null)
+  const touched = useRef(false) // 研究员已经开始问 / 选了别的对话：上次的对话晚到了也不盖掉
+  const datapointId = datapoint?.id
 
   useEffect(() => {
     end.current?.scrollIntoView?.({ block: 'end' })
   }, [turns])
+
+  // 打开面板：接着上次的对话（没有或取不到就是空的新对话）
+  useEffect(() => {
+    if (datapointId === undefined) return
+    let live = true
+    listAskConversations(datapointId)
+      .then((list) => (list.length && live && !touched.current ? getAskConversation(list[0].id) : null))
+      .then((c) => {
+        if (c && live && !touched.current) show(c.id, c.items, c.summarized_turns)
+      })
+      .catch(() => {})
+    return () => {
+      live = false
+    }
+  }, [datapointId])
+
+  function show(id: number | null, items: { question: string; answer: AskAnswer }[], summarizedTurns: number) {
+    setTurns(items.map((t) => ({ question: t.question, answer: t.answer })))
+    setConversationId(id)
+    setSummarized(summarizedTurns)
+    setView('chat')
+  }
+
+  function newChat() {
+    touched.current = true
+    show(null, [], 0)
+  }
+
+  async function openHistory() {
+    setView('history')
+    try {
+      setHistory(await listAskConversations(datapointId!))
+    } catch {
+      setHistory([])
+    }
+  }
+
+  async function openConversation(id: number) {
+    touched.current = true
+    try {
+      const c = await getAskConversation(id)
+      show(c.id, c.items, c.summarized_turns)
+    } catch {
+      setHistory((h) => (h ?? []).filter((x) => x.id !== id)) // 已经被删了（别的窗口）
+    }
+  }
+
+  async function removeConversation(id: number) {
+    try {
+      await deleteAskConversation(id)
+    } catch {
+      return
+    }
+    setHistory((h) => (h ?? []).filter((x) => x.id !== id))
+    if (id === conversationId) {
+      setTurns([])
+      setConversationId(null)
+      setSummarized(0)
+    }
+  }
 
   if (!datapoint) {
     return <Alert type="info" showIcon title="Choose a study in the side bar to ask about it." />
@@ -232,9 +436,12 @@ export default function AskPanel({
   async function send(question: string) {
     const q = question.trim()
     if (!q || busy) return
+    touched.current = true
     setText('')
-    // 追问的上下文：前面答出来了的几轮（出错的不带）
-    const history: AskTurn[] = turns
+    // 追问的上下文：有服务器上的对话时服务器自己取；否则带前面答出来了的几轮（出错的不带）
+    const earlier: AskTurn[] = conversationId
+      ? []
+      : turns
       .filter((t) => t.answer)
       .slice(-HISTORY)
       .map((t) => ({ question: t.question, answer: t.answer!.answer }))
@@ -242,12 +449,21 @@ export default function AskPanel({
     const update = (patch: (t: Turn) => Partial<Turn>) =>
       setTurns((ts) => ts.map((t, i) => (i === ts.length - 1 ? { ...t, ...patch(t) } : t)))
     try {
-      const answer = await askQuestionStream(dp.id, q, PAGE_CODE[page], history, {
-        onStep: (s) => update(() => ({ looking: describeStep(s) })),
-        onText: (piece) => update((t) => ({ partial: (t.partial ?? '') + piece })),
-        onReset: () => update(() => ({ partial: undefined })),
-      })
+      const answer = await askQuestionStream(
+        dp.id,
+        q,
+        PAGE_CODE[page],
+        earlier,
+        {
+          onStep: (s) => update(() => ({ looking: describeStep(s) })),
+          onText: (piece) => update((t) => ({ partial: (t.partial ?? '') + piece })),
+          onReset: () => update(() => ({ partial: undefined })),
+        },
+        conversationId,
+      )
       update(() => ({ answer, partial: undefined }))
+      if (answer.conversation_id) setConversationId(answer.conversation_id)
+      setSummarized(answer.summarized_turns ?? 0)
     } catch (e) {
       update(() => ({ error: e instanceof ApiError ? e.message : 'Could not get an answer.', partial: undefined }))
     }
@@ -255,16 +471,88 @@ export default function AskPanel({
 
   const suggestions = SUGGESTIONS[page] ?? DEFAULT_SUGGESTIONS
   const empty = !text.trim()
+  const link = { padding: 0, height: 'auto', fontSize: 12.5 } as const
+  if (view === 'history') {
+    return (
+      <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
+        <style>{ASK_CSS}</style>
+        <div
+          style={{ display: 'flex', justifyContent: 'space-between', paddingBottom: 10, borderBottom: `1px solid ${C.lineSoft}` }}
+        >
+          <Button type="link" size="small" style={link} onClick={() => setView('chat')}>
+            <Icon name="back" size={14} /> Back to chat
+          </Button>
+          <Button type="link" size="small" style={link} onClick={newChat}>
+            New chat
+          </Button>
+        </div>
+        <div style={{ flex: 1, overflowY: 'auto', paddingRight: 4 }}>
+          {history === null && <Spin size="small" style={{ display: 'block', margin: '24px auto' }} />}
+          {history?.length === 0 && (
+            <Typography.Paragraph style={{ fontSize: 13.5, color: C.muted, marginTop: 14 }}>
+              No saved conversations for {dp.name} yet.
+            </Typography.Paragraph>
+          )}
+          {history?.map((c) => (
+            <div
+              key={c.id}
+              style={{ display: 'flex', gap: 10, alignItems: 'flex-start', padding: '11px 0', borderBottom: `1px solid ${C.lineSoft}` }}
+            >
+              <button type="button" className="ask-row" onClick={() => openConversation(c.id)}>
+                <Typography.Text strong ellipsis={{ tooltip: c.title }} style={{ display: 'block', fontSize: 13.5 }}>
+                  {c.title}
+                </Typography.Text>
+                <span style={{ fontSize: 12.5, color: C.muted }}>
+                  {c.turns} {c.turns === 1 ? 'question' : 'questions'}
+                  {c.updated_at && ` · ${whenText(c.updated_at)}`}
+                  {c.id === conversationId && ' · current'}
+                </span>
+              </button>
+              {/* 12/25 用户：删除要先确认，不能点了就删 */}
+              <Popconfirm
+                title="Delete this conversation?"
+                description="It can't be restored."
+                okText="Delete"
+                okButtonProps={{ danger: true }}
+                placement="bottomRight"
+                onConfirm={() => removeConversation(c.id)}
+              >
+                <Tooltip title="Delete">
+                  <Button
+                    type="text"
+                    size="small"
+                    aria-label={`Delete “${c.title}”`}
+                    icon={<Icon name="trash" size={15} />}
+                    style={{ color: C.muted, flex: 'none' }}
+                  />
+                </Tooltip>
+              </Popconfirm>
+            </div>
+          ))}
+          {history && history.length > 0 && (
+            <div style={{ fontSize: 12.5, color: C.muted, paddingTop: 10 }}>
+              Only you can see your conversations. The last 30 are kept in this list.
+            </div>
+          )}
+        </div>
+      </div>
+    )
+  }
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
       <style>{ASK_CSS}</style>
       <div style={{ flex: 1, overflowY: 'auto', paddingRight: 4 }}>
+        {summarized > 0 && (
+          <div style={{ fontSize: 12.5, color: C.muted, paddingBottom: 8, marginBottom: 4, borderBottom: `1px solid ${C.lineSoft}` }}>
+            Earlier questions in this chat are summarised to keep answers focused.
+          </div>
+        )}
         {turns.length === 0 && (
           // 11/6 微调：说明字大一点、颜色深一点、行距松一点，更好读
           <Typography.Paragraph style={{ fontSize: 14, color: C.soft, lineHeight: 1.65, marginTop: 2 }}>
             Ask about the data, the factor review or the results of {dp.name}. Answers use only this study; every number
             comes from the calculation, and the activities an answer is based on are listed under it. You can ask
-            follow-up questions.
+            follow-up questions; your conversations are saved under History.
           </Typography.Paragraph>
         )}
         {turns.map((t, i) => (
@@ -276,17 +564,19 @@ export default function AskPanel({
       <div style={{ borderTop: `1px solid ${C.lineSoft}`, paddingTop: 16, paddingBottom: 12 }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12.5, color: C.muted, marginBottom: 8 }}>
           Try asking
-          {turns.length > 0 && (
-            <Button
-              type="link"
-              size="small"
-              disabled={busy}
-              style={{ padding: 0, height: 'auto', fontSize: 12.5 }}
-              onClick={() => setTurns([])}
-            >
-              Start over
+          <span>
+            <Button type="link" size="small" disabled={busy} style={link} onClick={openHistory}>
+              History
             </Button>
-          )}
+            {turns.length > 0 && (
+              <>
+                <span style={{ margin: '0 6px' }}>·</span>
+                <Button type="link" size="small" disabled={busy} style={link} onClick={newChat}>
+                  New chat
+                </Button>
+              </>
+            )}
+          </span>
         </div>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 16 }}>
           {suggestions.map((s) => (

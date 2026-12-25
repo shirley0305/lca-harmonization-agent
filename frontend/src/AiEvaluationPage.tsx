@@ -16,6 +16,7 @@ import {
 import { C, CARD, FONT_DISPLAY, FONT_MONO, NUM, SHADES } from './theme'
 import { CHECK_CONFIDENCE, LOW_CONFIDENCE } from './format'
 import { Bar, Card, PageHeader } from './ui'
+import FeedbackCard from './FeedbackCard'
 
 // Library → AI evaluation（12/20，11 号计划第 ③ 项）：Agent 的建议能信到什么程度——给研究员决定“哪些要细看”。
 // 数字全部来自评估脚本写的 docs/evaluation/*.json（GET /ai-evaluation），讲的是 Agent 本身，不是某一份研究。
@@ -109,8 +110,10 @@ function Body({ data, usage }: { data: AiEvaluation; usage: Usage | null }) {
         <ReportCard report={report ?? null} />
       </div>
       {usage && <UsageCard usage={usage} />}
+      {/* 12/25 问答回答的 👍 / 👎 → 测试集（现算，同 Live 卡片） */}
+      <FeedbackCard />
       <p style={{ color: C.faint, fontSize: 12.5, margin: '4px 2px 0', lineHeight: 1.5 }}>
-        Apart from the Live card, from the evaluation scripts in the repository (results in docs/evaluation). Some ranking rules were written after
+        Apart from the Live cards, from the evaluation scripts in the repository (results in docs/evaluation). Some ranking rules were written after
         seeing the same expert data, so accuracy may be optimistic; groups with few activities move a lot when one answer
         changes.
       </p>

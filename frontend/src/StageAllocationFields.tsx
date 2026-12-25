@@ -16,7 +16,7 @@ export default function StageAllocationFields({ fieldName }: { fieldName: number
   const form = Form.useFormInstance()
   const name = Form.useWatch(['stages', fieldName, 'name'], form) as string | undefined
   // 12/21 修：amount / total 的输入框只在 showing 时才渲染（才注册），不加 preserve 时 useWatch 读不到初始值 →
-  // 已经有分摊的阶段（如 A&G C1 的 Organization Level）显示成“没设”的提醒，再保存会把分摊丢掉
+  // 已经有分摊的阶段（如一份真实研究的 Organization Level）显示成“没设”的提醒，再保存会把分摊丢掉
   const amount = Form.useWatch(['stages', fieldName, 'amount'], { form, preserve: true }) as number | null | undefined
   const total = Form.useWatch(['stages', fieldName, 'total'], { form, preserve: true }) as number | null | undefined
   const share = shareText(amount, total)

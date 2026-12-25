@@ -12,6 +12,8 @@ import pytest
 
 # 测试用固定的签名密钥，不在 data/ 里生成 session_secret 文件
 os.environ.setdefault("SESSION_SECRET", "test-only-secret")
+# 12/25 方法知识库只用 BM25：装了向量模型的电脑上，测试也不加载模型、不往默认数据库写向量（向量存储有自己的测试）
+os.environ.setdefault("KB_RETRIEVAL", "bm25")
 
 from app.auth import current_user
 from app.main import app

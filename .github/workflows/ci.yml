@@ -1,5 +1,5 @@
 # CI：每次推送到 main、或提 / 更新 Pull Request 时，GitHub 自动运行下面的检查
-# 五个 job（backend、frontend、e2e、security、docker）同时在五台电脑上跑，互不影响
+# 七个 job（backend、frontend、e2e、security、docker、kubernetes、java）同时在七台电脑上跑，互不影响
 name: CI
 
 on:
@@ -11,6 +11,22 @@ jobs:
   backend:
     name: Backend lint + tests
     runs-on: ubuntu-latest   # GitHub 借给我们的一台干净的 Linux 电脑
+
+    # 12/25 一个带 pgvector 的 PostgreSQL：测试“向量存进数据库、由数据库排序”（tests/test_vector_store.py）
+    # 其他测试仍用 SQLite；这个服务只给设了 TEST_POSTGRES_URL 的那个测试用
+    services:
+      postgres:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: ci
+          POSTGRES_DB: ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ci -d ci"
+          --health-interval 2s
+          --health-retries 30
 
     steps:
       # 1. 把仓库代码下载到这台电脑上
@@ -32,6 +48,8 @@ jobs:
       # 5. 运行全部后端测试，同时统计覆盖率（设置在 pyproject.toml：只算 backend/app，低于 70% 失败）
       - name: Test + coverage
         run: uv run pytest -v --cov --cov-report=term-missing
+        env:
+          TEST_POSTGRES_URL: postgresql+psycopg://ci:ci@localhost:5432/ci
 
   frontend:
     name: Frontend lint + tests + build
@@ -168,12 +186,15 @@ jobs:
           curl --fail --silent --show-error http://localhost:8080/api/v1/health
           # 12/23：worker 连上了 Redis、在等 cradle 队列的任务
           docker compose exec -T worker rq info --url redis://redis:6379/0 --only-workers | grep -q cradle
+          # 12/25：数据库镜像带 pgvector，迁移建好了扩展和向量表
+          docker compose exec -T db psql -U lca -d lca -tAc "SELECT extversion FROM pg_extension WHERE extname = 'vector'" | grep -q .
+          docker compose exec -T db psql -U lca -d lca -tAc "SELECT to_regclass('kb_embedding')" | grep -q kb_embedding
 
       # 容器扫描（NFR-09）：Trivy 查镜像里的系统包和依赖有没有已修复的高危漏洞；再查仓库里有没有误提交的密钥（NFR-08）
       # --ignore-unfixed：上游还没出修复版的漏洞不算失败（我们也没法修）
       - name: Trivy (images and secrets)
         run: |
-          # postgres、redis 是官方镜像、我们不自己构建（上游负责修），只扫自己构建的镜像
+          # postgres、redis 用官方镜像（上游负责修），只扫自己写的镜像；数据库镜像只是官方镜像多一个 pgvector，也跳过
           for image in $(docker compose config --images | grep -v -e postgres -e redis); do
             docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:0.65.0 \
               image --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 "$image"
@@ -234,3 +255,110 @@ jobs:
         run: |
           docker compose down --volumes
           docker compose -f docker-compose.prod.yml down --volumes || true
+
+  # 12/26 Kubernetes：在一个临时的 kind 集群（Docker 里跑的小 K8s）里用 deploy/k8s 真的部署一遍
+  kubernetes:
+    name: Kubernetes (kind) deploy + smoke test
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v7
+
+      # 三个自己的镜像，用 deploy/k8s/kustomization.yaml 里写的名字和 :local 标签
+      - name: Build images
+        run: |
+          docker build -t cradle-backend:local -f backend/Dockerfile .
+          docker build -t cradle-frontend:local frontend
+          docker build -t cradle-postgres:local deploy/postgres
+
+      - name: Create a kind cluster
+        uses: helm/kind-action@v1
+        with:
+          cluster_name: cradle
+
+      # kind 的节点看不到本机 Docker 里的镜像：载入进去（Pod 用 imagePullPolicy: IfNotPresent，不去镜像仓库拉）
+      - name: Load images into the cluster
+        run: |
+          for image in cradle-backend cradle-frontend cradle-postgres; do
+            kind load docker-image "$image:local" --name cradle
+          done
+
+      # 密码只在这台用完即删的 CI 电脑上用
+      - name: Deploy
+        run: |
+          printf 'POSTGRES_PASSWORD=ci-only-not-a-real-password\nSESSION_SECRET=ci-only-not-a-real-secret\n' > deploy/k8s/secrets.env
+          kubectl apply -k deploy/k8s
+          kubectl -n cradle rollout status statefulset/db --timeout=180s
+          for d in redis backend worker frontend; do
+            kubectl -n cradle rollout status "deployment/$d" --timeout=300s
+          done
+
+      - name: Smoke test
+        run: |
+          kubectl -n cradle port-forward svc/frontend 8080:80 >/dev/null 2>&1 &
+          # 入口是前端 nginx：浏览器 → nginx → backend Service → 后端 → db Service → 数据库
+          curl --fail --silent --show-error --retry 15 --retry-delay 2 --retry-all-errors http://localhost:8080/api/v1/health
+          curl --fail --silent --output /dev/null http://localhost:8080/
+          # initContainer 已经把数据库升级到最新（含 pgvector 扩展和向量表）
+          kubectl -n cradle exec statefulset/db -- psql -U lca -d lca -tAc "SELECT to_regclass('kb_embedding')" | grep -q kb_embedding
+          # worker 连上了 Redis、在等 cradle 队列的任务
+          kubectl -n cradle exec deployment/worker -- rq info --url redis://redis:6379/0 --only-workers | grep -q cradle
+          # 后端 Pod 被删掉后，Deployment 自动建一个新的，服务恢复
+          # （新 Pod 起来之前 nginx 回 502，curl 一直重试到恢复，最多约 90 秒）
+          kubectl -n cradle delete pod -l app=backend --wait=false
+          sleep 5
+          curl --fail --silent --show-error --retry 30 --retry-delay 3 --retry-all-errors http://localhost:8080/api/v1/health
+
+      - name: Show state on failure
+        if: failure()
+        run: |
+          kubectl -n cradle get all,pvc
+          kubectl -n cradle describe pods
+          kubectl -n cradle logs --all-containers --prefix -l app.kubernetes.io/part-of=cradle --tail=100 || true
+
+  # 12/26 Java MCP 客户端（java/cradle-mcp-client，只用 JDK）：连上真的 CRADLE MCP server（HTTP + token）跑测试
+  java:
+    name: Java MCP client (against the real MCP server)
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - uses: astral-sh/setup-uv@v9.0.0
+
+      - name: Install dependencies
+        run: uv sync --locked
+
+      # 只有虚构数据的小数据库（一份研究、已有结果）；MCP server 用 HTTP 方式、要 token
+      - name: Start the MCP server
+        env:
+          MCP_TOKEN: ci-only-token
+          KB_RETRIEVAL: bm25
+        run: |
+          uv run scripts/make_mcp_sample_db.py "$RUNNER_TEMP/mcp_sample.db"
+          DATABASE_URL="sqlite:///$RUNNER_TEMP/mcp_sample.db" nohup uv run --directory backend python -m app.mcp_server --http --port 8765 > "$RUNNER_TEMP/mcp.log" 2>&1 &
+          for _ in $(seq 30); do
+            if (exec 3<>/dev/tcp/127.0.0.1/8765) 2>/dev/null; then exit 0; fi
+            sleep 1
+          done
+          cat "$RUNNER_TEMP/mcp.log"; exit 1
+
+      # -Werror：编译警告也算失败；测试不用测试框架，javac / java 就能跑（见 Tests.java）
+      - name: Build and test
+        working-directory: java/cradle-mcp-client
+        env:
+          CRADLE_MCP_URL: http://127.0.0.1:8765/mcp
+          MCP_TOKEN: ci-only-token
+        run: |
+          javac -Xlint:all -Werror --release 21 -d out $(find src -name '*.java')
+          java -cp out sg.cradle.mcp.Tests
+
+      - name: Show the MCP server log on failure
+        if: failure()
+        run: cat "$RUNNER_TEMP/mcp.log"
+

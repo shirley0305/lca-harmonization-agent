@@ -1,0 +1,62 @@
+# 数据库：postgres:17-alpine + pgvector（deploy/postgres/Dockerfile）。StatefulSet：Pod 名字固定（db-0），数据盘跟着它走
+apiVersion: v1
+kind: Service
+metadata:
+  name: db               # 后端的 DATABASE_URL 用这个名字（和 compose 一样）
+spec:
+  selector:
+    app: db
+  ports:
+    - port: 5432
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: db
+spec:
+  serviceName: db
+  replicas: 1
+  selector:
+    matchLabels:
+      app: db
+  template:
+    metadata:
+      labels:
+        app: db
+    spec:
+      containers:
+        - name: postgres
+          image: cradle-postgres
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: POSTGRES_USER
+              value: lca
+            - name: POSTGRES_DB
+              value: lca
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: cradle-secrets
+                  key: POSTGRES_PASSWORD
+            - name: PGDATA   # 数据盘的根目录里可能有 lost+found，postgres 要一个空目录 → 放进子目录
+              value: /var/lib/postgresql/data/pgdata
+          ports:
+            - containerPort: 5432
+          readinessProbe:
+            exec:
+              command: ["pg_isready", "-U", "lca", "-d", "lca"]
+            periodSeconds: 5
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {memory: 512Mi}
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql/data
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: 2Gi

@@ -1,6 +1,7 @@
 # 密钥：绝不上传（.env.prod = 本机试跑生产配置时用的那份）
 .env
 .env.prod
+deploy/k8s/secrets.env   # 12/26 Kubernetes 的密码（照 secrets.env.example 写）
 
 # Python 虚拟环境和缓存
 .venv/
@@ -36,3 +37,5 @@ data/session_secret
 
 # macOS
 .DS_Store
+# 12/26 Java 客户端编译出来的 .class
+java/cradle-mcp-client/out/

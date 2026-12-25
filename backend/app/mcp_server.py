@@ -17,10 +17,13 @@ MCP 有三种“原语”（12/18 补齐后三种都用上了），区别在于�
 
 运行（Claude Desktop 等客户端会自动启动它，平时不用手动运行）：
   uv run --directory backend python -m app.mcp_server
+12/26 HTTP 方式（Dify、Java 等用网址连的客户端；见文件末尾 main）：
+  uv run --directory backend python -m app.mcp_server --http                 # 只听本机 http://127.0.0.1:8765/mcp
+  MCP_TOKEN=... uv run --directory backend python -m app.mcp_server --http --host 0.0.0.0 --allow-host host.docker.internal
 """
 
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import Any
 
 from mcp.server.mcpserver import MCPServer
@@ -172,6 +175,23 @@ def create_server(session_factory: Callable[[], Session] = SessionLocal) -> MCPS
     @server.tool(annotations=READ_ONLY, description=describe("ghg_scopes"))
     def ghg_scopes(study_id: int, category: str | None = None) -> dict:
         return run(study_id, "ghg_scopes", category=category)
+
+    @server.tool(annotations=READ_ONLY, description=describe("what_if"))
+    def what_if(
+        study_id: int,
+        category: str | None = None,
+        target_category: str | None = None,
+        activity_id: int | None = None,
+        reduce_percent: float | None = None,
+    ) -> dict:
+        return run(
+            study_id,
+            "what_if",
+            category=category,
+            target_category=target_category,
+            activity_id=activity_id,
+            reduce_percent=reduce_percent,
+        )
 
     @server.tool(annotations=READ_ONLY, description=describe("completeness"))
     def completeness(study_id: int, category: str | None = None) -> dict:
@@ -328,5 +348,86 @@ def create_server(session_factory: Callable[[], Session] = SessionLocal) -> MCPS
     return server
 
 
+# ---- 12/26 HTTP 方式（Streamable HTTP）：给不能“启动一个本机进程”的客户端用，如 Docker 里的 Dify、Java 服务 ----
+# stdio = 客户端自己启动这个进程，用标准输入 / 输出说话（Claude Desktop）；HTTP = 这个进程一直开着，客户端用网址连。
+# 安全：默认只听本机（127.0.0.1）。要让 Docker 里的程序连（--host 0.0.0.0），必须设 MCP_TOKEN：
+# 每个请求都要带 “Authorization: Bearer <token>”，否则 401。Host 头只认本机和 --allow-host 列出的名字（防 DNS 重绑定）。
+LOOPBACK = {"127.0.0.1", "localhost", "::1"}
+
+
+class BearerToken:
+    """ASGI 中间件：没带对 token 的请求直接 401（比较用 compare_digest，防计时攻击）。"""
+
+    def __init__(self, app, token: str):
+        self.app, self.token = app, token.encode()
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http":
+            import hmac
+
+            given = dict(scope.get("headers") or []).get(b"authorization", b"")
+            if not hmac.compare_digest(given, b"Bearer " + self.token):
+                await send({"type": "http.response.start", "status": 401,
+                            "headers": [(b"content-type", b"text/plain"), (b"www-authenticate", b"Bearer")]})  # fmt: skip
+                await send(
+                    {
+                        "type": "http.response.body",
+                        "body": b"Missing or wrong MCP token.",
+                    }
+                )
+                return
+        await self.app(scope, receive, send)
+
+
+def http_app(
+    server: MCPServer, host: str, token: str | None, allow_hosts: Sequence[str] = ()
+):
+    """HTTP 方式的 ASGI 应用（测试直接用它，不用真的开端口）。"""
+    from mcp.server.transport_security import TransportSecuritySettings
+
+    if host not in LOOPBACK and not token:
+        raise SystemExit("Listening beyond this computer needs a token: set MCP_TOKEN.")
+    hosts = ["127.0.0.1:*", "localhost:*", "[::1]:*", *(f"{h}:*" for h in allow_hosts)]
+    app = server.streamable_http_app(
+        host=host,
+        transport_security=TransportSecuritySettings(
+            enable_dns_rebinding_protection=True,
+            allowed_hosts=hosts,
+            allowed_origins=[],
+        ),
+    )
+    return BearerToken(app, token) if token else app
+
+
+def main(argv: Sequence[str] | None = None) -> None:
+    import argparse
+    import os
+
+    ap = argparse.ArgumentParser(description="CRADLE MCP server (stdio by default).")
+    ap.add_argument(
+        "--http",
+        action="store_true",
+        help="serve Streamable HTTP at /mcp instead of stdio",
+    )
+    ap.add_argument("--host", default="127.0.0.1")
+    ap.add_argument("--port", type=int, default=8765)
+    ap.add_argument(
+        "--allow-host",
+        action="append",
+        default=[],
+        help="extra Host header name, e.g. host.docker.internal",
+    )
+    args = ap.parse_args(argv)
+    server = create_server()
+    if not args.http:
+        server.run()  # stdio：客户端启动这个进程，通过标准输入 / 输出说话
+        return
+    import uvicorn
+
+    app = http_app(server, args.host, os.getenv("MCP_TOKEN") or None, args.allow_host)
+    print(f"CRADLE MCP server: http://{args.host}:{args.port}/mcp", flush=True)
+    uvicorn.run(app, host=args.host, port=args.port, log_level="warning")
+
+
 if __name__ == "__main__":
-    create_server().run()  # stdio：客户端启动这个进程，通过标准输入 / 输出说话
+    main()
