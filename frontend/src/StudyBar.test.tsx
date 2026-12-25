@@ -23,7 +23,7 @@ describe('StudyBar', () => {
 
   // 12/21：刷新后回到上次的研究（记在浏览器里）；记住的那个不在了就选第一个
   it('reopens the study chosen last time', async () => {
-    const PRO = { id: 8, project_id: 1, name: 'Pro test', goal_scope_complete: true }
+    const PRO = { id: 8, project_id: 1, name: 'Contract 2', goal_scope_complete: true }
     localStorage.setItem('cradle.last-study', JSON.stringify({ projectId: 1, datapointId: 8 }))
     fakeBackend({
       'GET /api/v1/projects': [PROJECT],

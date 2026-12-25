@@ -61,8 +61,10 @@ backend/app/interpretation.py   结果解读：热点（阶段 × 类别）、�
 backend/app/api/interpretation.py 解读接口
 backend/app/export.py           导出标准数据集：Excel + 同内容 JSON（见下文“导出”）
 backend/app/api/export.py       导出接口
+backend/app/scenarios.py        减排情景：措施按顺序叠加（见下文“减排情景”）
+backend/app/api/scenarios.py    情景接口
 backend/app/db.py               数据库连接（默认 SQLite 文件 data/app.db，不进 Git）
-backend/app/models.py           数据库表（目前 21 张：ER 图的 18 张 + #7 加的 process、process_link + 12/7 的 llm_call）
+backend/app/models.py           数据库表（目前 26 张：ER 图的 18 张 + #7 加的 process、process_link + 12/7 的 llm_call + 12/25 的 scenario、ask_feedback、ask_conversation、ask_turn、kb_embedding）
 backend/app/api/projects.py     项目和 datapoint 接口（新建、列出）
 backend/app/api/goal_scope.py   ① Goal & Scope 接口（见下文“Goal & Scope”）
 backend/app/api/errors.py       统一错误格式 {code, message}
@@ -434,6 +436,7 @@ LCA 第 ④ 步，结果页 Analysis 卡片的 **Breakdown**（热点 + 贡献�
   问答在另一个线程里跑、用自己的数据库会话，事件经队列交给响应；页面用 fetch 读响应流（EventSource 只能 GET）
 - **多轮追问**：请求带 `history`（前几轮的问题和回答，页面记着；服务器不存对话），最多带最近 10 轮、合计不超过 6,000 字（从最近的往前带，更早的丢掉，屏幕上仍显示；12/14 用户试用后从 3 轮放宽：真实使用会一直在一个对话里问），只带文字不带工具结果；prompt 写明对话可能换话题、只在新问题指回前面时参考
   （省 token，数字让它重新查）；面板上 “Start over” 清掉对话；审计日志标 `follow_up`
+  （12/25 起对话存在服务器，见下面“问答对话存服务器 + 长对话摘要”；`history` 只在没有对话时用）
 - DeepSeek 思考模式下工具调用要把 `reasoning_content` 带回同一个问题的后续请求：`ChatReply.reasoning` 存着、原样带回
 - 评估：`scripts/evaluate_ask.py` 改用 `CachingChat`（缓存文件换成 `outputs/ask_chat_cache.json`）；第一次运行要重新问 12 题
 - 原来的同步接口 `/ask` 保留（同样支持 `history`）
@@ -443,7 +446,7 @@ LCA 第 ④ 步，结果页 Analysis 卡片的 **Breakdown**（热点 + 贡献�
 问答原来只会查“这份研究的数据”。研究员还常问方法问题（“95% 范围怎么算？”“为什么 SEFR 因子没有用水指标？”），以前模型只能凭自己的印象答，可能和系统实际做法不一样。现在先检索方法说明再回答，并注明出处（类比开卷考试写出处页码）。
 
 - **知识库**：`docs/methodology/` 9 份英文说明（ISO 四步、单位、因子匹配、因子来源和指标、计算、解读和敏感性、数据质量和不确定性、GHG scope、局限），按 “## 小节” 切成 40 块（一节讲一件事，不按字数切）。改系统做法时要同步改这里
-- **检索**（`backend/app/agent/knowledge.py`）：BM25（同因子检索）+ 向量（fastembed 的 bge-small-en-v1.5，本地 ONNX，不调 API）+ 混合（RRF，k = 60）。向量是可选依赖：`uv sync --extra rag`；没装或模型下载失败自动只用 BM25。`KB_RETRIEVAL` = bm25 / dense / hybrid（默认 hybrid）。Docker 镜像不装向量模型（只 BM25）
+- **检索**（`backend/app/agent/knowledge.py`）：BM25（同因子检索）+ 向量（fastembed 的 bge-small-en-v1.5，本地 ONNX，不调 API）+ 混合（RRF，k = 60）。向量是可选依赖：`uv sync --extra rag`；没装或模型下载失败自动只用 BM25。`KB_RETRIEVAL` = bm25 / dense / hybrid（默认 hybrid）。Docker 开发镜像不装向量模型（只 BM25）；12/25 起生产镜像装（见下面“方法知识库向量存进数据库”）
 - **工具**：问答加 `methodology`（每次取前 3 节）；prompt 要求方法问题只按查到的小节回答、在 answer 的 `sources` 里列出用到的小节；代码只留真的查到过的小节（防编造出处），模型没写时列出查到的全部。页面在回答下面 “From the method notes” 列出，悬停看文件。MCP server 也开放（不要 study_id）
 - **评估**：`uv run --extra rag scripts/evaluate_knowledge.py`（20 道题，报 BM25 / 向量 / 混合的 Hit@1、Hit@3、MRR；不调 LLM、不花钱）；`evaluate_ask.py` 加 2 道方法题（要用 methodology、出处里要有对的小节）
 - **结果（12/14，Mac）**：BM25 Hit@1 75% / Hit@3 90% / MRR 0.85；向量 80% / 95% / 0.88；混合 75% / 95% / 0.85。20 道题里 5% = 1 道，三种分不出高低（同 12/2 因子检索实验的结论）。默认保持混合：问答取前 3 节，Hit@3 混合 = 向量；混合还能接住缩写和专有名词（SEFR、GWP100、Scope 2）。Docker / 线上只用 BM25（Hit@3 90%，只差 1 道题，不值得在镜像里多装 70 MB 模型）
@@ -549,7 +552,7 @@ docker run -d --name jaeger -p 16686:16686 -p 4318:4318 jaegertracing/jaeger:lat
 
 ### MCP server（12/2）
 
-`backend/app/mcp_server.py` 把研究问答的 13 个工具（加 `list_studies`；12/14 加的 `methodology` 不要 study_id）按 [MCP](https://modelcontextprotocol.io) 标准开放，Claude Desktop 等支持 MCP 的 AI 客户端可以直接查 CRADLE 里的研究。和问答 Agent 是同一套确定性代码：数字全部来自系统的计算；全部只读（标了 `readOnlyHint`）；活动名是脱敏后的名字。因子名可能来自 ecoinvent（只能本地用）→ 只在本机、对本机数据库运行（stdio），不部署到云上。
+`backend/app/mcp_server.py` 把研究问答的 14 个工具（12/25 加了 `what_if`）（加 `list_studies`；12/14 加的 `methodology` 不要 study_id）按 [MCP](https://modelcontextprotocol.io) 标准开放，Claude Desktop 等支持 MCP 的 AI 客户端可以直接查 CRADLE 里的研究。和问答 Agent 是同一套确定性代码：数字全部来自系统的计算；全部只读（标了 `readOnlyHint`）；活动名是脱敏后的名字。因子名可能来自 ecoinvent（只能本地用）→ 只在本机、对本机数据库运行（stdio），不部署到云上。
 
 接到 Claude Desktop：Settings → Developer → Edit Config，在 `claude_desktop_config.json` 里加（`uv` 写完整路径，用 `which uv` 查；目录换成自己的）：
 
@@ -650,7 +653,7 @@ uv run alembic revision --autogenerate -m "说明这次改了什么"   # 改了 
 uv run alembic downgrade -1                                  # 撤销最近一次迁移
 ```
 
-目前 21 张表（12/7 加了 `llm_call`，见“LLM 调用追踪”）。
+目前 26 张表（12/7 加了 `llm_call`，见“LLM 调用追踪”；12/25 加了 `scenario`、`ask_feedback`、`ask_conversation`、`ask_turn`、`kb_embedding`，见“减排情景”“问答回答的 👍 / 👎”“问答对话存服务器”“方法知识库向量存进数据库”）。
 
 ## 前端（React，开发中）
 
@@ -1040,7 +1043,7 @@ uv run scripts/import_factors.py --sources public     # 公开版：只有 SEFR 
 - 同日补（用户试用反馈：新用户不知道表头上的小图标能重跑）：Inventory 和 Match & review 的副标题里画出同一个图标，一句话写明“点它重新分类 / 重新匹配”（用户：字要少）。图标在已经跑过之后，悬停提示从 Classify activities / Match emission factors 改成 Classify again / Match again（无障碍名字不变，测试和 e2e 不用改）。`tierAccuracy` 从 `ReviewPage.tsx` 挪到 `format.ts`（组件文件只导出组件，开发时热更新才正常；oxlint 0 警告）
 - 同日再改（用户：第一次不写 again；分流卡更好看）：副标题只在跑过之后写 “again”（Inventory 没跑过写 “to classify them”）；分流卡每档改成：标题行右边小字 “≈ 95% right”（悬停看意思）、大数字（0 时变浅）、一句短说明（“0.9 and above · a glance is enough” 等）、按钮固定在底部同一高度；表格上方筛选按钮改短名字 All / Quick / Compare / Careful / Reviewed、一样宽（最少 96 px）、数字浅色；第三档改名 Careful review（三档首词 = 筛选名）；状态列两行：第一行档位 / Accepted，第二行小字写其他要注意的（No suitable factor、Unit differs 等），不再用 “ · ” 连成一行折断
 - 12/21 界面逐页检查（用户本机 Edge，只读）后的改动（都在前端）：
-  - **bug**：Goal & Scope 里导入时读出的分摊（A&G C1 Organization Level 0.072%）显示成“没设”的提醒，保存会丢掉分摊。原因：分摊输入框只在 showing 时渲染，`Form.useWatch` 不加 `preserve: true` 读不到没注册字段的初始值 → `StageAllocationFields.tsx` 加 preserve；新测试（不修会失败）
+  - **bug**：Goal & Scope 里导入时读出的分摊（一份真实研究的 Organization Level）显示成“没设”的提醒，保存会丢掉分摊。原因：分摊输入框只在 showing 时渲染，`Form.useWatch` 不加 `preserve: true` 读不到没注册字段的初始值 → `StageAllocationFields.tsx` 加 preserve；新测试（不修会失败）
   - 刷新记住当前研究和页面：`remember.ts`（localStorage：`cradle.last-study`、`cradle.last-page`；读不了就用默认）；`setupTests.ts` 每个测试后清 localStorage
   - Goal & Scope：字段列 `wrapperCol.flex '1 1 0'` + minWidth 0（多选框、阶段列表不再掉到字段名下面）；Save 和输入框左对齐；阶段的 Up / Down / Remove 改成小图标按钮（悬停写意思，`Icon` 加 chevronUp）
   - All studies：Inventory 列两行（活动数 / 文件数）；Factors reviewed 第二行写待审 / 没匹配，每行不断开
@@ -1164,3 +1167,168 @@ DATABASE_URL=sqlite:///$PWD/data/demo.db OTEL_EXPORTER_OTLP_ENDPOINT=http://loca
 - **真实多进程实测**（VM：fakeredis TCP 服务器 + 假的 OpenAI 兼容模型服务 + 真的 `rq worker` 进程 + 演示库副本）：接口只排队 → worker 跑完 73/73、3 次模型调用；排队中再启动 → 409；同样再跑一次 → **0 次模型调用、0 token**；调度器起来了。（fakeredis 要装 lupa 才支持 rq 调度器用的 Lua；真 Redis 自带）
 - 本机试：`docker run -d --name redis -p 6379:6379 redis:8-alpine`，`.env` 加 `REDIS_URL=redis://localhost:6379/0`，另开终端 `uv run rq worker --with-scheduler --path backend cradle`
 - CI：冒烟测试多一步 `rq info` 确认 worker 连上队列；Trivy 只扫自己构建的镜像（postgres、redis 是官方镜像）
+
+
+### 12/25 减排情景（11 号计划第 ⑦ 项）
+
+**为什么：** 结果页回答了“排放主要来自哪里”（Breakdown），下一个问题是“改哪里最有用”。情景让研究员把几条措施排在一起，看每条省多少、合起来省多少，研究里的数据不动（像在草稿纸上算，不改账本）。
+
+**一条措施** = 改哪里（一个类别：Tier 1 如 `Electricity`，或完整类别如 `Electricity (Office)`；或指定的几条活动）+ 怎么改（`reduce`：少用 X%；`switch`：X% 换成因子库里的另一个因子）。
+
+**怎么算**（`backend/app/scenarios.py`，确定性代码，和 `lcia.py` 同一套数量、单位换算、因子值、分摊份额）：
+- 只动已经算进结果的 flow；每条 flow 记两样：用量比例，和因子组成 [(权重, 用原数量时的影响)]
+- `reduce` 把用量比例乘 1 − X%；`switch` 把原有权重都乘 1 − X%，再加一份 (X%, 新因子的影响)
+- 所以措施按顺序叠加，每条作用于前面剩下的：先少用 20% 再换 50%，换掉的那部分也是少用后的量
+- 新因子单位对不上（又不能按定义换算）或在该指标下没有值时，这条 flow 在这条措施里不变，记下原因和条数（页面写“N skipped: unit differs”）
+- 每条措施的节省 = 这条前后的总量差；合计 = 最后总量 − 现在总量
+
+**存储：** `scenario` 表（迁移 `b3d5f7a9c1e4`，现在 22 张表），措施存成 JSON、结果每次现算——研究员改了数据，情景跟着变；情景引用的活动重新导入后不在了，就只算还在的措施。删除研究时一起删。新建、修改、删除写审计日志；审核人只能看和预览。
+
+**接口：** `GET /datapoints/{id}/scenarios`（指标、可选类别和条数、全部情景和结果）、`POST /datapoints/{id}/scenarios/preview`（不保存，Add measure 抽屉的预览）、`POST /datapoints/{id}/scenarios`、`PUT /scenarios/{id}`、`DELETE /scenarios/{id}`。
+
+**页面：** 结果页 Analysis 第三个标签 Scenarios（`frontend/src/ScenariosPanel.tsx`）：左边情景列表，右边 现在 → 做完措施后、每条措施一根条（增加用琥珀色）、措施表（⋯ 里上移 / 删除）；Add measure 抽屉保存前先预览。卡片窄时列表放到上面横排。
+
+**问答：** 问答和 MCP 加 `what_if` 工具：少用一个类别或一条活动 X% 后总量变多少，并列出存的情景和每条措施的节省；问答评估加一题（29 → 30 题，“少用 20% 电，总量降多少”）。
+
+测试：`backend/tests/test_scenarios.py` 11 个（手算核对：叠加顺序、换因子跳过、按定义换算、没算进结果的不变、审核人、删除研究），`frontend/src/ScenariosPanel.test.tsx` 3 个。
+
+
+### 12/25 问答回答的 👍 / 👎 → 问答测试集（11 号计划 JD 补项）
+
+**为什么：** 问答评估的 30 题是开发时自己想的；研究员真用时问了什么、哪里答错了原来记不下来。把真实的坏例子（和好例子）收进来，确认后变成回归测试题（业内叫 badcase 回流）。
+
+**流程：**
+1. 问答面板每个回答右下角 👍 / 👎（`AskPanel.tsx` 的 `Thumbs`）：👍 直接存；👎 先问哪里错了（数字错、活动错、没回答问题、其他），可写一句正确答案应该说什么，点 Send 才存。一条回答只评一次。存的是**当时的**问题、回答原文、用过的工具、依据的活动（以后回答会变）
+2. AI evaluation 页最后一张 Live 卡片（`FeedbackCard.tsx`）：待审核 / 已在测试集 / 已忽略；Add to test set 弹框填应该用的工具（任一个；👍 的回答默认填它当时用的工具）和回答里必须有的数（可选），问题可以顺手改写；Dismiss；已加的可以 Remove from test set
+3. `scripts/evaluate_ask.py` 跑每份研究时，把这份研究里 status = added 的题加在 30 题后面（`feedback_cases`）：查工具、查数字（1% 以内）、每个数都要能在工具结果里找到——和内置题同一套评分。题目变了，`--check` 会说先 `--update-baseline`
+
+**存储：** `ask_feedback` 表（迁移 `c5e7a9b1d3f6`，现在 23 张表）；**只在本机数据库**，不进公开仓库（真实研究的问题可能带真实数据）。删除研究时一起删；审核动作写审计日志。所有登录用户都能评（审核人也可以），进测试集 / 忽略只有研究员和管理员。数据库还没升级（没有这张表）时评估脚本只跑内置题。
+
+**接口：** `POST /datapoints/{id}/ask/feedback`、`GET /ask-feedback?status=new|added|dismissed`（列表、各状态条数、可选工具名）、`POST /ask-feedback/{id}/add | dismiss | reopen`。
+
+测试：`backend/tests/test_ask_feedback.py` 5 个、`frontend/src/FeedbackCard.test.tsx` 4 个、`AskPanel.test.tsx` +1。
+
+### 12/25 问答对话存服务器 + 长对话摘要（context engineering）
+
+**为什么：** 以前对话只在浏览器内存里，刷新就没了；一直追问时 prompt 越来越长，很早的内容还会把模型带偏。
+
+**做法：**
+- 每问一次存一行 `ask_turn`（问题、回答、回答的完整结构；提议的动作不存，确认凭证会过期），归在一个 `ask_conversation` 下（迁移 `d7f9b1c3e5a7`）。对话属于提问的人（`user_id`；没登录的测试环境按 `created_by`），别人看不到、删不了。
+- 提问带 `conversation_id` 就接着这个对话问，历史从服务器取；不带就开新对话（第一问作标题）。旧的 `history` 字段仍然可用。
+- **摘要**（`app/agent/conversation.py`）：最近 `KEEP` = 4 轮原样带；更早的轮次比摘要多时，用 `complete_json` 把新的几轮并进摘要（≤ 120 词），作为一条 system 消息放在系统 prompt 后面。摘要**不带数字**——prompt 里要求，`strip_numbers` 再去一遍（双保险），数字都让模型重新用工具查。摘要失败（LLM 出错）就把还没进摘要的轮次原样带上，提问不失败。LLM 追踪里这一步叫 `ask_summary`。
+- 问答的系统 prompt 没变，评估缓存仍然有效。
+
+**接口：** `GET /datapoints/{id}/ask/conversations`（我的对话，最近的在前，最多 30 个）、`GET /ask/conversations/{id}`（全部问答）、`DELETE /ask/conversations/{id}`；问答回答多了 `conversation_id`、`summarized_turns`。删除研究时一起删。
+
+**页面（`AskPanel.tsx`，照用户确认的效果图）：** 打开面板接着上次的对话；“Try asking” 右边 History · New chat（New chat 取代 Start over）；History 在同一个面板里列出对话（标题、几个问题、时间、current），点开或删除；摘要过的对话顶上一行灰字。
+
+测试：`backend/tests/test_ask_conversations.py` 7 个、`AskPanel.test.tsx` +2（其余改成只看提问的请求）。
+
+### 12/25 方法知识库向量存进数据库（pgvector）
+
+**为什么：** 原来 40 节方法说明的向量只在进程内存里，后端、worker 每次启动后第一次被问方法问题都要重算一遍；线上镜像干脆不装向量模型，只用 BM25。
+
+**做法（`backend/app/agent/vector_store.py`）：**
+- `kb_embedding` 表（迁移 `e9b1d3f5a7c9`，26 张表）：按（模型名，这一节文字的 sha256）存。文档没改直接读；改了哪节只重算哪节；文档里没有了的旧向量删掉
+- **PostgreSQL**：列是 pgvector 的 `vector(384)`，建 HNSW 索引（`vector_cosine_ops`）；排序在 SQL 里做：`ORDER BY embedding <=> CAST(:q AS vector)`。40 条时数据库会直接全扫（索引是为知识库变大准备的）
+- **SQLite**：同一张表存 JSON，读进内存在 Python 里算余弦（和原来一样快）
+- 用不了数据库（没这张表、没装 pgvector、维度不是 384、写入冲突）→ 退回原来的 `MemoryStore`，写一条警告，问答照常
+- 迁移在 PostgreSQL 上先 `CREATE EXTENSION IF NOT EXISTS vector`（SAVEPOINT 里）；没装扩展就不建表、只警告，不让整次迁移失败。装好后 `alembic downgrade -1 && alembic upgrade head` 补建
+- `EmbeddingType`（`models.py`）：PostgreSQL 用 `pgvector.sqlalchemy.Vector(384)`，其他数据库用 JSON；新依赖 `pgvector`（Python 包，不需要 numpy）
+
+**部署：**
+- 数据库镜像 `deploy/postgres/Dockerfile`：官方 `postgres:17-alpine` + 源码编译 pgvector 0.8.1（`with_llvm=no`、`OPTFLAGS=""`）。**不用 pgvector/pgvector 镜像**：那是 Debian 底，现有数据卷是 Alpine（musl）建的，文字排序规则不同，换底层后已有的文字索引可能对不上
+- 生产后端镜像装 `--extra rag`（`UV_EXTRAS` 构建参数）；向量模型第一次用时下载（约 70 MB），存在 `models` 卷（`FASTEMBED_CACHE_PATH`）。开发配置和 CI 不装
+- ⚠️ t3.small 内存：onnxruntime + 模型约 200 MB 进后端进程，部署后看 `docker stats`
+
+**测试：** `tests/test_vector_store.py`：SQLite（存一次、第二次一节不重算、排序和内存一致、改一节只重算一节、没有表退回内存、KnowledgeBase 用上存储）；PostgreSQL + pgvector（设 `TEST_POSTGRES_URL` 才跑；CI 后端 job 多了一个 `pgvector/pgvector:pg17` 服务）：前 3 名和精确计算一致、读回来是 384 维 float。CI 的 Docker 冒烟测试还查扩展和表在不在。`conftest.py` 默认 `KB_RETRIEVAL=bm25`：装了向量模型的电脑上跑测试也不加载模型、不往默认数据库写向量
+
+### 12/25 rerank 对照实验（结论：不接进系统）
+
+**问题：** badcase 里 26% 没检索到、74% 检索到了但排错。rerank = 先多取（BM25 快、粗），再用 cross-encoder 把“活动 + 候选”一起读、逐对打分重排（慢、细）。能不能让专家选的因子更多进入给 LLM 的 40 条？
+
+**做法：** `uv run --extra rag scripts/evaluate_rerank.py`（fastembed 的 TextCrossEncoder，默认 Xenova/ms-marco-MiniLM-L-12-v2；不调 LLM，查询扩展用缓存；判分同 evaluate_matching.py）。名额放大 2 / 3 倍取 80 / 120 条，再重排；比四种：只用活动名重排、活动名 + LLM 关键词重排、系统前 30 条不动只让重排补后 10 条、只给 LLM 20 条。
+
+**结果（12/25，Mac，362 条，重排共 562 秒）：**
+
+| 设置（给 LLM 40 条） | 召回 |
+|---|---|
+| 系统（BM25 + LLM 关键词） | **91.2%** |
+| 取 80 / 120 重排 | 78.2% / 72.4% |
+| 取 80 / 120，重排时也看 LLM 关键词 | 82.0% / 77.1% |
+| 系统前 30 + 取 80 / 120 重排补 10 | 89.0% / 88.7% |
+| 取 80 / 120 不重排（上限） | 92.8% / 95.6% |
+
+只给 LLM 20 条：系统原顺序 73.5%，重排 62–66%。reranker 单独排序：Top-1 22.4%、Top-3 32–35%（LLM 67.1% / 80.1%）。
+
+**为什么不行（推断）：** MS MARCO 是网页搜索“问题 → 答案段落”，模型学会的是“这段话回答没回答问题”；因子名是 ecoinvent / SEFR 的专业写法（“market for electricity, low voltage”），它判断不准；系统候选的顺序本身也有信息（原活动名的结果在前、LLM 关键词补的在后），重排把它打乱了。和 12/2 向量实验同一个结论：这个领域 BM25 + LLM 查询扩展最好。
+
+**没做的：** 更大的通用 reranker（`--model BAAI/bge-reranker-base`，约 1 GB，可选跑一次）；用专家答案微调 reranker（只有 362 条、同一批专家，要按合同分训练 / 测试才公平，和 LoRA 对照实验一起考虑）；给 LLM 50 条（12/2 已证明那只是多给名额）。
+
+测试：`backend/tests/test_evaluate_rerank.py` 4 个（名额放大 1 倍 = 系统检索、按分数排序且同分保持原序、给 reranker 的文字、排第几）。
+
+### 12/25 Agent Skills（`skills/`）
+
+**为什么：** MCP 解决“Agent 能调用哪些工具”，但不教它“一件事该按什么顺序查、写成什么样、注意什么”。Agent Skills（Anthropic 的开放格式）= 一个文件夹：`SKILL.md`（YAML 头里 `name`、`description` + 正文步骤）+ 可选的参考文件和脚本。Agent 平时只读每个 skill 的名字和一句说明，觉得相关时才读全文、再按需读附带文件（渐进式加载，省上下文）。类比：MCP 是工具箱，skill 是贴在工具箱上的“标准作业流程”卡片。
+
+**三个 skill：**
+- `cradle-reduction-plan`：hotspots / top_activities → 挑 3–6 个措施 → 逐个 `what_if` → 按节省排序的表；规则：单个措施的节省不能相加（会重叠），组合情景去 Results → Scenarios
+- `cradle-factor-decisions`：review_status + sensitivity（整体 + 前几条逐个）+ uncertainty + activity_details → 先复核哪几个因子选择；不替研究员选“正确”的因子
+- `cradle-results-brief`：收集结果、存成 JSON → 按 `references/brief-template.md` 写 ≤350 词的简报 → 跑 `scripts/check_numbers.py`，有对不上的数字就改到通过（同系统里问答的数字核对思路；脚本只用标准库，装到哪都能跑）
+
+**和 MCP prompts 的区别：** prompts 是用户自己点的按钮；skill 由 Agent 按 description 自己选用，可以更长、带文件和脚本。
+
+**测试** `backend/tests/test_skills.py`（10 个）：YAML 头只有 name / description、name 和文件夹同名、description 写了 “Use when”、正文 < 800 词、链接的附带文件存在；**SKILL.md 里用反引号写的工具名 / 参数名必须是 MCP server 真开放的**（用 MCP 客户端在进程内 `list_tools` 取，工具改名后测试会失败，而不是 skill 悄悄失效）；数字核对（四舍五入、占比写成百分比、不查 0–10 的小整数 / 年份 / Scope 编号、退出码）。
+
+**用法** 见 `skills/README.md`：Claude Code 复制到 `~/.claude/skills/`；Claude 应用把一个 skill 文件夹打成 zip 上传。前提是接好 CRADLE 的 MCP server（见上面 “MCP server”）。
+
+### 12/26 Kubernetes 配置 + CI 里用 kind 跑通（`deploy/k8s/`）
+
+**为什么：** 线上仍是一台 EC2 跑 docker compose（够用、便宜）；很多后端 / 交付岗位要求会 K8s。这里把同样的 5 个服务写成 K8s 资源，并在 CI 里真的部署，证明配置能用，而不只是“写了 YAML”。
+
+**对应关系**（类比：compose 是一台机器上的排班表，K8s 是车队的调度中心）：
+- db → StatefulSet + volumeClaimTemplates（Pod 名字固定 db-0，数据盘跟着走；`PGDATA` 放子目录，避开盘根目录的 lost+found）
+- redis → Deployment（`Recreate`：同一块盘不能同时给新旧两个 Pod）+ PVC
+- backend → Deployment；**initContainer 跑 `alembic upgrade head`**，成功了主容器才启动 uvicorn（开多个副本也不会同时升级）；readiness / liveness 探 `/api/v1/health`
+- worker → Deployment，`rq worker`；frontend → Deployment 2 个副本
+- Service 名字和 compose 一样（db、redis、backend），nginx.conf 和 DATABASE_URL 不用改；`DATABASE_URL` 里的密码用 `$(POSTGRES_PASSWORD)` 引用前面定义的环境变量
+- `.env` → `secretGenerator`（从不进 Git 的 `secrets.env`）+ `configMapGenerator`；名字带内容指纹，改了值 Pod 会重建
+- 每个容器有 requests / limits；向量模型默认不装（`KB_RETRIEVAL=bm25`）
+
+**CI job “Kubernetes (kind) deploy + smoke test”**：构建 3 个镜像 → `helm/kind-action` 建集群 → `kind load docker-image` → `kubectl apply -k` → 等 rollout → port-forward 前端：健康检查（浏览器 → nginx → backend → db 一整条）、首页、`kb_embedding` 表在（initContainer 升级成功）、worker 在等 cradle 队列；**删掉后端 Pod，等 Deployment 补一个新的，服务恢复**。失败时打印 get all / describe / logs。
+
+**本地检查过的：** 云端用 kustomize 5.7 渲染（13 个资源，Secret 指纹替换到所有引用处）+ kubeconform（K8s 1.33 schema，strict）13/13 有效。真部署只有 CI 能做（VM 和云端都没有 Docker）。
+
+本机试：`deploy/k8s/README.md`（要 Docker Desktop + `brew install kind kubectl`）。
+
+### 12/26 MCP 的 HTTP 方式 + Java 客户端（`java/cradle-mcp-client/`）
+
+**为什么：** 原来 MCP server 只有 stdio（客户端自己启动这个进程，用标准输入 / 输出说话，Claude Desktop 这样用）。Docker 里的 Dify、Java 服务没法“启动一个本机进程”，要用网址连 → 加 Streamable HTTP。Java 客户端对应 Java Agent 服务端岗位，也证明“MCP 写一次，任何语言的客户端都能用”。
+
+**HTTP 方式**（`python -m app.mcp_server --http`，`main()` / `http_app()`）：
+- 默认只听 127.0.0.1:8765，路径 `/mcp`
+- 听本机以外（`--host 0.0.0.0`，比如给 Docker 里的 Dify 用）**必须设 `MCP_TOKEN`**，否则拒绝启动；每个请求要带 `Authorization: Bearer <token>`，不对就 401（`hmac.compare_digest` 比较，防计时攻击）
+- Host 头只认本机和 `--allow-host` 列的名字（如 `host.docker.internal`）：防 DNS 重绑定（恶意网页让浏览器访问 localhost 上的服务）
+- 测试 `tests/test_mcp_http.py` 4 个：真的开端口，MCP 官方客户端列工具、调 methodology；没 token / 错 token 401、对的 200；陌生 Host 拒绝、允许的 Host 通过；对外不设 token 拒绝启动
+
+**Java 客户端**（Java 21，只用 JDK：`java.net.http` + 自写的小 JSON 解析 `Json.java`）：
+- `McpClient`：JSON-RPC 2.0 over HTTP POST；回答可能是一个 JSON，也可能是 SSE 流（按 id 找对应的那条）；`initialize` 后记住 `Mcp-Session-Id`，之后每个请求带上它和 `MCP-Protocol-Version`；工具报错变成 `McpException`（带 CRADLE 的原话）；`close()` 发 DELETE 结束会话
+- `ReductionPlan`：hotspots 的前几个类别 → 逐个 `what_if`（少用 X%）→ 按节省排序打印。和 `cradle-reduction-plan` skill 做同一件事，但是纯代码、不用 LLM
+- 测试 `Tests.java` 不用测试框架（javac / java 就能跑）：5 个单元测试（JSON 读写和坏输入、SSE 里找回答、百分比文字转数字）+ 设了 `CRADLE_MCP_URL` 时 3 个集成测试（方案和 CRADLE 算的一致：电力少用 20% 节省 0.1009 / 0.6889；工具报错；错 token 被拒）
+- `scripts/make_mcp_sample_db.py`：只有虚构数据的小库（同 test_api_results 手算核对过的那份；拒绝写 app.db / demo.db）
+- CI 第 7 个 job “Java MCP client”：建小库 → 带 token 启动 HTTP server → `javac -Werror` → 跑全部测试
+- 12/26 云端实测：编译无警告，8/8 通过
+- **没做 Spring AI 版**：我的两个环境都连不上 Maven Central；要做时在 Mac 上用 Maven 建 Spring Boot 项目，把 `McpClient` 换成 Spring AI 的 MCP 客户端
+
+### 12/26 Dify 经 MCP（`docs/dify.md`，步骤已写，要用户在 Mac 上做）
+
+Dify = 在浏览器里拖拽搭 AI 应用的开源平台，能接 MCP server（Tools → MCP，HTTP + 自定义请求头）。步骤：CRADLE MCP server 用 HTTP 方式、`--host 0.0.0.0 --allow-host host.docker.internal`、设 `MCP_TOKEN` → Docker 起 Dify（约 4 GB 内存）→ 加 MCP server（`http://host.docker.internal:8765/mcp`，请求头 `Authorization: Bearer <token>`）→ 建一个 Agent 应用（说明文字在文档里，和 reduction-plan skill 同样的规则）。只在本机：工具结果里可能有 ecoinvent 因子名。
+
+### 12/26 LoRA 微调对照（`scripts/lora/`，脚本已写，训练要用户在 Mac 上跑）
+
+问题：本地 1.5B 小模型（Qwen2.5-1.5B-Instruct 4-bit，MLX）用专家答案做 LoRA 微调，活动分类能不能接近 DeepSeek？
+- `prepare_data.py`：**按合同切分**（每个行业约 1/4 合同测试、1 份验证，种子 12）：13 / 2 / 6 份合同 → 278 / 135 / 218 条不同的活动，测试里 46 条活动名训练里没出现过。一条一问的 chat 格式，活动名先脱敏；输出在 `data/private/lora/`（不进 Git）
+- `evaluate.py`：mlx-lm 逐条生成、取第一个 `{...}`，报 Tier 1 / 范围 / 两个都对、没见过的活动、无效回答、每条耗时；DeepSeek 不重新调用，用 `outputs/classification_eval.csv` 里同样 218 条的结果：**两个都对 95.0%（没见过的 93.5%）**
+- 测试 `backend/tests/test_lora_scripts.py` 5 个（切分按合同、固定种子、多数票、样例格式、解析、打分）
+- 命令见 `scripts/lora/README.md`
+

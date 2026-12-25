@@ -121,7 +121,7 @@ test('a study goes through all four steps in the browser', async ({ page }) => {
   await ask.getByLabel('Question').fill('And the second largest?')
   await ask.getByRole('button', { name: /Ask$/ }).click()
   await expect(ask.getByText(/The second largest contributor is .+ per functional unit/)).toBeVisible()
-  await ask.getByRole('button', { name: 'Start over' }).click()
+  await ask.getByRole('button', { name: 'New chat' }).click() // 12/25 取代 Start over（对话存在服务器，History 里还能打开）
   await expect(ask.getByText(/contributor is/)).toHaveCount(0)
   await page.keyboard.press('Escape')
 

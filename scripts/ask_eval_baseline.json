@@ -3,8 +3,8 @@
   "app.db#2": {
    "model": "deepseek-flash",
    "datapoint": 2,
-   "passed": 29,
-   "questions": 29,
+   "passed": 30,
+   "questions": 30,
    "per_question": {
     "total": {
      "tools": true,
@@ -37,6 +37,11 @@
      "grounded": true
     },
     "sensitivity": {
+     "tools": true,
+     "facts": true,
+     "grounded": true
+    },
+    "what_if": {
      "tools": true,
      "facts": true,
      "grounded": true
@@ -152,8 +157,8 @@
      "grounded": true
     }
    },
-   "tokens_median": 8233,
-   "tokens_p95": 11144,
+   "tokens_median": 8405,
+   "tokens_p95": 13567,
    "seconds_median": null,
    "seconds_p95": null,
    "rechecked": 0
@@ -161,8 +166,8 @@
   "demo.db#1": {
    "model": "deepseek-flash",
    "datapoint": 1,
-   "passed": 29,
-   "questions": 29,
+   "passed": 30,
+   "questions": 30,
    "per_question": {
     "total": {
      "tools": true,
@@ -195,6 +200,11 @@
      "grounded": true
     },
     "sensitivity": {
+     "tools": true,
+     "facts": true,
+     "grounded": true
+    },
+    "what_if": {
      "tools": true,
      "facts": true,
      "grounded": true
@@ -310,11 +320,11 @@
      "grounded": true
     }
    },
-   "tokens_median": 5228,
-   "tokens_p95": 9324,
+   "tokens_median": 5504,
+   "tokens_p95": 14032,
    "seconds_median": null,
    "seconds_p95": null,
-   "rechecked": 0
+   "rechecked": 4
   }
  }
 }

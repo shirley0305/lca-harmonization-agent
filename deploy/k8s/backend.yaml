@@ -1,0 +1,77 @@
+# 后端（FastAPI）。initContainer 先把数据库升级到最新结构，成功了才启动后端（compose 里是同一条命令前后两步）
+apiVersion: v1
+kind: Service
+metadata:
+  name: backend          # 前端 nginx 把 /api 转给 http://backend:8000（和 compose 一样，nginx.conf 不用改）
+spec:
+  selector:
+    app: backend
+  ports:
+    - port: 8000
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: backend
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: backend
+  template:
+    metadata:
+      labels:
+        app: backend
+    spec:
+      initContainers:
+        - name: migrate
+          image: cradle-backend
+          imagePullPolicy: IfNotPresent
+          command: ["alembic", "upgrade", "head"]
+          envFrom:
+            - configMapRef:
+                name: cradle-config
+            - secretRef:
+                name: cradle-secrets
+          env:
+            - name: POSTGRES_PASSWORD   # 先定义，下一行的 $(POSTGRES_PASSWORD) 才能展开
+              valueFrom:
+                secretKeyRef:
+                  name: cradle-secrets
+                  key: POSTGRES_PASSWORD
+            - name: DATABASE_URL
+              value: postgresql+psycopg://lca:$(POSTGRES_PASSWORD)@db:5432/lca
+      containers:
+        - name: backend
+          image: cradle-backend
+          imagePullPolicy: IfNotPresent
+          command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--app-dir", "backend"]
+          envFrom:
+            - configMapRef:
+                name: cradle-config
+            - secretRef:
+                name: cradle-secrets
+          env:
+            - name: POSTGRES_PASSWORD   # 先定义，下一行的 $(POSTGRES_PASSWORD) 才能展开
+              valueFrom:
+                secretKeyRef:
+                  name: cradle-secrets
+                  key: POSTGRES_PASSWORD
+            - name: DATABASE_URL
+              value: postgresql+psycopg://lca:$(POSTGRES_PASSWORD)@db:5432/lca
+          ports:
+            - containerPort: 8000
+          readinessProbe:   # 好了才接流量（滚动更新时旧 Pod 等新 Pod 准备好才下线）
+            httpGet:
+              path: /api/v1/health
+              port: 8000
+            periodSeconds: 5
+          livenessProbe:    # 卡死了就重启
+            httpGet:
+              path: /api/v1/health
+              port: 8000
+            initialDelaySeconds: 20
+            periodSeconds: 20
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {memory: 1Gi}

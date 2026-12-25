@@ -26,6 +26,7 @@ dependencies = [
     "langgraph-checkpoint-postgres>=3.3.0",
     "redis>=6",            # 12/23 Redis：限流计数、模型回答缓存、任务队列（设了 REDIS_URL 才用；backend/app/redis_conn.py）
     "rq>=2",               # 12/23 任务队列：Agent 运行交给单独的 worker 进程跑（重试、幂等；backend/app/jobs.py）
+    "pgvector>=0.5.1",     # 12/25 PostgreSQL 的向量类型（方法知识库向量存进数据库；backend/app/agent/vector_store.py）
 ]
 
 [project.optional-dependencies]

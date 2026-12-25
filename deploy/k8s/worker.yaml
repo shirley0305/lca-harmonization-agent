@@ -1,0 +1,36 @@
+# worker：从 Redis 队列取 Agent 运行来跑（backend/app/jobs.py）。和后端同一个镜像；要跑得更快就加 replicas
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: worker
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: worker
+  template:
+    metadata:
+      labels:
+        app: worker
+    spec:
+      containers:
+        - name: worker
+          image: cradle-backend
+          imagePullPolicy: IfNotPresent
+          command: ["rq", "worker", "--with-scheduler", "--path", "backend", "--url", "redis://redis:6379/0", "cradle"]
+          envFrom:
+            - configMapRef:
+                name: cradle-config
+            - secretRef:
+                name: cradle-secrets
+          env:
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: cradle-secrets
+                  key: POSTGRES_PASSWORD
+            - name: DATABASE_URL
+              value: postgresql+psycopg://lca:$(POSTGRES_PASSWORD)@db:5432/lca
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {memory: 1Gi}

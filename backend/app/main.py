@@ -15,6 +15,8 @@ from app.agent.runner import fail_interrupted_runs
 from app.api import (
     ai_evaluation,
     ask,
+    ask_conversations,
+    ask_feedback,
     auth,
     dashboard,
     data_checks,
@@ -33,6 +35,7 @@ from app.api import (
     report,
     results,
     runs,
+    scenarios,
     sensitivity,
     uncertainty,
     users,
@@ -91,6 +94,7 @@ for module in (
     results,
     interpretation,
     sensitivity,
+    scenarios,
     uncertainty,
     export,
     dashboard,
@@ -99,6 +103,8 @@ for module in (
     derivation,
     memory,
     ask,
+    ask_conversations,
+    ask_feedback,
     ai_evaluation,
     report,
 ):

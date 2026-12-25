@@ -14,7 +14,9 @@ name: cradle   # 项目名：容器、卷都以 cradle- 开头，不会和开发
 
 services:
   db:
-    image: postgres:17-alpine
+    # 12/25 官方 postgres:17-alpine + pgvector 扩展（deploy/postgres/Dockerfile）
+    build: deploy/postgres
+    image: cradle-postgres:17-pgvector
     restart: unless-stopped
     environment:
       POSTGRES_USER: lca
@@ -42,6 +44,8 @@ services:
     build:
       context: .
       dockerfile: backend/Dockerfile
+      args:
+        UV_EXTRAS: "--extra rag"   # 12/25 装向量模型（fastembed）：方法问题用混合检索，向量存在 pgvector
     restart: unless-stopped
     environment: &backend-env   # worker 用同一份
       DATABASE_URL: postgresql+psycopg://lca:${POSTGRES_PASSWORD}@db:5432/lca
@@ -61,6 +65,7 @@ services:
       OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
       OTEL_EXPORTER_OTLP_HEADERS: ${OTEL_EXPORTER_OTLP_HEADERS:-}
       REDIS_URL: redis://redis:6379/0
+      FASTEMBED_CACHE_PATH: /app/models   # 12/25 向量模型（约 70 MB）下载一次存进 models 卷，重启不用再下
       LLM_CACHE_TTL_HOURS: ${LLM_CACHE_TTL_HOURS:-24}   # 分类、匹配的模型回答缓存多久（0 = 不缓存）
       OTEL_SERVICE_NAME: ${OTEL_SERVICE_NAME:-cradle}
       OTEL_METRICS_EXPORTER: ${OTEL_METRICS_EXPORTER:-none}
@@ -73,6 +78,7 @@ services:
       MAIL_FROM: ${MAIL_FROM:-}
     volumes:
       - ./data/public:/app/data/public:ro   # 公开版因子文件：只读挂进容器，导入时用
+      - models:/app/models                  # 12/25 向量模型的缓存
     depends_on:
       db:
         condition: service_healthy
@@ -87,6 +93,8 @@ services:
     build:
       context: .
       dockerfile: backend/Dockerfile
+      args:
+        UV_EXTRAS: "--extra rag"   # 和 backend 同一个镜像（构建缓存共用）
     restart: unless-stopped
     command: ["rq", "worker", "--with-scheduler", "--path", "backend", "--url", "redis://redis:6379/0", "cradle"]
     environment: *backend-env
@@ -122,5 +130,6 @@ services:
 volumes:
   db-data:
   redis-data:
+  models:
   caddy-data:
   caddy-config:

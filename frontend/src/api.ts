@@ -999,6 +999,9 @@ export interface AskAnswer {
   sources?: { label: string; path: string }[]
   // 12/18 Agent 提议、等研究员确认的动作（后端 app/agent/actions.py）；没有为 null
   proposal?: AskProposal | null
+  // 12/25 存在服务器上的哪个对话里（下一问带上它）；对话最早几轮已经压缩成摘要
+  conversation_id?: number | null
+  summarized_turns?: number
 }
 
 // 12/18 human-in-the-loop：Agent 只能提议；研究员看过这些行、点 Confirm 才执行。token 原样交回确认接口
@@ -1041,7 +1044,7 @@ export interface AskChart {
   rows: { label: string; activity_id: number | null; value: number; text: string }[]
 }
 
-// 前几轮的问题和回答（追问用；服务器不存对话，每次由页面带上）
+// 前几轮的问题和回答（追问用）。12/25 起对话存在服务器：接着一个对话问时只带 conversation_id，这个只在没有对话时用
 export interface AskTurn {
   question: string
   answer: string
@@ -1068,13 +1071,16 @@ export async function askQuestionStream(
   page: string | undefined,
   history: AskTurn[],
   handlers: AskStreamHandlers,
+  conversationId?: number | null, // 12/25 接着服务器上的这个对话问（历史由服务器取）
 ): Promise<AskAnswer> {
   let response: Response
   try {
     response = await fetch(`/api/v1/datapoints/${datapointId}/ask/stream`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ question, page, history }),
+      body: JSON.stringify(
+        conversationId ? { question, page, conversation_id: conversationId } : { question, page, history },
+      ),
     })
   } catch {
     throw new ApiError('network_error', 'Backend not reachable.')
@@ -1122,6 +1128,28 @@ export async function askQuestionStream(
   if (!result) throw new ApiError('stream_ended', 'The answer was cut off. Try asking again.')
   return result
 }
+
+// ---------- 12/25 问答对话（存在服务器；每个人只看得到自己的） ----------
+
+export interface AskConversation {
+  id: number
+  datapoint_id: number
+  title: string // 第一个问题
+  turns: number
+  summarized_turns: number
+  updated_at: string | null
+}
+
+export const listAskConversations = (datapointId: number) =>
+  requestJson<AskConversation[]>(`/api/v1/datapoints/${datapointId}/ask/conversations`)
+
+export const getAskConversation = (conversationId: number) =>
+  requestJson<AskConversation & { items: { question: string; answer: AskAnswer }[] }>(
+    `/api/v1/ask/conversations/${conversationId}`,
+  )
+
+export const deleteAskConversation = (conversationId: number) =>
+  requestJson<null>(`/api/v1/ask/conversations/${conversationId}`, { method: 'DELETE' })
 
 // ---------- 12/20 AI evaluation 页（GET /api/v1/ai-evaluation）：评估脚本写的汇总数字；某项没测过 = null ----------
 
@@ -1326,3 +1354,128 @@ export async function downloadReport(id: number): Promise<{ blob: Blob; filename
   const match = /filename="([^"]+)"/.exec(response.headers.get('Content-Disposition') ?? '')
   return { blob: await response.blob(), filename: match?.[1] ?? 'lca_report.docx' }
 }
+
+// ---- 减排情景（11 的 ⑦，12/25）：/datapoints/{id}/scenarios ----
+
+export type ScenarioTarget =
+  | { kind: 'category'; category: string; activity_ids?: number[] }
+  | { kind: 'activities'; activity_ids: number[]; category?: string | null }
+export interface ScenarioChange {
+  kind: 'reduce' | 'switch'
+  percent: number
+  factor_id?: number | null
+}
+export interface ScenarioMeasure {
+  target: ScenarioTarget
+  change: ScenarioChange
+}
+export interface ScenarioMeasureResult {
+  delta: number // 每功能单位，负数 = 减少
+  flows: number
+  skipped: Partial<Record<'unit_mismatch' | 'no_value', number>>
+}
+export interface ScenarioCategoryResult {
+  code: string
+  name: string
+  unit: string
+  baseline: number
+  scenario: number
+  change: number
+  share: number | null
+  measures: ScenarioMeasureResult[]
+}
+export interface ScenarioEvaluation {
+  results: ScenarioCategoryResult[]
+  factors: Record<string, Factor>
+  activities: Record<string, string>
+}
+export interface Scenario extends ScenarioEvaluation {
+  id: number
+  name: string
+  measures: ScenarioMeasure[]
+  created_by: string
+  updated_at: string | null
+}
+export interface ScenarioList {
+  datapoint_id: number
+  targets: { category: string; flows: number }[]
+  scenarios: Scenario[]
+}
+
+export const getScenarios = (datapointId: number) =>
+  requestJson<ScenarioList>(`/api/v1/datapoints/${datapointId}/scenarios`)
+
+export const previewScenario = (datapointId: number, measures: ScenarioMeasure[]) =>
+  requestJson<ScenarioEvaluation>(`/api/v1/datapoints/${datapointId}/scenarios/preview`, {
+    method: 'POST',
+    body: JSON.stringify({ measures }),
+  })
+
+export const createScenario = (datapointId: number, name: string, measures: ScenarioMeasure[] = []) =>
+  requestJson<Scenario>(`/api/v1/datapoints/${datapointId}/scenarios`, {
+    method: 'POST',
+    body: JSON.stringify({ name, measures }),
+  })
+
+export const updateScenario = (scenarioId: number, change: { name?: string; measures?: ScenarioMeasure[] }) =>
+  requestJson<Scenario>(`/api/v1/scenarios/${scenarioId}`, { method: 'PUT', body: JSON.stringify(change) })
+
+export const deleteScenario = (scenarioId: number) =>
+  requestJson<null>(`/api/v1/scenarios/${scenarioId}`, { method: 'DELETE' })
+
+// ---- 问答回答的 👍 / 👎 → 问答测试集（12/25）：/ask-feedback ----
+
+export type FeedbackReason = 'wrong_number' | 'wrong_activity' | 'not_answered' | 'other'
+export type FeedbackStatus = 'new' | 'added' | 'dismissed'
+export interface AskFeedback {
+  id: number
+  datapoint_id: number
+  study: string
+  question: string
+  answer: string
+  tools: string[]
+  activity_ids: number[]
+  rating: 'up' | 'down'
+  reason: FeedbackReason | null
+  comment: string | null
+  status: FeedbackStatus
+  expected_tools: string[] | null
+  expected_numbers: number[] | null
+  created_by: string
+  created_at: string | null
+  reviewed_by: string | null
+  reviewed_at: string | null
+}
+export interface AskFeedbackList {
+  counts: Record<FeedbackStatus | 'up' | 'down', number>
+  tools: string[]
+  items: AskFeedback[]
+}
+
+export const rateAnswer = (
+  datapointId: number,
+  body: {
+    question: string
+    answer: string
+    tools: string[]
+    activity_ids: number[]
+    rating: 'up' | 'down'
+    reason?: FeedbackReason | null
+    comment?: string | null
+  },
+) =>
+  requestJson<AskFeedback>(`/api/v1/datapoints/${datapointId}/ask/feedback`, {
+    method: 'POST',
+    body: JSON.stringify(body),
+  })
+
+export const getAskFeedback = (status: FeedbackStatus) =>
+  requestJson<AskFeedbackList>(`/api/v1/ask-feedback?status=${status}`)
+
+export const addFeedbackToTestSet = (
+  id: number,
+  body: { question: string; expected_tools: string[]; expected_numbers: number[] },
+) => requestJson<AskFeedback>(`/api/v1/ask-feedback/${id}/add`, { method: 'POST', body: JSON.stringify(body) })
+
+export const reviewFeedback = (id: number, action: 'dismiss' | 'reopen') =>
+  requestJson<AskFeedback>(`/api/v1/ask-feedback/${id}/${action}`, { method: 'POST' })

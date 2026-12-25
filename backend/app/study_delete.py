@@ -12,6 +12,9 @@ from sqlalchemy.orm import Session
 from app.models import (
     Activity,
     AgentRun,
+    AskConversation,
+    AskFeedback,
+    AskTurn,
     Datapoint,
     DatapointImpactCategory,
     EfMapping,
@@ -20,6 +23,7 @@ from app.models import (
     Process,
     ProcessLink,
     QualityFlag,
+    Scenario,
     SourceFile,
     UnitConversion,
 )
@@ -78,6 +82,15 @@ def delete_datapoint(session: Session, dp: Datapoint) -> dict[str, int]:
     session.execute(delete(Process).where(Process.datapoint_id == dp.id))
     session.execute(delete(SourceFile).where(SourceFile.datapoint_id == dp.id))
     session.execute(delete(AgentRun).where(AgentRun.datapoint_id == dp.id))
+    session.execute(delete(Scenario).where(Scenario.datapoint_id == dp.id))
+    session.execute(delete(AskFeedback).where(AskFeedback.datapoint_id == dp.id))
+    conversations = select(AskConversation.id).where(
+        AskConversation.datapoint_id == dp.id
+    )
+    session.execute(delete(AskTurn).where(AskTurn.conversation_id.in_(conversations)))
+    session.execute(
+        delete(AskConversation).where(AskConversation.datapoint_id == dp.id)
+    )
     session.execute(
         delete(DatapointImpactCategory).where(
             DatapointImpactCategory.datapoint_id == dp.id

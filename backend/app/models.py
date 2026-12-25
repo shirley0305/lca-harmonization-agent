@@ -1,6 +1,6 @@
 """数据库表（ORM 模型）：一个类 = 一张表，一个属性 = 一列。
 
-与 Detailed Design 的 ER 图一一对应（第 1–3 节 + 第 7 节 v0.2 的改动），目前 21 张表，分 3 组：
+与 Detailed Design 的 ER 图一一对应（第 1–3 节 + 第 7 节 v0.2 的改动），目前 26 张表，分 3 组：
 - 输入数据：project、datapoint、life_cycle_stage、datapoint_impact_category、source_file、process、
   process_link、activity、quality_flag
 - 匹配与审核：app_user、ef_mapping、mapping_suggestion、unit_conversion、agent_run、audit_log、
@@ -21,6 +21,7 @@ from sqlalchemy import (
     ForeignKey,
     String,
     Text,
+    TypeDecorator,
     UniqueConstraint,
     func,
 )
@@ -568,3 +569,156 @@ class CorrectionMemory(Base):
     updated_by: Mapped[str] = mapped_column(String(100), server_default="")
 
     factor: Mapped["EmissionFactor"] = relationship()
+
+
+# ---------- 减排情景（11 的 ⑦，12/25） ----------
+
+
+class Scenario(Base):
+    """一个“如果……会怎样”的情景：几条措施（少用多少、换成哪个因子），存着方便以后比较（见 app/scenarios.py）。
+
+    措施存成 JSON（[{target, change}]，格式见 app.scenarios.Measure）：结构小、整条一起读写，不用再拆表。
+    结果不存，每次按当前的研究数据现算，所以研究员改了数据后情景结果自动跟着变。
+    """
+
+    __tablename__ = "scenario"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    datapoint_id: Mapped[int] = mapped_column(ForeignKey("datapoint.id"), index=True)
+    name: Mapped[str] = mapped_column(String(100))
+    measures: Mapped[list[dict[str, Any]]] = mapped_column(JSON)
+    created_by: Mapped[str] = mapped_column(String(100))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now, onupdate=utc_now
+    )
+
+
+# ---------- 问答回答的 👍 / 👎（11 的加项，12/25） ----------
+
+
+class AskFeedback(Base):
+    """研究员对一条问答回答的评价；研究员确认后变成问答评估的一道题（见 app/api/ask_feedback.py）。
+
+    为什么存问题和回答原文：评价的是“当时的回答”，以后回答会变（换模型、改提示词）。
+    status：new（待审核）→ added（进了测试集，scripts/evaluate_ask.py 会跑它）或 dismissed（忽略）。
+    这些题只在本机数据库里，不进公开仓库（真实研究的问题可能带真实数据）。
+    """
+
+    __tablename__ = "ask_feedback"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    datapoint_id: Mapped[int] = mapped_column(ForeignKey("datapoint.id"), index=True)
+    question: Mapped[str] = mapped_column(Text)
+    answer: Mapped[str] = mapped_column(Text)
+    tools: Mapped[list[str]] = mapped_column(JSON)  # 回答时用过的工具（按顺序，不去重）
+    activity_ids: Mapped[list[int]] = mapped_column(JSON)  # 回答依据的活动
+    rating: Mapped[str] = mapped_column(String(10))  # up / down
+    reason: Mapped[str | None] = mapped_column(String(30))  # 👎 时：哪里错了
+    comment: Mapped[str | None] = mapped_column(Text)  # 正确答案应该说什么（可选）
+    status: Mapped[str] = mapped_column(String(20), default="new", index=True)
+    expected_tools: Mapped[list[str] | None] = mapped_column(
+        JSON
+    )  # 进测试集时：应该用的工具（任一个）
+    expected_numbers: Mapped[list[float] | None] = mapped_column(
+        JSON
+    )  # 回答里必须有的数
+    created_by: Mapped[str] = mapped_column(String(100))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now
+    )
+    reviewed_by: Mapped[str | None] = mapped_column(String(100))
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+# ---------- 问答对话存到服务器（11 的加项，12/25） ----------
+
+
+class AskConversation(Base):
+    """一次问答对话（一个研究员在一份研究上）：刷新页面后能接着问，也能翻以前的对话。
+
+    长对话的“上下文工程”：最近几轮原样带给模型，更早的压缩成一段摘要（summary，不含数字——数字每次重新用工具查）；
+    summary_turns = 摘要已经概括了最早的几轮。见 app/agent/conversation.py。
+    """
+
+    __tablename__ = "ask_conversation"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    datapoint_id: Mapped[int] = mapped_column(ForeignKey("datapoint.id"), index=True)
+    user_id: Mapped[int | None] = mapped_column(
+        index=True
+    )  # 登录用户（只能看自己的）；脚本里为空
+    created_by: Mapped[str] = mapped_column(String(100))
+    title: Mapped[str] = mapped_column(String(200))  # 第一个问题
+    summary: Mapped[str | None] = mapped_column(Text)
+    summary_turns: Mapped[int] = mapped_column(default=0)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now, index=True
+    )
+
+
+class AskTurn(Base):
+    """对话里的一问一答。payload = 页面显示这条回答要的全部内容（依据的活动、查了什么、小图、出处），
+    重新打开对话时照原样显示；提议的动作不存（确认凭证 30 分钟就过期）。"""
+
+    __tablename__ = "ask_turn"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    conversation_id: Mapped[int] = mapped_column(
+        ForeignKey("ask_conversation.id"), index=True
+    )
+    seq: Mapped[int]
+    question: Mapped[str] = mapped_column(Text)
+    answer: Mapped[str] = mapped_column(Text)
+    payload: Mapped[dict[str, Any]] = mapped_column(JSON)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now
+    )
+
+
+# 12/25 方法知识库的向量（pgvector）：bge-small 是 384 维
+EMBED_DIM = 384
+
+
+class EmbeddingType(TypeDecorator):
+    """PostgreSQL 上是 pgvector 的 vector(384)（数据库里算距离、可建 HNSW 索引）；SQLite 上存成 JSON 列表。
+
+    类比：同一本书，图书馆（PostgreSQL）有按内容排好的索引卡片，家里（SQLite）只是放在书架上自己翻。
+    """
+
+    impl = JSON
+    cache_ok = True
+
+    def load_dialect_impl(self, dialect):
+        if dialect.name == "postgresql":
+            from pgvector.sqlalchemy import Vector  # 只有 PostgreSQL 才用到
+
+            return dialect.type_descriptor(Vector(EMBED_DIM))
+        return dialect.type_descriptor(JSON())
+
+    def process_result_value(self, value, dialect):
+        if value is None:
+            return None
+        return [float(x) for x in value]  # pgvector 返回 numpy 数组 → 普通列表
+
+
+class KbEmbedding(Base):
+    """方法说明每一小节的向量（app/agent/vector_store.py）。按 (模型, 内容指纹) 存：
+    文档没改就不用重算；改了哪一节只重算那一节；所有进程（后端、worker、重启后）共用。"""
+
+    __tablename__ = "kb_embedding"
+    __table_args__ = (UniqueConstraint("model", "content_hash"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    model: Mapped[str] = mapped_column(String(100))
+    content_hash: Mapped[str] = mapped_column(String(64))  # 这一节文字的 sha256
+    source: Mapped[str] = mapped_column(String(300))  # 文档 › 小节（给人看）
+    embedding: Mapped[list[float]] = mapped_column(EmbeddingType())
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now
+    )

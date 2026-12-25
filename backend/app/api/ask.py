@@ -30,6 +30,7 @@ from app.agent import actions
 from app.agent.ask import MAX_QUESTION, ask, load_results
 from app.agent.llm import LLMError
 from app.agent.tracing import traced
+from app.api import ask_conversations as conversations
 from app.api.errors import api_error
 from app.api.runs import LLMFactoryDep
 from app.api.types import UtcDatetime
@@ -51,6 +52,8 @@ class AskIn(BaseModel):
     question: str = Field(min_length=1, max_length=MAX_QUESTION)
     page: str | None = Field(default=None, max_length=30)
     history: list[HistoryTurn] = Field(default_factory=list, max_length=20)
+    # 12/25：接着服务器上的这个对话问（历史从服务器取，不用 history）；不带 = 开一个新对话
+    conversation_id: int | None = None
 
 
 class CitedActivity(BaseModel):
@@ -110,6 +113,8 @@ class AskOut(BaseModel):
     # 12/14 方法说明（RAG）：回答依据的小节（“文档 › 小节”）和文件路径（docs/methodology/…）
     sources: list[dict[str, str]] = []
     proposal: ProposalOut | None = None
+    conversation_id: int | None = None  # 12/25 这个问答存在哪个对话里（下一问带上它）
+    summarized_turns: int = 0  # 对话最早几轮已经压缩成摘要
 
 
 def _check(session: Session, datapoint_id: int, body: AskIn):
@@ -124,21 +129,35 @@ def _check(session: Session, datapoint_id: int, body: AskIn):
         return None, api_error(
             422, "empty_question", "Type a question about this study."
         )
+    if body.conversation_id is not None:
+        c = conversations.owned(session, body.conversation_id)
+        if c is None or c.datapoint_id != dp.id:
+            return None, api_error(
+                404, "conversation_not_found", "This conversation was not found."
+            )
     return (dp, question), None
 
 
 def _answer(session, dp, question, body: AskIn, llm_factory, on_event=None) -> AskOut:
     """问一次（同步 / 流式共用）：记 LLM 调用、写审计日志、组装回答。LLMError 交给调用方。"""
     result, no_results = load_results(session, dp)
+    conv = (
+        conversations.owned(session, body.conversation_id)
+        if body.conversation_id is not None
+        else None
+    )
     llm = None
     try:
         llm = traced(
             llm_factory(), session, dp.id, name="cradle.ask"
         )  # 每次调用 LLM 记一行（llm_call）+ OTel span
+        if conv is not None:  # 12/25 历史从服务器取：最近几轮原样 + 更早的摘要
+            summary, history = conversations.context(session, llm, conv)
+        else:
+            summary, history = None, [(h.question, h.answer) for h in body.history]
         answer = ask(
             session, dp, result, question, llm, body.page, no_results,
-            history=[(h.question, h.answer) for h in body.history],
-            on_event=on_event,
+            history=history, on_event=on_event, summary=summary,
         )  # fmt: skip
     finally:
         if llm is not None:  # 回答完（或失败）后把这次的 LLM 调用记录写进数据库
@@ -159,7 +178,7 @@ def _answer(session, dp, question, body: AskIn, llm_factory, on_event=None) -> A
         {
             "question": question,
             "page": body.page,
-            "follow_up": bool(body.history),
+            "follow_up": bool(history),
             "activities": [c.activity_id for c in cited],
             "tools": [s.tool for s in answer.steps],
             "unverified_numbers": answer.unverified,  # 审计日志里也能查到哪些回答有没核对上的数
@@ -167,8 +186,7 @@ def _answer(session, dp, question, body: AskIn, llm_factory, on_event=None) -> A
             "proposed": len(answer.proposal.rows) if answer.proposal else 0,
         },
     )
-    session.commit()
-    return AskOut(
+    out = AskOut(
         question=question,
         answer=answer.answer,
         activities=cited,
@@ -179,6 +197,17 @@ def _answer(session, dp, question, body: AskIn, llm_factory, on_event=None) -> A
         chart=_chart(session, answer.chart),
         proposal=_proposal(answer.proposal),
     )
+    # 12/25 存进对话（新对话第一问时先建对话）；提议的动作不存（确认凭证会过期）
+    if conv is None:
+        conv = conversations.start(session, dp, question)
+    conversations.save_turn(
+        session, conv, question, out.answer,
+        out.model_dump(mode="json", exclude={"proposal"}),
+    )  # fmt: skip
+    out.conversation_id = conv.id
+    out.summarized_turns = conv.summary_turns
+    session.commit()
+    return out
 
 
 def _proposal(p) -> ProposalOut | None:

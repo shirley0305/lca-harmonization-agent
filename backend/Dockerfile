@@ -19,7 +19,9 @@ WORKDIR /app
 
 # 先只复制依赖清单再安装：依赖没变时，这一层直接用缓存，重新构建只要几秒
 COPY pyproject.toml uv.lock .python-version ./
-RUN uv sync --locked --no-dev --no-install-project --python-preference only-system
+# 12/25 UV_EXTRAS：可选依赖。生产配置传 "--extra rag"（向量模型）；开发配置和 CI 不装，镜像小、构建快
+ARG UV_EXTRAS=""
+RUN uv sync --locked --no-dev --no-install-project --python-preference only-system ${UV_EXTRAS}
 
 # 再复制代码（代码常改，放在后面）
 COPY alembic.ini ./

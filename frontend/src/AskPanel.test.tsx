@@ -27,13 +27,17 @@ const ANSWER: AskAnswer = {
 
 afterEach(() => vi.unstubAllGlobals())
 
+// 12/25 面板一打开会先取保存的对话（GET）；只看提问的请求
+const asks = (calls: { method: string; url: string; body: unknown }[]) => calls.filter((c) => c.url.endsWith('/ask/stream'))
+const LIST = 'GET /api/v1/datapoints/3/ask/conversations'
+
 describe('AskPanel', () => {
   it('asks with the page it is on and shows the answer, its sources and the look-ups', async () => {
     const calls = fakeBackend({ [URL]: stream(ANSWER) })
     render(<AskPanel datapoint={DP} page="inventory" />)
     fireEvent.click(screen.getByRole('button', { name: 'Which data problems are open?' }))
     expect(await screen.findByText(ANSWER.answer)).toBeInTheDocument()
-    expect(calls[0].body).toEqual({ question: 'Which data problems are open?', page: 'inventory', history: [] })
+    expect(asks(calls)[0].body).toEqual({ question: 'Which data problems are open?', page: 'inventory', history: [] })
     expect(screen.getByText('Waste (laptop)')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: /How this was found · 2 look-ups/ }))
     expect(screen.getByText('Open data problems')).toBeInTheDocument()
@@ -48,8 +52,36 @@ describe('AskPanel', () => {
     expect(screen.getByRole('button', { name: 'Which factors still need review?' })).toBeInTheDocument()
     fireEvent.change(screen.getByLabelText('Question'), { target: { value: 'What is the total?' } })
     fireEvent.click(screen.getByRole('button', { name: 'Ask' }))
-    await waitFor(() => expect(calls).toHaveLength(1))
-    expect(calls[0].body).toEqual({ question: 'What is the total?', page: 'review', history: [] })
+    await waitFor(() => expect(asks(calls)).toHaveLength(1))
+    expect(asks(calls)[0].body).toEqual({ question: 'What is the total?', page: 'review', history: [] })
+  })
+
+  it('saves a helpful rating at once and asks what was wrong before saving a bad one', async () => {
+    const calls = fakeBackend({
+      [URL]: stream(ANSWER),
+      'POST /api/v1/datapoints/3/ask/feedback': { id: 1 },
+    })
+    render(<AskPanel datapoint={DP} page="inventory" />)
+    fireEvent.click(screen.getByRole('button', { name: 'Which data problems are open?' }))
+    await screen.findByText(ANSWER.answer)
+    fireEvent.click(screen.getByRole('button', { name: 'Not helpful' }))
+    expect(screen.getByText('What was wrong?')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Wrong activity' }))
+    fireEvent.change(screen.getByLabelText('What the right answer should say'), { target: { value: 'Should list the duplicate too' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    expect(await screen.findByText('Thanks — saved for review')).toBeInTheDocument()
+    const sent = calls.find((c) => c.url.endsWith('/ask/feedback'))!
+    expect(sent.body).toEqual({
+      question: 'Which data problems are open?',
+      answer: ANSWER.answer,
+      tools: ['data_issues', 'hotspots'],
+      activity_ids: [9],
+      rating: 'down',
+      reason: 'wrong_activity',
+      comment: 'Should list the duplicate too',
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Helpful' })) // 已经评过：不再存
+    expect(calls.filter((c) => c.url.endsWith('/ask/feedback'))).toHaveLength(1)
   })
 
   it('shows the error when the language model is not reachable', async () => {
@@ -84,7 +116,7 @@ describe('AskPanel', () => {
     expect(screen.getByRole('button', { name: /How this was found/ })).toBeInTheDocument()
   })
 
-  it('sends the earlier answers with a follow-up question, and Start over clears them', async () => {
+  it('sends the earlier answers with a follow-up question when nothing is saved, and New chat clears them', async () => {
     const calls = fakeBackend({ [URL]: stream(ANSWER) })
     render(<AskPanel datapoint={DP} page="inventory" />)
     fireEvent.click(screen.getByRole('button', { name: 'Which data problems are open?' }))
@@ -92,18 +124,18 @@ describe('AskPanel', () => {
     fireEvent.change(screen.getByLabelText('Question'), { target: { value: 'Why?' } })
     // 等回答时按钮转圈，转圈图标淡出的动画还在时名字是 “loading Ask”
     fireEvent.click(screen.getByRole('button', { name: /Ask$/ }))
-    await waitFor(() => expect(calls).toHaveLength(2))
-    expect(calls[1].body).toEqual({
+    await waitFor(() => expect(asks(calls)).toHaveLength(2))
+    expect(asks(calls)[1].body).toEqual({
       question: 'Why?',
       page: 'inventory',
       history: [{ question: 'Which data problems are open?', answer: ANSWER.answer }],
     })
     await waitFor(() => expect(screen.getAllByText(ANSWER.answer)).toHaveLength(2))
-    fireEvent.click(screen.getByRole('button', { name: 'Start over' }))
+    fireEvent.click(screen.getByRole('button', { name: 'New chat' }))
     expect(screen.queryByText(ANSWER.answer)).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Which data problems are open?' }))
-    await waitFor(() => expect(calls).toHaveLength(3))
-    expect((calls[2].body as { history: unknown[] }).history).toEqual([])
+    await waitFor(() => expect(asks(calls)).toHaveLength(3))
+    expect((asks(calls)[2].body as { history: unknown[] }).history).toEqual([])
   })
 
   it('shows an error that arrives in the stream', async () => {
@@ -166,5 +198,49 @@ describe('AskPanel chart', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Which data problems are open?' }))
     await screen.findByText(ANSWER.answer)
     expect(screen.getByRole('note')).toHaveTextContent('Could not trace this number to the study data: 41,700. Check before using.')
+  })
+
+  it('reopens the last saved conversation and asks the next question in it', async () => {
+    const saved = { ...ANSWER, conversation_id: 7, summarized_turns: 2 }
+    const calls = fakeBackend({
+      [LIST]: [{ id: 7, datapoint_id: 3, title: 'Which data problems are open?', turns: 6, summarized_turns: 2, updated_at: null }],
+      'GET /api/v1/ask/conversations/7': {
+        id: 7, datapoint_id: 3, title: 'Which data problems are open?', turns: 6, summarized_turns: 2, updated_at: null,
+        items: [{ question: 'Which data problems are open?', answer: saved }],
+      },
+      [URL]: stream(saved),
+    })
+    render(<AskPanel datapoint={DP} page="inventory" />)
+    expect(await screen.findByText(ANSWER.answer)).toBeInTheDocument()
+    expect(screen.getByText(/Earlier questions in this chat are summarised/)).toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText('Question'), { target: { value: 'Why?' } })
+    fireEvent.click(screen.getByRole('button', { name: /Ask$/ }))
+    await waitFor(() => expect(asks(calls)).toHaveLength(1))
+    expect(asks(calls)[0].body).toEqual({ question: 'Why?', page: 'inventory', conversation_id: 7 })
+  })
+
+  it('lists saved conversations under History, opens one and deletes one', async () => {
+    const row = (id: number, title: string, turns: number) => ({ id, datapoint_id: 3, title, turns, summarized_turns: 0, updated_at: null })
+    const calls = fakeBackend({
+      [LIST]: [row(8, 'What is the total?', 1), row(5, 'Which data problems are open?', 3)],
+      'GET /api/v1/ask/conversations/8': { ...row(8, 'What is the total?', 1), items: [{ question: 'What is the total?', answer: { ...ANSWER, answer: 'The total is in the results.' } }] },
+      'GET /api/v1/ask/conversations/5': { ...row(5, 'Which data problems are open?', 3), items: [{ question: 'Which data problems are open?', answer: ANSWER }] },
+      'DELETE /api/v1/ask/conversations/8': () => new Response(null, { status: 204 }),
+    })
+    render(<AskPanel datapoint={DP} page="inventory" />)
+    expect(await screen.findByText('The total is in the results.')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'History' }))
+    expect(await screen.findByText('3 questions')).toBeInTheDocument()
+    expect(screen.getByText('1 question · current')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Delete “What is the total?”' }))
+    // 先确认：只点删除按钮不删
+    expect(await screen.findByText('Delete this conversation?')).toBeInTheDocument()
+    expect(calls.some((c) => c.method === 'DELETE')).toBe(false)
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
+    await waitFor(() => expect(screen.queryByText('1 question · current')).not.toBeInTheDocument())
+    expect(calls.some((c) => c.method === 'DELETE')).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: /^Which data problems are open\?/ }))
+    expect(await screen.findByText(ANSWER.answer)).toBeInTheDocument()
+    expect(screen.queryByText('The total is in the results.')).not.toBeInTheDocument()
   })
 })

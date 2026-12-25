@@ -19,7 +19,7 @@ def session():
     engine.dispose()
 
 
-def test_all_21_tables_are_created(session):
+def test_all_26_tables_are_created(session):
     tables = set(inspect(session.get_bind()).get_table_names())
     assert tables == {
         "project",
@@ -43,6 +43,11 @@ def test_all_21_tables_are_created(session):
         "process",
         "process_link",
         "llm_call",
+        "scenario",
+        "ask_feedback",
+        "ask_conversation",
+        "ask_turn",
+        "kb_embedding",
     }
 
 

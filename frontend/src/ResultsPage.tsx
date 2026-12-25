@@ -18,6 +18,7 @@ import ReportDrawer from './ReportDrawer'
 import InterpretationPanel, { type FixStep, type View } from './InterpretationPanel'
 import type { Go } from './pages'
 import ReliabilityPanel from './ReliabilityPanel'
+import ScenariosPanel from './ScenariosPanel'
 import { C, FONT_DISPLAY, NUM } from './theme'
 import { ArrowLink, Bar, CalmNote, Card, Mono, NoStudy, PageHeader } from './ui'
 
@@ -26,11 +27,12 @@ import { ArrowLink, Bar, CalmNote, Card, Mono, NoStudy, PageHeader } from './ui'
 // 下面 Analysis 卡片三个标签（11/3 用户要求合并，按“回答哪个问题”分）：
 // - Breakdown：排放主要来自哪里？（热点 阶段 × 类别 + 最大贡献，原 Hotspots / Contributors）
 // - Reliability：这个数有多可信？（不确定性 FR-34 + 数据质量 S1 + 换因子 S5，一张表，见 ReliabilityPanel）
+// - Scenarios：改哪里最有用？（12/25 减排情景，见 ScenariosPanel）
 // - Raw data：按 阶段 → 过程 → flow 分组的清单；“Not counted” = 原 Completeness（没算进去的 flow 和原因）
 // 每功能单位的总量下面写 95% 范围（不确定性分析）。
 // 算不出的 flow 不当 0：显示原因，并在覆盖率里说明有几条没算进去。kg 太大时整页改用 t。
 
-type Tab = 'breakdown' | 'reliability' | 'raw'
+type Tab = 'breakdown' | 'reliability' | 'scenarios' | 'raw'
 type RawView = 'all' | 'missing'
 
 // 表格的一行：阶段、过程或 flow（阶段和过程用 children 展开成树）
@@ -409,10 +411,12 @@ export default function ResultsPage({ datapoint, onOpenFlow, go }: Props) {
             onChange={setTab}
             // 11/3：三个按钮一样宽（block = 平分整个宽度），观感更整齐；窄窗口时不超出卡片
             block
-            style={{ width: 324, maxWidth: '100%' }}
+            style={{ width: 432, maxWidth: '100%' }}
             options={[
               { value: 'breakdown', label: 'Breakdown' },
               { value: 'reliability', label: 'Reliability' },
+              // 12/25 减排情景（11 的 ⑦）
+              { value: 'scenarios', label: 'Scenarios' },
               // 11/3：三个标签一样短；没算进去的条数在顶部 “Not counted yet” 和 Raw data 里的筛选上
               { value: 'raw', label: 'Raw data' },
             ]}
@@ -430,6 +434,15 @@ export default function ResultsPage({ datapoint, onOpenFlow, go }: Props) {
             uncertainty={range}
             uncertaintyError={uncertaintyError}
             onSaved={() => setVersion((v) => v + 1)}
+          />
+        )}
+        {tab === 'scenarios' && (
+          <ScenariosPanel
+            datapointId={results.datapoint_id}
+            category={category.code}
+            shortName={shortName}
+            scale={scale}
+            flows={results.stages.flatMap((st) => st.processes.flatMap((p) => p.flows))}
           />
         )}
         {tab === 'raw' && notCounted > 0 && (
