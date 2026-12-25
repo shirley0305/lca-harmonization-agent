@@ -96,8 +96,9 @@ const GUIDES: Record<Page, Section> = {
       'Where misses come from: many misses have the expert’s factor among the other two suggestions – open the row in Match & review.',
       'Which activities need a closer look: units with lower accuracy (amber) deserve a second look.',
       'Spreadsheets and corrections: check the columns flagged on import; each correction you make is remembered for similar activities.',
+      'The last card (Live) is different: it counts the review decisions saved on this system – how often reviewers kept the first suggestion in each review group, and how long a row takes.',
     ],
-    note: 'The numbers come from the evaluation scripts and change only when they are run again. They are measured on one expert’s choices, so they may be optimistic.',
+    note: 'Apart from the Live card, the numbers come from the evaluation scripts and change only when they are run again. They are measured on one expert’s choices, so they may be optimistic.',
   },
   studies: {
     title: 'All studies',

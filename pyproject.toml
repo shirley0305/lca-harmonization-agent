@@ -24,6 +24,8 @@ dependencies = [
     "python-docx>=1.2.0",
     "langgraph-checkpoint-sqlite>=3.2.0",
     "langgraph-checkpoint-postgres>=3.3.0",
+    "redis>=6",            # 12/23 Redis：限流计数、模型回答缓存、任务队列（设了 REDIS_URL 才用；backend/app/redis_conn.py）
+    "rq>=2",               # 12/23 任务队列：Agent 运行交给单独的 worker 进程跑（重试、幂等；backend/app/jobs.py）
 ]
 
 [project.optional-dependencies]
@@ -41,6 +43,7 @@ python-preference = "only-managed"
 [dependency-groups]
 # 只在开发 / 测试时用，部署镜像里不装
 dev = [
+    "fakeredis>=2.30",     # 测试里的“假 Redis”（内存里），不用装真的 Redis
     "httpx>=0.28.1",       # FastAPI 的 TestClient 需要它，在测试里模拟发请求
     "pytest>=9.1.1",       # 测试框架（类似 JUnit）
     "pytest-cov>=7",       # 测试覆盖率：跑测试时记下每一行代码有没有被执行到

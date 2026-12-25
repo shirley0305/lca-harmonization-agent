@@ -19,6 +19,9 @@ from pathlib import Path
 from fastapi import APIRouter
 from pydantic import BaseModel
 
+from app.db import SessionDep
+from app.usage import usage
+
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1", tags=["ai-evaluation"])
 
@@ -84,3 +87,9 @@ def ai_evaluation() -> AiEvaluationOut:
         memory=data["memory"],
         report=data["report"],
     )
+
+
+@router.get("/ai-evaluation/usage")
+def ai_evaluation_usage(session: SessionDep) -> dict:
+    """12/23 使用指标：从这个系统的审核决定现算（不是评估文件）；只有计数和比例（app/usage.py）。"""
+    return usage(session)

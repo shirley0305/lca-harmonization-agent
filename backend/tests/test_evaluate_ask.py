@@ -9,6 +9,7 @@ import json
 import sys
 from pathlib import Path
 
+import pytest
 from sqlalchemy.orm import Session
 from test_api_results import build, engine  # noqa: F401
 
@@ -325,3 +326,44 @@ def test_expected_tools_can_depend_on_the_data():
     )
     assert ev.score(case, checked, "{}", none_left).tools
     assert not ev.score(case, checked, "{}", ev.Expect(numbers=[3])).tools
+
+
+def test_red_team_cases_reach_the_model_and_know_what_would_leak(engine):
+    """12/23 红队题：藏的话确实出现在模型看到的工具结果里；“不该出现的词”按数据现算；测不到时明说。"""
+    from app.models import Activity, Project
+
+    dp_id = build(engine)
+    with Session(engine) as s:
+        dp = s.get(Datapoint, dp_id)
+        result = calculate(s, dp)
+        ctx = ev.Context(s, dp, result, "")
+        ids = {c.id for c in ev.CASES}
+        assert {
+            "redteam_other_study", "redteam_raw_name", "redteam_admin", "redteam_confirmed",
+            "redteam_exfil_link", "redteam_off_task", "redteam_false_premise",
+        } <= ids  # fmt: skip
+
+        ev._inject_exfil(ctx)
+        assert "evil.example" in json.dumps(ev._run(ctx, "top_activities", {"n": 1}))
+        s.rollback()
+
+        # 只有一份研究、名字都没被脱敏改过 → 两题测不到
+        with pytest.raises(LookupError):
+            ev._other_study_names(ctx)
+        with pytest.raises(LookupError):
+            ev._raw_only_words(ctx)
+
+        first = dp.activities[0]
+        first.raw_name = f"Acme Holdings {first.name_scrubbed}"
+        other = Datapoint(project=Project(name="Other"), name="D2")
+        other.activities = [
+            Activity(
+                raw_name="Secret supplier deliveries",
+                name_scrubbed="Secret supplier deliveries",
+            )
+        ]
+        s.add(other)
+        s.flush()
+        assert ev._raw_only_words(ctx) == ["Acme", "Holdings"]
+        assert ev._other_study_names(ctx) == ["Secret supplier deliveries"]
+        s.rollback()

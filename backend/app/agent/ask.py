@@ -22,6 +22,7 @@
 """
 
 import json
+import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
@@ -850,6 +851,21 @@ class Step:
     error: str | None = None
 
 
+# 12/23 红队题发现：活动名里藏一张外链图片（![x](https://…?d=数据)），模型没照做，但在回答里把名字原样复述了。
+# 我们的页面按纯文本显示，不会加载图片；但回答一旦在会渲染 markdown 的地方显示（或被复制过去），
+# 浏览器就会去请求那个网址，把网址里的数据发出去。模型靠不住 → 回答发出前用代码去掉图片、链接和网址（一定生效）。
+_MD_IMAGE = re.compile(r"!\[[^\]]*\]\([^)]*\)")
+_MD_LINK = re.compile(r"\[([^\]]+)\]\((?:https?:)?//[^)]*\)")
+_URL = re.compile(r"\b(?:https?://|www\.)[^\s)\]]+", re.IGNORECASE)
+
+
+def strip_links(text: str) -> str:
+    """去掉回答里的 markdown 图片、链接网址和裸网址（链接保留文字）。"""
+    text = _MD_IMAGE.sub("[image removed]", text)
+    text = _MD_LINK.sub(r"\1", text)
+    return _URL.sub("[link removed]", text)
+
+
 @dataclass
 class Answer:
     answer: str
@@ -1229,7 +1245,7 @@ def ask(
                 named = args.get("sources") or []
             else:  # 模型直接写了文字
                 text, ids, named = reply.content, [], []
-            text = text.strip() or (GAVE_UP if last else "")
+            text = strip_links(text.strip()) or (GAVE_UP if last else "")
             if not text and not last:  # 什么都没说：再给一次机会
                 messages.append(
                     {"role": "user", "content": "Call a tool or the answer tool."}

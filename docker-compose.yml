@@ -1,6 +1,6 @@
 # 一条命令启动整个系统：docker compose up --build
 #   浏览器打开 http://localhost:8080
-# 三个容器：db（PostgreSQL 数据库）、backend（FastAPI）、frontend（nginx + 打包好的 React 页面）
+# 五个容器：db（PostgreSQL 数据库）、redis（任务队列 + 缓存）、backend（FastAPI）、worker（跑 Agent 运行）、frontend（nginx + 打包好的 React 页面）
 # 注意：这里的数据库密码只用于本机开发；部署到公网用 docker-compose.prod.yml（密码从 .env 读，数据库和后端端口不对外）
 
 services:
@@ -19,11 +19,23 @@ services:
       interval: 2s
       retries: 30
 
+  # 12/23 Redis：Agent 运行的任务队列、限流计数、模型回答缓存（backend/app/redis_conn.py）
+  # appendonly：排队中的任务写进磁盘，Redis 重启也不丢；maxmemory 只淘汰带过期时间的键（缓存），不淘汰队列
+  redis:
+    image: redis:8-alpine
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "128mb", "--maxmemory-policy", "volatile-lru"]
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      retries: 30
+
   backend:
     build:
       context: .
       dockerfile: backend/Dockerfile
-    environment:
+    environment: &backend-env   # worker 用同一份
       DATABASE_URL: postgresql+psycopg://lca:lca@db:5432/lca   # db = 上面数据库服务的名字
       # 登录 token 的签名密钥：部署时一定要设成长随机字符串（不设的话容器里自动生成，重建容器后要重新登录）
       SESSION_SECRET: ${SESSION_SECRET:-}
@@ -41,6 +53,8 @@ services:
       REPORT_LLM_EXTRA_BODY: ${REPORT_LLM_EXTRA_BODY:-}
       OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
       OTEL_EXPORTER_OTLP_HEADERS: ${OTEL_EXPORTER_OTLP_HEADERS:-}
+      REDIS_URL: redis://redis:6379/0               # redis = 上面 Redis 服务的名字
+      LLM_CACHE_TTL_HOURS: ${LLM_CACHE_TTL_HOURS:-24}   # 分类、匹配的模型回答缓存多久（0 = 不缓存）
       OTEL_SERVICE_NAME: ${OTEL_SERVICE_NAME:-cradle}
       OTEL_METRICS_EXPORTER: ${OTEL_METRICS_EXPORTER:-none}
       OTEL_LOGS_EXPORTER: ${OTEL_LOGS_EXPORTER:-none}
@@ -53,12 +67,28 @@ services:
     depends_on:
       db:
         condition: service_healthy   # 等数据库健康了再启动后端
+      redis:
+        condition: service_healthy
     ports:
       - "8000:8000"
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/v1/health')"]
       interval: 3s
       retries: 30
+
+  # 12/23 worker：从 Redis 队列里取 Agent 运行来跑（backend/app/jobs.py）。和后端同一个镜像、同样的环境变量；
+  # 后端重启（部署新版本）不影响正在跑的运行；要跑得更快可以开几个：docker compose up --scale worker=2
+  worker:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    command: ["rq", "worker", "--with-scheduler", "--path", "backend", "--url", "redis://redis:6379/0", "cradle"]
+    environment: *backend-env
+    depends_on:
+      backend:
+        condition: service_healthy   # 后端启动时会先把数据库升级到最新结构
+      redis:
+        condition: service_healthy
 
   frontend:
     build: ./frontend
@@ -70,3 +100,4 @@ services:
 
 volumes:
   db-data:
+  redis-data:

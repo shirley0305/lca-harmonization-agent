@@ -164,13 +164,17 @@ jobs:
 
       # 冒烟测试：浏览器访问的入口是前端（nginx），请求经 nginx 转给后端，后端连数据库
       - name: Smoke test
-        run: curl --fail --silent --show-error http://localhost:8080/api/v1/health
+        run: |
+          curl --fail --silent --show-error http://localhost:8080/api/v1/health
+          # 12/23：worker 连上了 Redis、在等 cradle 队列的任务
+          docker compose exec -T worker rq info --url redis://redis:6379/0 --only-workers | grep -q cradle
 
       # 容器扫描（NFR-09）：Trivy 查镜像里的系统包和依赖有没有已修复的高危漏洞；再查仓库里有没有误提交的密钥（NFR-08）
       # --ignore-unfixed：上游还没出修复版的漏洞不算失败（我们也没法修）
       - name: Trivy (images and secrets)
         run: |
-          for image in $(docker compose config --images | grep -v postgres); do
+          # postgres、redis 是官方镜像、我们不自己构建（上游负责修），只扫自己构建的镜像
+          for image in $(docker compose config --images | grep -v -e postgres -e redis); do
             docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:0.65.0 \
               image --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 "$image"
           done

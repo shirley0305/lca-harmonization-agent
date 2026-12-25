@@ -1231,6 +1231,24 @@ export interface AiEvaluation {
   report?: ReportEvaluation | null
 }
 export const getAiEvaluation = () => requestJson<AiEvaluation>('/api/v1/ai-evaluation')
+// 12/23 使用指标：从这个系统的审核决定现算（不是评估文件），只有计数（app/usage.py）
+export interface UsageGroup {
+  rows: number
+  kept_first: number
+}
+export interface Usage {
+  decided_rows: number
+  studies: number
+  waiting_rows: number
+  outcomes: { kept_first: number; picked_other: number; searched_or_entered: number; no_suitable: number }
+  by_group: { quick: UsageGroup; compare: UsageGroup; careful: UsageGroup }
+  decisions: number
+  in_batches: number
+  reopened: number
+  seconds_per_single_row: number | null
+  timed_rows: number
+}
+export const getUsage = () => requestJson<Usage>('/api/v1/ai-evaluation/usage')
 
 // ---- 报告草稿（12/21，11 的 ⑤）：/datapoints/{id}/report ----
 // planner 出大纲 → 停下等研究员确认（status=review）→ writer 并行写、checker 核对 → done
